@@ -10,15 +10,15 @@ We build on the official Blood packages (`http`, `sql`, `config`, `otel`, `metri
 
 ## Why this can work
 
-The comparison showed tuned Moskito about 1.8 times as fast as our prototype on reads. We looked for the cause with one short run per row, on the same machine and with 32 connections:
+The comparison showed tuned Moskito about 1.8 times as fast as our prototype on reads. Most of that gap came from how the prototype started the official server. `http.serve_on_signals` in Blood 0.0.30 waits with `epoll`, while `http.serve_on` uses `io_uring`. Exploratory runs of the same app, 2 s each with `wrk` and 32 connections:
 
-| Requests per second | Plain Blood | Moskito tuned |
-|---|---|---|
-| Refused without a token | 178,744 | 138,484 |
-| One database query | 39,022 | 74,090 |
-| Two database queries | 26,988 | 51,786 |
+| Requests per second | `serve_on_signals` | `serve_on` | Moskito tuned |
+|---|---|---|---|
+| Refused without a token | 178,964 | 184,496 | 147,802 |
+| One database query | 35,276 | 66,800 | 71,967 |
+| Two database queries | 28,428 | 41,204 | 51,434 |
 
-The official engine is not behind when no database is involved. With a database, both make the same SQLite calls, but the official server sends each response with its own system call while Moskito batches them through `io_uring`. That is our likely explanation, not a proven one. The official `http.serve_sharded_until` can also use several cores, which we have not tried.
+So we do not need our own engine to be close. The rest of the gap is open, and it grows with each query, so the database path is the first place to look.
 
 ## First milestone
 
@@ -29,7 +29,7 @@ An application made from independent modules that a team can run in a container.
 | Modules `boot.web`, `boot.auth` and `boot.data` | Each is its own package with tests, the address app passes acceptance with them, and an app can leave any of them out. | [49](https://github.com/karademirmustafa/blood-boot/issues/49) |
 | Container | One image, a health check, a separate migration command and a clean stop. | [49](https://github.com/karademirmustafa/blood-boot/issues/49) |
 | Several instances | The same app passes acceptance on PostgreSQL with two instances. | [40](https://github.com/karademirmustafa/blood-boot/issues/40) |
-| Speed | The gap above is explained, and one server uses several cores. | [37](https://github.com/karademirmustafa/blood-boot/issues/37) |
+| Speed | The rest of the gap is explained, and one server uses several cores. `http.serve_sharded_until` can do that, but it takes a `Handler`, so our `App` layers need an adapter. | [37](https://github.com/karademirmustafa/blood-boot/issues/37) |
 | Tools for agents | Routes, types, errors and source locations as stable JSON. | [50](https://github.com/karademirmustafa/blood-boot/issues/50) |
 
 Generators come after the modules settle, because generated code is hard to change later. Web pages are a separate project.
