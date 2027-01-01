@@ -94,7 +94,7 @@ $ curl -d '{"street":"1 Main St"}' http://127.0.0.1:8080/addresses
 
 You did not write that answer. `req.json` rejects a body that does not match the struct, so your code only checks rules that a type cannot express.
 
-The endpoint returns the address but does not store it. The [address list experiment](../../experiments/web/README.md) shows a store with SQLite.
+The endpoint returns the address but does not store it. The address experiment stores customers with SQLite in [raw/main.blood](../../experiments/addresses/raw/main.blood).
 
 ## 5. Build a binary
 

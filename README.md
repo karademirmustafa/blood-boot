@@ -23,7 +23,7 @@ Add address management to an existing customer API. Check validation, permission
 - [Developer experience](docs/EXPERIENCE.md) describes the first five minutes.
 - [One task, three ways](experiments/addresses/README.md) compares plain Blood, Moskito and a prototype.
 - [Raw Blood HTTP reference](experiments/http/README.md) is the working baseline.
-- [Page and API as separate services](experiments/web/README.md) tries the web side of the project.
+- [Veinlet](https://github.com/karademirmustafa/veinlet) is a separate project for web pages that call a backend like this one.
 - [Decision 1](docs/decisions/0001-independent-framework.md) explains why Blood Boot is independent and what the first milestone contains.
 - [Engineering workflow](docs/OPERATIONS.md) explains how to pick, measure and review a change.
 - [Contribution guide](CONTRIBUTING.md) covers reporting a problem, setting up a checkout and opening a pull request.
