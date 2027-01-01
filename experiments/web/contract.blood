@@ -1,0 +1,43 @@
+/// Compiled into both the server and the browser, so the two cannot disagree.
+namespace address_book
+
+pub const MAX_LEN: u64 = 80
+
+@derive(std.Json, sql.Row, web.Wire)
+pub struct Address {
+    pub id: i64
+    pub street: str
+    pub city: str
+}
+
+@derive(std.Json)
+pub struct NewAddress {
+    pub street: str
+    pub city: str
+}
+
+@derive(std.Json, Eq, Show)
+pub enum AddressError {
+    Missing { field: str }
+    TooLong { field: str, max: u64 }
+    Duplicate
+}
+
+pub fn list_addresses() -> web.Endpoint<(), Vec<Address>> {
+    web.Endpoint.get("/api/addresses")
+}
+
+pub fn add_address() -> web.Endpoint<NewAddress, Address, AddressError> {
+    web.Endpoint.post("/api/addresses")
+}
+
+pub fn check(a: NewAddress) -> Option<AddressError> {
+    if check_field("street", a.street) is .Some(why) { return .Some(why) }
+    check_field("city", a.city)
+}
+
+priv fn check_field(field: str, value: str) -> Option<AddressError> {
+    if value.trim().is_empty() { return .Some(.Missing { field: field.clone() }) }
+    if value.len() > MAX_LEN { return .Some(.TooLong { field: field.clone(), max: MAX_LEN }) }
+    .None
+}

@@ -1,0 +1,75 @@
+namespace address_book
+
+priv const HOME: u32 = 0
+priv const ASSET: u32 = 1
+priv const WASM: u32 = 2
+priv const LIST: u32 = 3
+priv const ADD: u32 = 4
+
+pub layer Site: http.App needs { std.sys.Fs, std.sys.Stdio, sql.Db } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, "/", HOME)?
+        b.add(.Get, "/assets/{name}", ASSET)?
+        b.add(.Get, "/page.wasm", WASM)?
+        b.add(.Get, list_addresses().path, LIST)?
+        b.add(.Post, add_address().path, ADD)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if http.unmatched_response(req) is .Some(r) { return r }
+        match req.route_id() {
+            LIST => list(req),
+            ADD => add(req),
+            WASM => web.http.serve_file_request(req, "target/page.wasm", true),
+            ASSET => web.http.serve_runtime_prefix(req) ?? http.Response.status(404),
+            _ => home(),
+        }
+    }
+}
+
+priv fn home() -> http.Response needs { sql.Db, std.sys.Stdio } {
+    let addresses = all_addresses() catch { e => return failed("${e}") }
+    let head = web.Head {
+        title: "Addresses",
+        more: [web.Head.Tag.script(web.runtime.boot_url())],
+    }
+    web.http.page(head, .Island) { v =>
+        v.main { v =>
+            v.h1 { v => v.text("Addresses") }
+            v.mount(app().with(Props { addresses: addresses.clone() }), src: "/page.wasm")
+        }
+    }
+}
+
+priv fn list(req: http.Request) -> http.Response needs { sql.Db, std.sys.Stdio } {
+    web.http.serve_empty(list_addresses(), req) { .Ok(all_addresses()?) } catch {
+        e => failed("${e}"),
+    }
+}
+
+priv fn add(req: http.Request) -> http.Response needs { sql.Db, std.sys.Stdio } {
+    web.http.serve(add_address(), req) { move a =>
+        // Other clients skip the browser's check.
+        if check(a) is .Some(why) { return .err(422, why) }
+        let id = insert(a) catch {
+            sql.Error.UniqueViolation => return .err(409, .Duplicate),
+            e => fail e,
+        }
+        .created(Address { id, street: a.street.clone(), city: a.city.clone() })
+    } catch { e => failed("${e}") }
+}
+
+/// Logs the details and keeps them out of the reply.
+priv fn failed(why: str) -> http.Response needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("addresses: ${why}")
+    web.http.rpc_error_response(500, "something went wrong")
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow, http.RouteConflict, sql.Error } {
+    provide { std.sys.Host, sql.sqlite.Open("addresses.db", .{}), Site } {
+        let args = std.os.args()
+        let port = if args.len() > 0 { std.num.parse_u16(args[0])? } else { 8080 }
+        create_table()?
+        http.serve(port)?
+    }
+}

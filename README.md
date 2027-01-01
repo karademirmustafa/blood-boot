@@ -11,6 +11,7 @@ Add address management to an existing customer API. Check validation, permission
 ## Explore the project
 
 - [Developer experience](docs/EXPERIENCE.md) describes the first five minutes.
+- [One contract for page and server](experiments/web/README.md) tries the web side of the project.
 - [Engineering workflow](docs/OPERATIONS.md) explains how to pick, measure and review a change.
 
 ## Check the starter
