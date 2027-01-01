@@ -90,6 +90,17 @@ Release tags (`v*`) cannot be moved or deleted.
 
 The [engineering workflow](docs/OPERATIONS.md) has the full process.
 
-## Use coding agents responsibly
+## Use a coding agent
 
-Agent-assisted changes are welcome. Point the agent to [AGENTS.md](AGENTS.md), then read, run and understand the result before you submit it. Answer review questions yourself. Pull requests nobody has checked may be closed without a full review.
+Agent-assisted changes are welcome with any tool. All of them share [AGENTS.md](AGENTS.md), so there is nothing to set up for these:
+
+| Tool | How it loads the guide |
+|---|---|
+| Codex, Cursor, Antigravity, Copilot cloud agent and CLI | Reads `AGENTS.md` directly |
+| Claude Code | `CLAUDE.md` imports it |
+| Gemini CLI | `.gemini/settings.json` names it |
+| Aider | `.aider.conf.yml` loads it |
+
+With any other tool, ask the agent to read `AGENTS.md` first. To support a new tool, add the smallest file that points to `AGENTS.md`. Do not copy the rules.
+
+Read, run and understand the result before you submit it. Answer review questions yourself. Pull requests nobody has checked may be closed without a full review.

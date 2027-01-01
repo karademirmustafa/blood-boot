@@ -14,7 +14,7 @@ New production regressions or contributor reports have priority. When already at
 
 ## Review every change
 
-Use CodeRabbit if the repository already has an authorized installation and private-code access. Verify coverage of the exact head. Do not install external services or send private source elsewhere without permission. Otherwise call the independent blood-reviewer agent. Provide a sanitized diff, requirements and real test evidence. If unavailable, leave review pending. Do not invent an approval.
+Use CodeRabbit if the repository already has an authorized installation and private-code access. Verify coverage of the exact head. Do not install external services or send private source elsewhere without permission. Otherwise run an independent review with [the review rubric](REVIEW.md) in a fresh session of any agent. Claude Code provides it as the blood-reviewer agent. Provide a sanitized diff, requirements and real test evidence. If unavailable, leave review pending. Do not invent an approval.
 
 Keep one updated review summary per PR with the head SHA, change walkthrough, key findings, regression risk and measured deltas. Verify suggestions against code. Resolve P0/P1 before merge, justify or track P2 and leave P3 optional. Re-run tests and request another review after changes. Observe rulesets and human approval requirements. Do not let automation review itself into a merge. Check final squash title and body for attribution trailers. Only merge a reviewed head with passing required checks.
 
