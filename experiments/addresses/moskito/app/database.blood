@@ -1,0 +1,25 @@
+namespace app
+
+/// What a client learns when a query fails. `stored` logs the cause.
+@derive(Copy)
+enum Database {
+    /// A duplicate value, or a reference to a row that does not exist.
+    Conflict,
+    Unavailable,
+    Failed,
+}
+
+impl http.Status for Database {
+    fn status(e: Self) -> u16 { match e { .Conflict => 409, .Unavailable => 503, .Failed => 500 } }
+}
+
+fn stored<T>(move r: Result<T, sql.Error>) -> T needs { moskito.web.Log, moskito.web.RequestId, std.sys.Clock } fails { Database } {
+    let e = match move r { .Ok(value) => return value, .Err(e) => e }
+    let kind = match e {
+        .UniqueViolation | .ForeignKeyViolation | .Constraint => Database.Conflict,
+        .Connection | .Busy | .Timeout => Database.Unavailable,
+        _ => Database.Failed,
+    }
+    if !(kind is .Conflict) { moskito.web.log("error", "query failed", [("cause", "$e")]) }
+    fail kind
+}

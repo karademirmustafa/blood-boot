@@ -1,0 +1,13 @@
+Package {
+    name: "app"
+    entry: "app.main"
+    deps: [
+        Dep { name: "moskito", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "moskito.web", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "config", source: .Blood, caps: [.Env, .Fs] }
+        Dep { name: "moskito.db", caps: [.Clock, .Stdio] }
+        Dep { name: "sql", source: .Blood, caps: [.Clock] }
+        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+    ]
+}

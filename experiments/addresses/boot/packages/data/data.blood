@@ -1,0 +1,43 @@
+/// Database results and input text as HTTP failures.
+namespace boot.data
+
+/// Database details stay out of responses.
+@derive(Copy, Eq, Show)
+pub enum Database { Conflict, Unavailable, Failed }
+
+impl http.Status for Database {
+    fn status(e: Self) -> u16 { match e { .Conflict => 409, .Unavailable => 503, .Failed => 500 } }
+}
+
+pub fn stored<T>(move result: Result<T, sql.Error>) -> T fails { Database } {
+    let error = match move result { .Ok(value) => return value, .Err(e) => e }
+    fail match error {
+        .UniqueViolation | .ForeignKeyViolation | .Constraint => Database.Conflict,
+        .Connection | .Busy | .Timeout => Database.Unavailable,
+        _ => Database.Failed,
+    }
+}
+
+/// The one row a request named, or 404.
+pub fn found<T>(move result: Result<Option<T>, sql.Error>) -> T fails { std.NotFound, Database } {
+    match move stored(move result)? {
+        .Some(row) => row
+        .None => fail std.NotFound {}
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Invalid { Text }
+
+impl http.Status for Invalid {
+    fn status(_: Self) -> u16 { 422 }
+}
+
+/// `value` without surrounding spaces, from 1 to `max` characters.
+pub fn text(value: str, max: u64) -> str fails { Invalid } {
+    let trimmed = value.trim()
+    let length: u64 = 0
+    for _ in trimmed.chars() { length += 1 }
+    if length == 0 || length > max { fail Invalid.Text }
+    trimmed
+}

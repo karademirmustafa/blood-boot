@@ -1,0 +1,99 @@
+--- a/main.blood
++++ b/main.blood
+@@ -50,6 +50,31 @@
+ @derive(std.Json)
+ struct Customer.Input { name: str }
+ 
++@derive(sql.Row, std.Json)
++struct Address { id: i64, line: str, city: str, postal_code: str }
++
++@derive(std.Json)
++struct Address.Input { line: str, city: str, postal_code: str }
++
++@derive(Copy, Eq, Show)
++enum Invalid { Field }
++
++impl http.Status for Invalid {
++    fn status(_: Self) -> u16 { 422 }
++}
++
++fn clean(value: str) -> str fails { Invalid } {
++    let text = value.trim()
++    let length: u64 = 0
++    for _ in text.chars() { length += 1 }
++    if length == 0 || length > 200 { fail Invalid.Field }
++    text
++}
++
++fn Address.Input.cleaned(input: Address.Input) -> Address.Input fails { Invalid } {
++    Address.Input { line: clean(input.line)?, city: clean(input.city)?, postal_code: clean(input.postal_code)? }
++}
++
+ @derive(http.Api)
+ service Api {
+     @http.post(path: "/customers", status: 201)
+@@ -60,6 +85,23 @@
+     @http.get(path: "/customers/{id}")
+     @http.headers(auth: "Authorization")
+     fn get_customer(auth: Option<str>, id: i64) -> Customer fails { Denied, std.NotFound, Database }
++
++    @http.get(path: "/customers/{id}/addresses")
++    @http.headers(auth: "Authorization")
++    fn list_addresses(auth: Option<str>, id: i64) -> Vec<Address> fails { Denied, std.NotFound, Database }
++
++    @http.post(path: "/customers/{id}/addresses", status: 201)
++    @http.headers(auth: "Authorization")
++    @http.body(input)
++    fn create_address(auth: Option<str>, id: i64, input: Address.Input) -> Address fails { Denied, std.NotFound, Invalid, Database }
++
++    @http.get(path: "/customers/{id}/addresses/{address_id}")
++    @http.headers(auth: "Authorization")
++    fn get_address(auth: Option<str>, id: i64, address_id: i64) -> Address fails { Denied, std.NotFound, Database }
++
++    @http.delete(path: "/customers/{id}/addresses/{address_id}", status: 204)
++    @http.headers(auth: "Authorization")
++    fn delete_address(auth: Option<str>, id: i64, address_id: i64) fails { Denied, std.NotFound, Database }
+ }
+ 
+ fn owned_customer(user: str, id: i64) -> Customer needs { sql.Db } fails { std.NotFound, Database } {
+@@ -76,6 +118,28 @@
+     fn get_customer(auth: Option<str>, id: i64) -> Customer fails { Denied, std.NotFound, Database } {
+         owned_customer(Auth.user(auth)?, id)?
+     }
++
++    fn list_addresses(auth: Option<str>, id: i64) -> Vec<Address> fails { Denied, std.NotFound, Database } {
++        let customer = owned_customer(Auth.user(auth)?, id)?
++        stored(try sql"SELECT id, line, city, postal_code FROM addresses WHERE customer_id = ${customer.id} ORDER BY id".query_as<Address>())?
++    }
++
++    fn create_address(auth: Option<str>, id: i64, input: Address.Input) -> Address fails { Denied, std.NotFound, Invalid, Database } {
++        let customer = owned_customer(Auth.user(auth)?, id)?
++        let a = input.cleaned()?
++        stored(try sql"INSERT INTO addresses(customer_id, line, city, postal_code) VALUES(${customer.id}, ${a.line}, ${a.city}, ${a.postal_code}) RETURNING id, line, city, postal_code".returning_one<Address>())?
++    }
++
++    fn get_address(auth: Option<str>, id: i64, address_id: i64) -> Address fails { Denied, std.NotFound, Database } {
++        let customer = owned_customer(Auth.user(auth)?, id)?
++        let found = stored(try sql"SELECT id, line, city, postal_code FROM addresses WHERE id = $address_id AND customer_id = ${customer.id}".query_opt<Address>())?
++        found ?? fail std.NotFound {}
++    }
++
++    fn delete_address(auth: Option<str>, id: i64, address_id: i64) fails { Denied, std.NotFound, Database } {
++        let customer = owned_customer(Auth.user(auth)?, id)?
++        if stored(try sql"DELETE FROM addresses WHERE id = $address_id AND customer_id = ${customer.id}".exec())? == 0 { fail std.NotFound {} }
++    }
+ }
+ 
+ fn migrations() -> Vec<sql.Migration> {
+@@ -85,6 +149,11 @@
+             name: "create_customers",
+             up: "CREATE TABLE customers(id INTEGER PRIMARY KEY, owner TEXT NOT NULL, name TEXT NOT NULL)",
+         },
++        sql.Migration {
++            version: 2,
++            name: "create_addresses",
++            up: "CREATE TABLE addresses(id INTEGER PRIMARY KEY, customer_id INTEGER NOT NULL REFERENCES customers(id), line TEXT NOT NULL, city TEXT NOT NULL, postal_code TEXT NOT NULL)",
++        },
+     ]
+ }
+ 

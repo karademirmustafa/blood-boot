@@ -1,0 +1,26 @@
+/// Who is calling. Pass the `Authorization` header to `boot.auth.user`.
+namespace boot.auth
+
+@derive(Copy, Eq, Show)
+pub enum Denied { Unknown }
+
+impl http.Status for Denied {
+    fn status(_: Self) -> u16 { 401 }
+}
+
+pub shareable service Auth { fn user(header: Option<str>) -> str fails { Denied } }
+
+pub fn user(header: Option<str>) -> str needs { Auth } fails { Denied } { Auth.user(header)? }
+
+/// Bearer tokens written as `user=token,user=token`.
+pub layer Tokens(tokens: std.Redacted<str>): Auth {
+    fn user(header: Option<str>) -> str fails { Denied } {
+        let .Some(given) = header else { fail Denied.Unknown }
+        let configured = tokens.expose().to_owned()
+        for entry in configured.split(",") {
+            let pair = entry.split_once("=") ?? continue
+            if std.Redacted.new("Bearer ${pair.after}").eq_str(given) { return pair.before.clone() }
+        }
+        fail Denied.Unknown
+    }
+}

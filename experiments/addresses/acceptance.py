@@ -16,7 +16,7 @@ HOME = {"line": "1 Main St", "city": "Ankara", "postal_code": "06100"}
 
 
 @contextmanager
-def serving(binary, database, migrate):
+def serving(binary, database, migrate, stderr=None):
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
@@ -25,8 +25,8 @@ def serving(binary, database, migrate):
     cwd = os.path.dirname(database)
     if migrate:
         subprocess.run([binary, *shlex.split(migrate)], env=env, cwd=cwd, check=True, timeout=30,
-                       stdout=subprocess.DEVNULL)
-    server = subprocess.Popen([binary], env=env, cwd=cwd)
+                       stdout=subprocess.DEVNULL, stderr=stderr)
+    server = subprocess.Popen([binary], env=env, cwd=cwd, stderr=stderr)
     try:
         deadline = time.monotonic() + 10
         while True:
@@ -49,6 +49,7 @@ def serving(binary, database, migrate):
             client.close()
             return response.status, json.loads(data) if response.status in (200, 201) else None
 
+        call.port, call.pid = port, server.pid
         yield call
         server.send_signal(signal.SIGTERM)
         assert server.wait(timeout=10) == 0, "unclean shutdown"
@@ -109,33 +110,25 @@ def addresses(call, customer):
     return path, [home]
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("server", help="binary with the addresses, or the starting version with --start-only")
-    parser.add_argument("--base", help="binary of the starting version, to check the upgrade")
-    parser.add_argument("--start-only", action="store_true", help="check only the customer API")
-    parser.add_argument("--migrate", default="", help="arguments that prepare the database before a start")
-    args = parser.parse_args()
-    server = os.path.abspath(args.server)
-    if not args.start_only and not args.base:
-        parser.error("--base is required unless --start-only is given")
+def accept(server, base, migrate=""):
     with tempfile.TemporaryDirectory() as tmp:
         database = os.path.join(tmp, "app.db")
-        if args.start_only:
-            with serving(server, database, args.migrate) as call:
-                customers(call)
-                expect("no addresses yet", call("GET", "/customers/1/addresses")[0], 404)
-        else:
-            with serving(os.path.abspath(args.base), database, args.migrate) as call:
-                path, kept = customers(call)
-            with serving(server, database, args.migrate) as call:
-                expect("customer after the upgrade", call("GET", path), (200, kept))
-                customers(call)
-                listing, saved = addresses(call, path)
-            with serving(server, database, args.migrate) as call:
-                expect("addresses after a restart", call("GET", listing), (200, saved))
-    print("accepted")
+        with serving(base, database, migrate) as call:
+            path, kept = customers(call)
+            expect("no addresses yet", call("GET", path + "/addresses")[0], 404)
+        with serving(server, database, migrate) as call:
+            expect("customer after the upgrade", call("GET", path), (200, kept))
+            customers(call)
+            listing, saved = addresses(call, path)
+        with serving(server, database, migrate) as call:
+            expect("addresses after a restart", call("GET", listing), (200, saved))
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("server", help="binary with the addresses")
+    parser.add_argument("base", help="binary of the starting version, to check the upgrade")
+    parser.add_argument("--migrate", default="", help="arguments that prepare the database before a start")
+    args = parser.parse_args()
+    accept(os.path.abspath(args.server), os.path.abspath(args.base), args.migrate)
+    print("accepted")
