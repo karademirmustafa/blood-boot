@@ -1,5 +1,6 @@
 // Adds a resource to a project made from the template. Run it in the project folder:
 // blood run add_resource.blood -- Task tasks title:text done:bool minutes:int
+// A field with the name of a table links to it: Step steps task:tasks title:text
 
 const USAGE: str = "usage: blood run add_resource.blood -- Task tasks title:text done:bool minutes:int"
 
@@ -7,7 +8,7 @@ const USAGE: str = "usage: blood run add_resource.blood -- Task tasks title:text
 const RESERVED: str = "add all alter analyse analyze and any array as asc assert asymmetric authorization autoincrement begin between binary boot both break by case cast catch check clone cmax cmin collate collation column commit concurrently const constraint continue copy create cross ctid current_catalog current_date current_role current_schema current_time current_timestamp current_user default defer deferrable delete desc distinct do drop else end ensures enum errdefer escape except exists fail fails false fetch fn for foreign fork freeze from full grant group having id if ilike impl in index initially inner input insert intersect into is isnull join key lateral layer leading left let like limit linear localtime localtimestamp loop main match migrations move mut namespace natural needs not nothing notnull null of offset on only or order outer overlaps owner placing primary priv provide pub raise recur references region requires return returning right schema_migrations scope select self service session_user set similar some sql struct symmetric system_user table tableoid tablesample test then to to_owned trailing trait transaction true try union unique update use user using values variadic verbose view when where while window with xmax xmin"
 
 /// Types and traits that a type of the same name would hide.
-const BUILT_IN: str = "Clone Copy Default Drop Eq Err Fn Hash Map None Ok Option Ord Result Self Set Show Some Vec"
+const BUILT_IN: str = "Clone Copy Default Drop Eq Err Fn Hash Map None Ok Option Ord Result Self Set Show Some String Substring Vec"
 
 const SOURCE: str = r#"/// @Service@ that belong to the caller.
 namespace app
@@ -22,13 +23,13 @@ struct @Type@.Input { @params@ }
 service @Service@ {
     @http.get(path: "/")
     @http.headers(auth: "Authorization")
-    @http.query_params(after)
-    fn list(auth: Option<str>, after: Option<i64>) -> Vec<@Type@> fails { boot.auth.Denied, boot.data.Database }
+    @http.query_params(@filter@after)
+    fn list(auth: Option<str>, @filter_param@after: Option<i64>) -> Vec<@Type@> fails { boot.auth.Denied, boot.data.Database }
 
     @http.post(path: "/", status: 201)
     @http.headers(auth: "Authorization")
     @http.body(input)
-    fn create(auth: Option<str>, input: @Type@.Input) -> @Type@ fails { boot.auth.Denied, boot.data.Invalid, boot.data.Database }
+    fn create(auth: Option<str>, input: @Type@.Input) -> @Type@ fails { boot.auth.Denied, @missing@boot.data.Invalid, boot.data.Database }
 
     @http.get(path: "/{id}")
     @http.headers(auth: "Authorization")
@@ -46,14 +47,13 @@ service @Service@ {
 
 layer @Service@.Live: @Service@ needs { boot.auth.Auth, sql.Db } {
     /// At most 100 rows. Pass the last id as `after` to get the next ones.
-    fn list(auth: Option<str>, after: Option<i64>) -> Vec<@Type@> fails { boot.auth.Denied, boot.data.Database } {
+    fn list(auth: Option<str>, @filter_param@after: Option<i64>) -> Vec<@Type@> fails { boot.auth.Denied, boot.data.Database } {
         let owner = boot.auth.user(auth)?
-        boot.data.stored(try sql"SELECT id, @columns@ FROM @table@ WHERE owner = $owner AND id > ${after ?? 0} ORDER BY id LIMIT 100".query_as<@Type@>())?
-    }
+@list@    }
 
-    fn create(auth: Option<str>, input: @Type@.Input) -> @Type@ fails { boot.auth.Denied, boot.data.Invalid, boot.data.Database } {
+    fn create(auth: Option<str>, input: @Type@.Input) -> @Type@ fails { boot.auth.Denied, @missing@boot.data.Invalid, boot.data.Database } {
         let owner = boot.auth.user(auth)?
-@clean@        boot.data.stored(try sql"INSERT INTO @table@(owner, @columns@) VALUES($owner, @values@) RETURNING id, @columns@".returning_one<@Type@>())?
+@clean@        @create@
     }
 
     fn get(auth: Option<str>, id: i64) -> @Type@ fails { boot.auth.Denied, std.NotFound, boot.data.Database } {
@@ -63,7 +63,7 @@ layer @Service@.Live: @Service@ needs { boot.auth.Auth, sql.Db } {
 
     fn update(auth: Option<str>, id: i64, input: @Type@.Input) -> @Type@ fails { boot.auth.Denied, std.NotFound, boot.data.Invalid, boot.data.Database } {
         let owner = boot.auth.user(auth)?
-@clean@        boot.data.found(try sql"UPDATE @table@ SET @changes@ WHERE id = $id AND owner = $owner RETURNING id, @columns@".returning_opt<@Type@>())?
+@clean@        boot.data.found(try sql"UPDATE @table@ SET @changes@ WHERE id = $id AND owner = $owner@linked@ RETURNING id, @columns@".returning_opt<@Type@>())?
     }
 
     fn delete(auth: Option<str>, id: i64) fails { boot.auth.Denied, std.NotFound, boot.data.Database } {
@@ -76,7 +76,7 @@ fn @Service@.migration(version: i64) -> sql.Migration {
     sql.Migration {
         version,
         name: "create_@table@",
-        up: "CREATE TABLE @table@(id INTEGER PRIMARY KEY, owner TEXT NOT NULL, @definitions@); CREATE INDEX @table@_owner ON @table@(owner, id)",
+        up: "CREATE TABLE @table@(id INTEGER PRIMARY KEY, owner TEXT NOT NULL, @definitions@); CREATE INDEX @table@_owner ON @table@(owner, id)@indexes@",
     }
 }
 "#
@@ -86,7 +86,7 @@ const TESTS: str = r##"namespace app
 test "only the owner can work with @table@" {
     provide { std.sys.Host } {
         provide { sql.sqlite.MemoryWith(.{ migrations: migrations() }), boot.auth.Tokens(std.Redacted.new("ada=ada-token,bob=bob-token")), @layers@Api.Live, Api.Http.App, boot.auth.Guard, boot.web.Health } {
-            let ada = "Authorization: Bearer ada-token\r\nContent-Type: application/json\r\n"
+@parents@            let ada = "Authorization: Bearer ada-token\r\nContent-Type: application/json\r\n"
             let bob = "Authorization: Bearer bob-token\r\nContent-Type: application/json\r\n"
             let input = r#"{@input@}"#
             let row = r#"{"id":1,@output@}"#
@@ -101,7 +101,7 @@ test "only the owner can work with @table@" {
             assert http.call(.Get, "/@table@/1", bob).status == 404
             assert http.call(.Put, "/@table@/1", bob, input).status == 404
             assert http.call(.Delete, "/@table@/1", bob).status == 404
-            assert http.call(.Post, "/@table@", ada, "{}").status == 422
+@link_tests@            assert http.call(.Post, "/@table@", ada, "{}").status == 422
             assert http.call(.Get, "/@table@").status == 401
             assert http.call(.Delete, "/@table@/1", ada).status == 204
             assert http.call(.Get, "/@table@/1", ada).status == 404
@@ -112,21 +112,43 @@ test "only the owner can work with @table@" {
 
 struct Refused { reason: str }
 
-struct Field { name: str, kind: Kind }
+/// `table` is where a link points, and empty for the other kinds.
+struct Field { name: str, kind: Kind, table: str }
 
 @derive(Copy, Eq)
-enum Kind { Text, Int, Bool }
+enum Kind { Text, Int, Bool, Link }
+
+struct File { path: str, text: str }
+
+const LIST: str = r#"        boot.data.stored(try sql"SELECT id, @columns@ FROM @table@ WHERE owner = $owner AND id > ${after ?? 0} ORDER BY id LIMIT 100".query_as<@Type@>())?
+"#
+
+const LIST_OF_LINK: str = r#"        let start = after ?? 0
+        let rows = match @link@ {
+            .Some(parent) => try sql"SELECT id, @columns@ FROM @table@ WHERE @link@ = $parent AND owner = $owner AND id > $start ORDER BY id LIMIT 100".query_as<@Type@>()
+            .None => try sql"SELECT id, @columns@ FROM @table@ WHERE owner = $owner AND id > $start ORDER BY id LIMIT 100".query_as<@Type@>()
+        }
+        boot.data.stored(rows)?
+"#
+
+const CREATE: str = r#"boot.data.stored(try sql"INSERT INTO @table@(owner, @columns@) VALUES($owner, @values@) RETURNING id, @columns@".returning_one<@Type@>())?"#
+
+/// No row comes back when a link names a row of another user, which answers 404.
+const CREATE_LINKED: str = r#"boot.data.found(try sql"INSERT INTO @table@(owner, @columns@) SELECT $owner, @values@ WHERE @exists@ RETURNING id, @columns@".returning_opt<@Type@>())?"#
+
+const LINK_TESTS: str = r##"            assert http.call(.Get, "/@table@?@link@=1", ada).body.as_bytes().to_str()? == "[$row]"
+            assert http.call(.Get, "/@table@?@link@=2", ada).body.as_bytes().to_str()? == "[]"
+            assert http.call(.Post, "/@table@", bob, input).status == 404
+            assert http.call(.Put, "/@table@/1", ada, r#"{@wrong@}"#).status == 404
+"##
 
 fn parse_field(arg: str) -> Field fails { Refused } {
     let parts = arg.split(":")
     if parts.len() != 2 { fail Refused { reason: "`$arg` is not a field. $USAGE" } }
-    let kind = match parts[1] {
-        "text" => Kind.Text,
-        "int" => Kind.Int,
-        "bool" => Kind.Bool,
-        other => fail Refused { reason: "`$other` is not a type. Use text, int or bool" },
-    }
-    Field { name: snake(parts[0])?, kind }
+    let name = snake(parts[0])?
+    let kind = match parts[1] { "text" => Kind.Text, "int" => Kind.Int, "bool" => Kind.Bool, _ => Kind.Link }
+    if kind != .Link { return Field { name, kind, table: "" } }
+    Field { name: if name.ends_with("_id") { name } else { "${name}_id" }, kind, table: snake(parts[1])? }
 }
 
 fn snake(name: str) -> str fails { Refused } {
@@ -210,13 +232,66 @@ fn layers(main: str) -> str fails { Refused } {
     text
 }
 
-fn column(f: Field) -> str {
-    let kind = match f.kind { .Text => "TEXT", .Int => "BIGINT", .Bool => "BOOLEAN" }
-    "${f.name} $kind NOT NULL"
+/// What the migrations in `app/` put between the brackets of `CREATE TABLE table(...)`.
+fn definition(files: Vec<File>, table: str) -> Option<str> {
+    let mark = "CREATE TABLE $table("
+    for file in files {
+        let start = (file.text.find(mark) catch { _ => continue }) + mark.len()
+        let depth: i64 = 1
+        for at in start..file.text.len() {
+            let b = file.text.byte(at)
+            if b == '(' { depth += 1 }
+            if b == ')' { depth -= 1 }
+            if depth == 0 { return .Some(file.text[start..at].clone()) }
+        }
+    }
+    .None
 }
 
+/// Statements that give a test a row of ada with id 1 and one of bob with id 2 in `table`, and the rows they link to.
+fn rows(files: Vec<File>, table: str, mut done: Vec<str>) -> str fails { Refused } {
+    if done.contains(table) { return "" }
+    done.push(table.clone())
+    let columns = definition(files, table) ?? fail Refused { reason: "`$table` is not a type or a table. Use text, int, bool or a table in app/" }
+    let text = ""
+    let names = "owner"
+    let ada = "'ada'"
+    let bob = "'bob'"
+    let owned = false
+    for column in columns.split(", ") {
+        let words = column.trim().split(" ")
+        if words[0] == "owner" { owned = true }
+        if words[0] == "owner" || words[0] == "id" || !column.contains("NOT NULL") || column.contains("DEFAULT") { continue }
+        let (first, second) = match words[1] {
+            "TEXT" => ("'x'", "'y'"),
+            "INTEGER" | "BIGINT" => ("7", "8"),
+            "BOOLEAN" => ("true", "true"),
+            _ => fail Refused { reason: "The test cannot fill `${column.trim()}` of `$table`" },
+        }
+        if column.contains("REFERENCES ") {
+            first = "1"
+            second = "2"
+            text.push(rows(files, column.split("REFERENCES ")[1].split("(")[0].trim().clone(), mut done)?)
+        }
+        names.push(", ${words[0]}")
+        ada.push(", $first")
+        bob.push(", $second")
+    }
+    if !owned { fail Refused { reason: "`$table` has no `owner` column, so a link could reach rows of another user" } }
+    text.push("            let _ = sql\"INSERT INTO $table($names) VALUES($ada), ($bob)\".exec()?\n")
+    text
+}
+
+fn column(f: Field) -> str {
+    let kind = match f.kind { .Text => "TEXT", .Bool => "BOOLEAN", _ => "BIGINT" }
+    let link = if f.kind == .Link { " REFERENCES ${f.table}(id)" } else { "" }
+    "${f.name} $kind NOT NULL$link"
+}
+
+fn exists(f: Field) -> str { "EXISTS(SELECT 1 FROM ${f.table} WHERE id = ${value(f)} AND owner = $$owner)" }
+
 fn param(f: Field) -> str {
-    let kind = match f.kind { .Text => "str", .Int => "i64", .Bool => "bool" }
+    let kind = match f.kind { .Text => "str", .Bool => "bool", _ => "i64" }
     "${f.name}: $kind"
 }
 
@@ -225,8 +300,8 @@ fn value(f: Field) -> str { if f.kind == .Text { "$$${f.name}" } else { "$${inpu
 
 fn clean(f: Field) -> str { if f.kind == .Text { "        let ${f.name} = boot.data.text(input.${f.name}, 200)?\n" } else { "" } }
 
-fn sample(f: Field, text: str) -> str {
-    let value = match f.kind { .Text => "\"$text\"", .Int => "7", .Bool => "true" }
+fn sample(f: Field, text: str, link: str) -> str {
+    let value = match f.kind { .Text => "\"$text\"", .Int => "7", .Bool => "true", .Link => link }
     "\"${f.name}\":$value"
 }
 
@@ -255,31 +330,53 @@ fn add(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { Refused, std.
     }
 
     if !std.sys.Fs.exists("app/main.blood")? { fail Refused { reason: "There is no app/main.blood here. Run this in the project folder" } }
-    let edits: Vec<(str, str)> = []
-    let provided = false
-    let others = ""
+    let files: Vec<File> = []
     for entry in std.sys.Fs.list("app")? {
         let name = entry.name
         if !name.ends_with(".blood") { continue }
         if name == "$table.blood" || name == "${table}_tests.blood" { fail Refused { reason: "app/$name already exists" } }
-        let path = "app/$name"
-        let before = std.sys.Fs.read_text(path)?
-        for taken in ["struct $kind ", "struct $service ", "enum $kind ", "enum $service ", "service $kind ", "service $service ", "TABLE $table(", "INDEX $table ", "INDEX ${table}_owner "] {
+        files.push(File { path: "app/$name", text: std.sys.Fs.read_text("app/$name")? })
+    }
+    let links = [f.clone() for f in fields if f.kind == .Link]
+    let parents = ""
+    let done: Vec<str> = []
+    for f in links { parents.push(rows(files, f.table, mut done)?) }
+
+    let edits: Vec<(str, str)> = []
+    let provided = false
+    let others = ""
+    for file in files {
+        let path = file.path.clone()
+        let before = file.text.clone()
+        for taken in ["struct $kind ", "struct $service ", "enum $kind ", "enum $service ", "service $kind ", "service $service ", "TABLE $table(", "TABLE ${table}_owner(", "INDEX $table ", "INDEX ${table}_owner "] {
             if before.contains(taken) { fail Refused { reason: "$path already has `${taken.trim()}`" } }
         }
         let connected = before.clone()
-        if name == "main.blood" {
+        if path == "app/main.blood" {
             if before.contains("fn $table(") { fail Refused { reason: "$path already has `fn $table`" } }
             connected = connect(before, service, table)?
             others = layers(connected)?
         }
         let text = connected.replace(" Api.Live,", " $service.Live, Api.Live,")
-        if name == "main.blood" { provided = text != connected }
+        if path == "app/main.blood" { provided = text != connected }
         if text != before { edits.push((path, text)) }
     }
     if !provided { fail Refused { reason: "app/main.blood does not provide `Api.Live,`. Nothing was changed" } }
 
+    let linked = links.len() > 0
+    // The pieces with placeholders of their own come first.
     let values: Vec<(str, str)> = [
+        ("list", (if linked { LIST_OF_LINK } else { LIST }).clone()),
+        ("create", (if linked { CREATE_LINKED } else { CREATE }).clone()),
+        ("link_tests", (if linked { LINK_TESTS } else { "" }).clone()),
+        ("filter", if linked { "@link@, " } else { "" }),
+        ("filter_param", if linked { "@link@: Option<i64>, " } else { "" }),
+        ("link", if linked { links[0].name.clone() } else { "" }),
+        ("missing", if linked { "std.NotFound, " } else { "" }),
+        ("exists", list(links, " AND ", exists)),
+        ("linked", list(links, "", |f| " AND ${exists(f)}")),
+        ("indexes", list(links, "", |f| "; CREATE INDEX ${table}_${f.name} ON $table(${f.name}, id)")),
+        ("parents", parents),
         ("Type", kind.clone()),
         ("Service", service.clone()),
         ("table", table.clone()),
@@ -290,14 +387,15 @@ fn add(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { Refused, std.
         ("changes", list(fields, ", ", |f| "${f.name} = ${value(f)}")),
         ("definitions", list(fields, ", ", column)),
         ("clean", list(fields, "", clean)),
-        ("input", list(fields, ",", |f| sample(f, " x "))),
-        ("output", list(fields, ",", |f| sample(f, "x"))),
+        ("input", list(fields, ",", |f| sample(f, " x ", "1"))),
+        ("output", list(fields, ",", |f| sample(f, "x", "1"))),
+        ("wrong", list(fields, ",", |f| sample(f, "x", "2"))),
         ("layers", others),
     ]
     // The new files come first, so that a write that fails does not leave main.blood pointing at nothing.
-    let files: Vec<(str, str)> = [("app/$table.blood", fill(SOURCE, values)), ("app/${table}_tests.blood", fill(TESTS, values))]
-    for edit in edits { files.push(edit.clone()) }
-    for (path, text) in files {
+    let written: Vec<(str, str)> = [("app/$table.blood", fill(SOURCE, values)), ("app/${table}_tests.blood", fill(TESTS, values))]
+    for edit in edits { written.push(edit.clone()) }
+    for (path, text) in written {
         std.sys.Fs.write_atomic(path, std.bytes.of_str(text).view_of())?
         std.sys.Stdio.eprintln("wrote $path")
     }
