@@ -11,14 +11,13 @@ Start with [Build your first API](first-api.md). It goes from a clean checkout t
 | [Pinned toolchain](../../experiments/toolchain/README.md) | Install one exact Blood release and prove that it builds the same binary twice | Available |
 | [HTTP reference](../../experiments/http/README.md) | Start a service with routing, JSON and a clean stop | Available |
 | [Comparison of Blood backends](../../research/ALTERNATIVES.md) | Decide between plain Blood, Moskito and Plasma today | Available |
-| [Page and API as separate services](../../experiments/web/README.md) | Run a browser page and an API with SQLite, each built, deployed and stopped on its own | Experiment |
 | Blood Boot starters | Get configuration, a database and health checks without repeating the setup | Planned, after the [investment decision](https://github.com/karademirmustafa/blood-boot/issues/53) |
 
 If you need a fuller backend framework now, read the comparison first. Moskito already has generators and migrations, but it is alpha and uses an older compiler.
 
 ## How the backend and the web side relate
 
-They are independent. You can use either one alone, and neither has to be released with the other. When a page calls an API, the two agree only on paths, types and errors.
+The web side is a project of its own, [Veinlet](https://github.com/karademirmustafa/veinlet). You can use either one alone, and neither has to be released with the other. When a page calls an API, the two agree only on paths, types and errors.
 
 ## What these guides promise
 

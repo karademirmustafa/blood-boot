@@ -1,4 +1,2 @@
 /tools/*.py linguist-detectable=false
 /benchmarks/*.py linguist-detectable=false
-/experiments/**/*.py linguist-detectable=false
-/experiments/**/Dockerfile linguist-detectable=false
