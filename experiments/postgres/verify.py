@@ -64,6 +64,10 @@ def expect(label, seen, wanted):
 def main():
     with tempfile.TemporaryDirectory() as work:
         server = build(os.path.abspath(sys.argv[1]), work)
+        api = subprocess.run([server, "describe"], env={}, check=True, capture_output=True, timeout=10).stdout
+        expect("described routes", [(r["method"], r["path"], r["errors"]) for r in json.loads(api)["routes"]],
+               [("GET", "/accounts/{id}", ["Database", "NotFound"]),
+                ("POST", "/transfers", ["Database", "InvalidTransfer", "NotFound"])])
         for _ in range(2):  # A repeated migration must change nothing.
             subprocess.run([server, "migrate"], check=True, timeout=30)
         for wrong in ({"THREADS": "0"}, {"THREADS": "65"}, {"PORT": "0"}):

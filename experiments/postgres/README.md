@@ -1,6 +1,6 @@
 # Two instances, one PostgreSQL
 
-Several copies of one app serve the same data, and a failed transfer leaves no trace. The [app](app/main.blood) moves money between two accounts. It uses `boot.web` and `boot.data` without the login module, and the official `sql.pg` driver.
+Several copies of one app serve the same data, and a failed transfer leaves no trace. The [app](app/main.blood) moves money between two accounts. It uses `boot.web`, `boot.data` and `boot.describe` without the login module, and the official `sql.pg` driver.
 
 **Result** · All checks in [verify.py](verify.py) pass on PostgreSQL 16 with two instances:
 
@@ -22,6 +22,18 @@ Each instance serves on 4 threads by default. Set `THREADS` to change that. Each
 | 8 | 50,660 (48,861 to 55,584) | 2.0 ms |
 
 Median and range of three runs on a 4 vCPU Linux machine, which also ran PostgreSQL and the load. Each run was `wrk -t1 -c32 -d3s --latency http://127.0.0.1:8080/accounts/1`. Start with one thread per core and measure your own queries.
+
+## For agents
+
+The app's `describe` command prints the API as JSON and needs no database:
+
+```json
+{"operation":"get_account","method":"GET","path":"/accounts/{id}","status":200,
+ "inputs":[{"name":"id","location":"path","type":"i64","required":true}],
+ "output":"Account","errors":["Database","NotFound"]}
+```
+
+The compiler derives it from the service, so it cannot fall behind the code. Add the namespace to see the fields of a type: `blood show app.Transfer`. The JSON does not give the status code of each error yet, and [other limits](../../packages/README.md) apply.
 
 ## Run it
 

@@ -3,6 +3,7 @@ Package {
     entry: "app.main"
     deps: [
         Dep { name: "boot.data", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "boot.describe", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "boot.web", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "config", source: .Blood, caps: [.Env, .Fs] }
         Dep { name: "crypto", source: .Blood }

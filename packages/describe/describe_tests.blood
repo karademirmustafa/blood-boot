@@ -1,0 +1,45 @@
+namespace boot.describe
+
+@derive(Copy)
+struct Full {}
+
+impl http.Status for Full {
+    fn status(_: Self) -> u16 { 507 }
+}
+
+@derive(std.Json)
+struct Note { text: str }
+
+@derive(Copy, http.Query)
+struct Page { limit: i64 }
+
+@derive(http.Api)
+service Notes {
+    @http.get(path: "/notes/{id}")
+    @http.headers(auth: "Authorization")
+    fn read(auth: Option<str>, id: i64) -> Note fails { std.NotFound }
+
+    @http.post(path: "/notes", status: 201)
+    @http.body(note)
+    fn write(note: Note) fails { std.NotFound, Full }
+
+    @http.get(path: "/notes")
+    @http.query_struct(page)
+    fn list(page: Page) -> Vec<Note>
+}
+
+test "the JSON keeps its shape and order" {
+    assert json(Notes.Http.contract()) == std.text.join([
+        "{\"version\":1,\"service\":\"Notes\",\"routes\":[",
+        "{\"operation\":\"read\",\"method\":\"GET\",\"path\":\"/notes/{id}\",\"status\":200,\"inputs\":[",
+        "{\"name\":\"Authorization\",\"location\":\"header\",\"type\":\"Option<str>\",\"required\":false},",
+        "{\"name\":\"id\",\"location\":\"path\",\"type\":\"i64\",\"required\":true}],",
+        "\"output\":\"Note\",\"errors\":[\"NotFound\"]},",
+        "{\"operation\":\"write\",\"method\":\"POST\",\"path\":\"/notes\",\"status\":201,\"inputs\":[",
+        "{\"name\":\"note\",\"location\":\"body\",\"type\":\"Note\",\"required\":true}],",
+        "\"output\":\"()\",\"errors\":[\"Full\",\"NotFound\"]},",
+        "{\"operation\":\"list\",\"method\":\"GET\",\"path\":\"/notes\",\"status\":200,\"inputs\":[",
+        "{\"name\":\"page\",\"location\":\"query\",\"type\":\"Page\",\"required\":false}],",
+        "\"output\":\"Vec<Note>\",\"errors\":[]}]}",
+    ], "")
+}
