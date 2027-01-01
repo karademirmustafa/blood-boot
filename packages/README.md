@@ -19,6 +19,6 @@ provide { boot.auth.Tokens(tokens), Api.Live, Api.Http.App, boot.auth.Guard, boo
 
 `serve` handles one request at a time. With a database that waits on the network, use `serve_threads`, as the [PostgreSQL example](../experiments/postgres/app/main.blood) does.
 
-`boot.describe` lists the errors that an operation declares. Invalid input and layers such as a login can add others. Names have no namespace. A query struct appears as one optional input with the struct's name, but a request sends its fields.
+`boot.describe` lists the errors that an operation declares. Invalid input and layers such as a login can add others. Names have no namespace. A query struct appears as one optional input with the parameter's name, but a request sends the struct's fields.
 
 The [address app](../experiments/addresses/boot/app/main.blood) uses `boot.web`, `boot.auth` and `boot.data`. Nothing is released yet, and names can change.
