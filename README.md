@@ -9,7 +9,7 @@ An experimental Blood backend project exploring how coding agents can change an 
 - Fast development, with every change verified by the compiler and independent tests.
 - Good runtime performance, backed by measurements that anyone can repeat.
 - Deployment as one small binary or container.
-- Separate web and backend services that deploy and scale on their own, and modules you can use one at a time.
+- Services that deploy and scale on their own, independent of any web frontend, and modules you can use one at a time.
 - Code and tools that let a coding agent make a correct change with little context.
 
 ## First experiment

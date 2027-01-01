@@ -2,40 +2,44 @@
 
 [TASK.md](TASK.md) adds addresses to an existing customer API. We solved it with plain Blood, with [Moskito](https://github.com/DarthBenro008/moskito) and with a small prototype of Blood Boot. [acceptance.py](acceptance.py) checks each one over real sockets and knows nothing about the code.
 
-**Result** · All three pass. The prototype needs the least application code but is no faster than plain Blood. Moskito is slower with its defaults and the fastest when tuned. This does not justify a new general framework.
+**Result** · All three pass. The prototype needs the least application code but is no faster than plain Blood. Moskito is slower with its defaults and the fastest when tuned. This result alone does not justify a new general framework.
 
 ## Results
 
-Linux x86-64, 4 vCPU at 2.10 GHz, 2027-01-01. Load is `wrk` with 32 connections for 3 s on the same machine, median of 3 rounds with the range in brackets.
+[results.txt](results.txt) has the raw output and the machine. Load comes from `wrk` with 32 connections on the same machine. Each value is the median of three, with the range in brackets.
 
 | | Plain Blood | Prototype | Moskito | Moskito tuned |
 |---|---|---|---|---|
 | Acceptance | Passed | Passed | Passed | Passed |
 | Compiler | 0.0.30 | 0.0.30 | 0.0.25 | 0.0.25 |
-| Starting app, lines | 103 | 61 | 188 | 188 |
+| Starting app, lines | 114 | 61 | 188 | 188 |
 | Lines added for the task | 69 | 53 | 88 | 88 |
-| Check after an edit | 0.09 s | 0.09 s | 0.13 s | 0.13 s |
-| Build after an edit | 1.4 s | 1.8 s | 6.8 s | 5.8 s |
-| Reads per second | 23,071 (17,855 to 24,816) | 23,655 (20,183 to 24,371) | 7,312 (6,825 to 8,090) | 44,725 (41,821 to 44,784) |
-| Read p99 | 2.5 ms | 2.4 ms | 7.7 ms | 1.4 ms |
-| Writes per second | 12,964 (12,542 to 14,365) | 15,032 (13,911 to 15,083) | 5,503 (4,878 to 5,865) | 18,891 (17,554 to 20,314) |
-| Write p99 | 14.8 ms | 15.9 ms | 18.0 ms | 12.7 ms |
-| Peak memory | 9.5 MB | 9.8 MB | 14.6 MB | 13.2 MB |
+| Check after an edit | 0.09 s | 0.08 s | 0.11 s | 0.10 s |
+| Build after an edit | 1.8 s | 2.2 s | 4.9 s | 4.8 s |
+| Reads per second | 27,517 (27,079 to 27,646) | 27,505 (27,148 to 27,563) | 10,132 (9,268 to 12,844) | 49,124 (48,819 to 49,599) |
+| Read p99 | 1.4 ms | 1.5 ms | 6.0 ms | 1.0 ms |
+| Writes per second | 17,183 (17,013 to 17,255) | 16,921 (16,601 to 17,366) | 7,079 (6,589 to 8,927) | 22,579 (21,822 to 23,932) |
+| Write p99 | 11.0 ms | 11.4 ms | 14.9 ms | 11.1 ms |
+| Peak memory | 10.9 MB | 10.9 MB | 15.7 MB | 14.3 MB |
 | Binary | 5.3 MB | 5.3 MB | 6.5 MB | 6.5 MB |
 
-"Tuned" turns off request logging and runs handlers on the I/O thread (`log_requests: false`, `workers: 0`). By default Moskito logs every request as JSON, adds request IDs and security headers, and passes each request to one of 16 workers. The other two do none of that, so the default columns do not compare equal work. Line counts leave out tests and the framework itself, 97 lines for the prototype and 3,349 for Moskito. Plain Blood and the prototype differ by less than the noise of this machine.
+What limits these numbers:
+
+- "Tuned" turns off request logging and runs handlers on the I/O thread (`log_requests: false`, `workers: 0`). By default Moskito logs every request as JSON and passes it to one of 16 workers. Both Moskito columns also add request IDs and security headers, which the other two do not.
+- Moskito uses an older compiler and older official packages. The table compares whole stacks and does not show which part causes a difference.
+- The load generator shares the CPU with the server. An earlier run on the same machine was up to 30% slower for every version, with the same order for reads.
+- Line counts leave out tests and the framework, which is 108 lines for the prototype and 3,349 for Moskito. One author wrote all three solutions in one sitting, so they are examples and not a study of developer time.
 
 ## Against the project goals
 
 | Goal | What we saw |
 |---|---|
-| Fast, verified development | The compiler answers in about 0.1 s in every version. Moskito adds generators, `explain` and API checks. Its generated CRUD had to be rewritten, because it has no per-owner access, nested routes or trimming, and it limits bytes instead of characters. |
-| Performance | The HTTP engine in Moskito is ahead of the official one here. We would not improve on it by writing our own. |
-| Easy deployment | Each version is one binary that needs only glibc and three environment variables. Moskito applies migrations in a separate `db migrate` step, which is safer with several instances. |
-| Independent scaling | Each API runs without the web side. SQLite ties all three to one host, so running several instances needs PostgreSQL. That is [issue 40](https://github.com/karademirmustafa/blood-boot/issues/40). |
+| Fast, verified development | The compiler answers in about 0.1 s in every version. Moskito adds generators, `explain` and API checks. We rewrote the address code it generated, which had no per-owner access, nested routes or trimming and limits bytes instead of characters. |
+| Safe defaults | Our first plain and prototype versions answered a malformed body before they checked the token. The `Guard` in Moskito had this right from the start. The acceptance checks now cover it. |
+| Performance | The tuned Moskito stack was fastest. The prototype adds no measurable cost to plain Blood. |
+| Easy deployment | Each version is one binary that links only to glibc and reads its settings from environment variables. Moskito applies migrations in a separate `db migrate` step, which is safer with several instances. |
+| Independent scaling | Each API runs without a web frontend. SQLite ties all three to one host, so running several instances needs PostgreSQL. That is [issue 40](https://github.com/karademirmustafa/blood-boot/issues/40). |
 | AI-native | Not measured. It needs repeated agent runs with token counts. |
-
-The same author wrote all three solutions in one sitting, so the line counts are examples and not a study of developer time.
 
 ## Run it
 
@@ -51,4 +55,4 @@ To include Moskito, build its CLI at [`df63ca4`](https://github.com/DarthBenro00
 python3 experiments/addresses/run.py .blood-toolchain/blood --moskito sample path/to/blood-0.0.25 --measure
 ```
 
-Each folder holds the starting version and each `.patch` holds the solution. `moskito/` contains code generated by Moskito under its [MIT license](moskito/LICENSE).
+Each folder holds the starting version and each `.patch` holds the solution. `moskito/` and `moskito.patch` contain code generated by Moskito under its [MIT license](moskito/LICENSE).

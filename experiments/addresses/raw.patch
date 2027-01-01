@@ -1,6 +1,6 @@
 --- a/main.blood
 +++ b/main.blood
-@@ -50,6 +50,31 @@
+@@ -61,6 +61,31 @@
  @derive(std.Json)
  struct Customer.Input { name: str }
  
@@ -32,7 +32,7 @@
  @derive(http.Api)
  service Api {
      @http.post(path: "/customers", status: 201)
-@@ -60,6 +85,23 @@
+@@ -71,6 +96,23 @@
      @http.get(path: "/customers/{id}")
      @http.headers(auth: "Authorization")
      fn get_customer(auth: Option<str>, id: i64) -> Customer fails { Denied, std.NotFound, Database }
@@ -56,7 +56,7 @@
  }
  
  fn owned_customer(user: str, id: i64) -> Customer needs { sql.Db } fails { std.NotFound, Database } {
-@@ -76,6 +118,28 @@
+@@ -87,6 +129,28 @@
      fn get_customer(auth: Option<str>, id: i64) -> Customer fails { Denied, std.NotFound, Database } {
          owned_customer(Auth.user(auth)?, id)?
      }
@@ -85,7 +85,7 @@
  }
  
  fn migrations() -> Vec<sql.Migration> {
-@@ -85,6 +149,11 @@
+@@ -96,6 +160,11 @@
              name: "create_customers",
              up: "CREATE TABLE customers(id INTEGER PRIMARY KEY, owner TEXT NOT NULL, name TEXT NOT NULL)",
          },

@@ -49,8 +49,14 @@ def prepare(name, work, compiler, vendor):
         main.write_text(text)
     run(compiler, "check", cwd=project)
     run(compiler, "lint", cwd=project)
+    if vendor:
+        run(compiler, "test", "app", cwd=project)
     run(compiler, "build", "-o", server, cwd=package)
     return project, base, server
+
+
+def spread(values):
+    return [statistics.median(values), min(values), max(values)]
 
 
 def edit_times(name, project, compiler, rounds=3):
@@ -67,7 +73,7 @@ def edit_times(name, project, compiler, rounds=3):
             if turn:
                 seen[step].append(time.monotonic() - start)
     path.write_text(text)
-    return {f"{step}_s": statistics.median(times) for step, times in seen.items()}
+    return {f"{step}_s": spread(times) for step, times in seen.items()}
 
 
 def load(server, migrate, seconds):
@@ -92,7 +98,7 @@ def load(server, migrate, seconds):
                 result[f"{name}_rps"] = float(re.search(r"Requests/sec:\s+([\d.]+)", out)[1])
                 result[f"{name}_p99_ms"] = float(value) * {"us": 0.001, "ms": 1, "s": 1000}[unit]
             status = Path(f"/proc/{call.pid}/status").read_text()
-            result["peak_mb"] = int(re.search(r"VmHWM:\s+(\d+)", status)[1]) / 1024
+            result["peak_mb"] = int(re.search(r"VmHWM:\s+(\d+)", status)[1]) * 1024 / 1e6
             return result
 
 
@@ -130,8 +136,7 @@ def main():
                     samples[name].append(load(built[name], APPS[name][2], args.seconds))
             for name, seen in samples.items():
                 for metric in seen[0]:
-                    values = sorted(s[metric] for s in seen)
-                    results[name][metric] = [statistics.median(values), values[0], values[-1]]
+                    results[name][metric] = spread([sample[metric] for sample in seen])
     rounded = json.loads(json.dumps(results), parse_float=lambda x: round(float(x), 2))
     print("\n".join(f"{name}: {json.dumps(row)}" for name, row in rounded.items()))
 

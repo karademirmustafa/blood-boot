@@ -2,7 +2,7 @@
 
 Reviewed on 2027-01-01 for [BB-003](https://github.com/karademirmustafa/blood-boot/issues/15).
 
-**Result** · Moskito already covers much of the planned Blood Boot surface and generated the address resource from the first experiment in our README. Permissions, an existing customer API and compatibility are still untested. The maintainer chose to measure a small prototype against Moskito before picking a direction.
+**Result** · Moskito already covers much of the planned Blood Boot surface and generated the address resource from the first experiment in our README. [One task, three ways](../experiments/addresses/README.md) tests permissions, an existing customer API and compatibility. The maintainer chose to measure a small prototype against Moskito before picking a direction.
 
 ## Versions
 

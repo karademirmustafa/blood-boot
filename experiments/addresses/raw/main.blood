@@ -44,6 +44,17 @@ layer Auth.Tokens(tokens: std.Redacted<str>): Auth {
     }
 }
 
+/// Refuses a request without a known token before its body is read.
+layer Guard: http.App needs { http.App, Auth } fails { http.RouteConflict } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { http.App.routes(mut b)? }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        let caller: Option<str> = try Auth.user(req.header("Authorization"))
+        if caller is .None { return http.problem(401u16, "authentication required") }
+        http.App.handle(mut req)
+    }
+}
+
 @derive(sql.Row, std.Json)
 struct Customer { id: i64, name: str }
 
@@ -91,7 +102,7 @@ fn migrations() -> Vec<sql.Migration> {
 pub fn main() fails { config.Error, std.sys.IoError, http.RouteConflict, sql.Error } {
     provide { std.sys.Host } {
         let settings = config.Loader.new().with_env_keys(["PORT", "DATABASE_PATH", "API_TOKENS"]).decode<Settings>()?
-        provide { sql.sqlite.Open(settings.database_path, .{}), Auth.Tokens(settings.tokens.clone()), Api.Live, Api.Http.App } {
+        provide { sql.sqlite.Open(settings.database_path, .{}), Auth.Tokens(settings.tokens.clone()), Api.Live, Api.Http.App, Guard } {
             let _ = sql.migrate(migrations())?
             let listener = http.listen(settings.port)?
             defer { std.sys.Net.close(move listener) ?? () }

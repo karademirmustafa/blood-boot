@@ -47,7 +47,7 @@ def serving(binary, database, migrate, stderr=None):
             response = client.getresponse()
             data = response.read()
             client.close()
-            return response.status, json.loads(data) if response.status in (200, 201) else None
+            return response.status, json.loads(data) if response.status in (200, 201) else data
 
         call.port, call.pid = port, server.pid
         yield call
@@ -63,51 +63,78 @@ def expect(label, seen, wanted):
     assert seen == wanted, f"{label}: expected {wanted}, got {seen}"
 
 
+def create(call, path, body, wanted=None, token=ADA):
+    status, made = call("POST", path, body, token)
+    expect(f"create under {path}", status, 201)
+    expect(f"created under {path}", made, {"id": made.get("id"), **(wanted or body)})
+    return made
+
+
 def customers(call):
-    status, made = call("POST", "/customers", {"name": "Acme"})
-    expect("create customer", (status, sorted(made or {}), made and made["name"]), (201, ["id", "name"], "Acme"))
+    made = create(call, "/customers", {"name": "Acme"})
     path = f"/customers/{made['id']}"
     expect("read customer", call("GET", path), (200, made))
     expect("customer without a token", call("GET", path, token=None)[0], 401)
     expect("customer with an unknown token", call("GET", path, token="wrong")[0], 401)
     expect("create without a token", call("POST", "/customers", {"name": "X"}, token=None)[0], 401)
-    expect("another user's customer", call("GET", path, token=GRACE)[0], 404)
-    expect("missing customer", call("GET", "/customers/999999")[0], 404)
+    missing = call("GET", "/customers/999999")
+    expect("missing customer", missing[0], 404)
+    expect("another user's customer", call("GET", path, token=GRACE), missing)
     expect("malformed customer", call("POST", "/customers", {"name": 5})[0], 422)
+    for body in ({"name": 5}, b"{"):
+        expect("malformed customer without a token", call("POST", "/customers", body, token=None)[0], 401)
     return path, made
 
 
 def addresses(call, customer):
+    """Return every list that must survive a restart, as (token, path, rows)."""
     path = customer + "/addresses"
     expect("empty list", call("GET", path), (200, []))
-    status, home = call("POST", path, {**HOME, "line": "  1 Main St  "})
-    expect("create address", (status, home), (201, {"id": (home or {}).get("id"), **HOME}))
-    _, work = call("POST", path, {**HOME, "city": "İzmir", "line": "ş" * 200})
-    expect("200 characters are allowed", (work or {}).get("line"), "ş" * 200)
+    home = create(call, path, {**HOME, "line": "  1 Main St  "}, HOME)
     one = f"{path}/{home['id']}"
     expect("read address", call("GET", one), (200, home))
-    expect("list addresses", call("GET", path), (200, [home, work]))
+    rows = [home]
+    for field in HOME:
+        longest = {**HOME, field: "ş" * 200}
+        rows.append(create(call, path, {**HOME, field: "  " + "ş" * 200 + "  "}, longest))
+    expect("list addresses", call("GET", path), (200, rows))
+
+    other = f"/customers/{create(call, '/customers', {'name': 'Other'})['id']}/addresses"
+    hers = f"/customers/{create(call, '/customers', {'name': 'Hers'}, token=GRACE)['id']}/addresses"
+    lists = [(ADA, path, rows)]
+    for token, target in [(ADA, other), (GRACE, hers)]:
+        expect("empty list next to others", call("GET", target, token=token), (200, []))
+        lists.append((token, target, [create(call, target, HOME, token=token)]))
 
     for field in HOME:
         for bad in ("", "   ", "x" * 201, None, 5):
             expect(f"{field}={str(bad)[:8]!r}", call("POST", path, {**HOME, field: bad})[0], 422)
         expect(f"no {field}", call("POST", path, {k: v for k, v in HOME.items() if k != field})[0], 422)
-    expect("rejected input is not stored", call("GET", path), (200, [home, work]))
 
-    _, other = call("POST", "/customers", {"name": "Other"})
-    wrong = f"/customers/{other['id']}/addresses/{home['id']}"
-    for method, target, body in [("GET", path, None), ("POST", path, HOME), ("GET", one, None), ("DELETE", one, None)]:
+    absent = "/customers/999999/addresses"
+    for method, tail, body in [("GET", "", None), ("POST", "", HOME), ("GET", f"/{home['id']}", None),
+                               ("DELETE", f"/{home['id']}", None)]:
+        target = path + tail
         expect(f"{method} without a token", call(method, target, body, token=None)[0], 401)
         expect(f"{method} with an unknown token", call(method, target, body, token="wrong")[0], 401)
-        expect(f"{method} as another user", call(method, target, body, token=GRACE)[0], 404)
-    expect("list for a missing customer", call("GET", "/customers/999999/addresses")[0], 404)
-    expect("create for a missing customer", call("POST", "/customers/999999/addresses", HOME)[0], 404)
-    expect("read under the wrong customer", call("GET", wrong)[0], 404)
-    expect("delete under the wrong customer", call("DELETE", wrong)[0], 404)
+        missing = call(method, absent + tail, body)
+        expect(f"{method} for a missing customer", missing[0], 404)
+        expect(f"{method} as another user", call(method, target, body, token=GRACE), missing)
+        if tail:
+            expect(f"{method} under the wrong customer", call(method, other + tail)[0], 404)
+    for body in ({"line": 5}, b"{"):
+        expect("malformed address without a token", call("POST", path, body, token=None)[0], 401)
 
-    expect("delete", call("DELETE", f"{path}/{work['id']}")[0], 204)
-    expect("delete again", call("DELETE", f"{path}/{work['id']}")[0], 404)
-    return path, [home]
+    gone = rows.pop()
+    expect("delete", call("DELETE", f"{path}/{gone['id']}")[0], 204)
+    expect("delete again", call("DELETE", f"{path}/{gone['id']}")[0], 404)
+    check_lists(call, lists)
+    return lists
+
+
+def check_lists(call, lists):
+    for token, path, rows in lists:
+        expect(f"rows of {path}", call("GET", path, token=token), (200, rows))
 
 
 def accept(server, base, migrate=""):
@@ -119,9 +146,9 @@ def accept(server, base, migrate=""):
         with serving(server, database, migrate) as call:
             expect("customer after the upgrade", call("GET", path), (200, kept))
             customers(call)
-            listing, saved = addresses(call, path)
+            lists = addresses(call, path)
         with serving(server, database, migrate) as call:
-            expect("addresses after a restart", call("GET", listing), (200, saved))
+            check_lists(call, lists)
 
 
 if __name__ == "__main__":
