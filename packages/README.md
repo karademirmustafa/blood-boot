@@ -6,7 +6,7 @@ Each folder is its own Blood package that depends only on official ones. Use one
 |---|---|
 | [`boot.web`](web/web.blood) | `serve` with a clean stop, `serve_threads` for several requests at once, and `Health`, which answers `/healthz`. |
 | [`boot.auth`](auth/auth.blood) | `Tokens` names the caller of a bearer token. `Guard` refuses everyone else before the handler runs or the body is parsed. The server still receives the body first, up to 1 MB. |
-| [`boot.describe`](describe/describe.blood) | `json` prints the routes, inputs, types and errors of an API, so an agent can learn it without reading the source. |
+| [`boot.describe`](describe/describe.blood) | `json` prints the routes, inputs, types and declared errors of an API, so an agent can learn it without reading the source. |
 | [`boot.data`](data/data.blood) | `stored` and `found` turn database results into 404, 409, 500 or 503. `text` trims and limits input. |
 
 Layers wrap from left to right, so the health check stays open and everything else needs a token:
@@ -19,4 +19,6 @@ provide { boot.auth.Tokens(tokens), Api.Live, Api.Http.App, boot.auth.Guard, boo
 
 `serve` handles one request at a time. With a database that waits on the network, use `serve_threads`, as the [PostgreSQL example](../experiments/postgres/app/main.blood) does.
 
-The [address app](../experiments/addresses/boot/app/main.blood) uses all three. Nothing is released yet, and names can change.
+`boot.describe` lists the errors that an operation declares. Invalid input and layers such as a login can add others. Names have no namespace. A query struct appears as one optional input with the struct's name, but a request sends its fields.
+
+The [address app](../experiments/addresses/boot/app/main.blood) uses `boot.web`, `boot.auth` and `boot.data`. Nothing is released yet, and names can change.

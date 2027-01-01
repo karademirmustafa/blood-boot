@@ -1,6 +1,6 @@
 # Two instances, one PostgreSQL
 
-Several copies of one app serve the same data, and a failed transfer leaves no trace. The [app](app/main.blood) moves money between two accounts. It uses `boot.web` and `boot.data` without the login module, and the official `sql.pg` driver.
+Several copies of one app serve the same data, and a failed transfer leaves no trace. The [app](app/main.blood) moves money between two accounts. It uses `boot.web`, `boot.data` and `boot.describe` without the login module, and the official `sql.pg` driver.
 
 **Result** · All checks in [verify.py](verify.py) pass on PostgreSQL 16 with two instances:
 
@@ -25,7 +25,7 @@ Median and range of three runs on a 4 vCPU Linux machine, which also ran Postgre
 
 ## For agents
 
-`server describe` prints the API as JSON and needs no database:
+The app's `describe` command prints the API as JSON and needs no database:
 
 ```json
 {"operation":"get_account","method":"GET","path":"/accounts/{id}","status":200,
@@ -33,7 +33,7 @@ Median and range of three runs on a 4 vCPU Linux machine, which also ran Postgre
  "output":"Account","errors":["Database","NotFound"]}
 ```
 
-The compiler derives it from the service, so it cannot fall behind the code. `blood show app.Transfer` prints the fields of a type. The JSON does not give the status code of each error yet.
+The compiler derives it from the service, so it cannot fall behind the code. Add the namespace to see the fields of a type: `blood show app.Transfer`. The JSON does not give the status code of each error yet, and [other limits](../../packages/README.md) apply.
 
 ## Run it
 

@@ -7,11 +7,12 @@ struct Input { name: str, location: str, type: str, required: bool }
 @derive(std.Json)
 struct Route { operation: str, method: str, path: str, status: u16, inputs: Vec<Input>, output: str, errors: Vec<str> }
 
-/// `version` changes when a field is renamed or removed.
+/// `version` changes when a field is renamed or removed, or its meaning changes.
 @derive(std.Json)
 struct Description { version: u32, service: str, routes: Vec<Route> }
 
 /// The routes in `contract` in the order they are declared. Pass `YourApi.Http.contract()`.
+/// The contract shows a query struct as one optional input, although a request sends its fields.
 pub fn json(contract: http.ApiContract) -> str {
     let routes = [
         Route {
