@@ -25,7 +25,7 @@ The macOS and Linux arm64 checksums are copied from the release's `SHA256SUMS.tx
 ## Upgrade or roll back
 
 1. In `tools/toolchain.json`, update `version`, `source`, `tag_commit` and every `sha256`. Checksums come from the release's `SHA256SUMS.txt`. The tag's commit comes from `git ls-remote https://github.com/anomalyco/blood 'refs/tags/vX.Y.Z*'`. If a `^{}` line is listed, use that one.
-2. Set the same version in `experiments/toolchain/package.blood`.
+2. Set the same version in every `package.blood` under `experiments/`. Where there is a `package.lock`, run `blood pkg update` next to it.
 3. Run `python3 tools/toolchain.py --self-test`, then `install` into a new directory and `verify`.
 
 To roll back, revert that commit and install into a new directory.

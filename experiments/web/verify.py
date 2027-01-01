@@ -83,9 +83,9 @@ def check_api(port, origin):
     expect("preflight origin", headers["Access-Control-Allow-Origin"], origin)
     expect("preflight method", "POST" in headers["Access-Control-Allow-Methods"], True)
     expect("preflight header", headers["Access-Control-Allow-Headers"], "Content-Type")
-    # A browser sends this from any website without a preflight.
-    status, headers, _ = request(port, "POST", "/v1/addresses", MAIN_ST, "text/plain", Origin="http://other.test")
-    expect("other website", (status, headers["Access-Control-Allow-Origin"]), (415, None))
+    status, headers, _ = request(port, "POST", "/v1/addresses", MAIN_ST, Origin="http://other.test")
+    expect("other website", (status, headers["Access-Control-Allow-Origin"]), (403, None))
+    expect("not JSON", request(port, "POST", "/v1/addresses", MAIN_ST, "text/plain")[0], 415)
     expect("empty list", api("GET"), (200, []))
     expect("add", api("POST", MAIN_ST), (201, ADDED))
     expect("duplicate", api("POST", MAIN_ST), (409, "Duplicate"))

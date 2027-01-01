@@ -18,6 +18,8 @@ pub layer Api(web_origin: str): http.App needs { std.sys.Stdio, sql.Db } {
             max_age_secs: .Some(600),
         }
         if req.cors_preflight(cors) is .Some(r) { return r }
+        // CORS hides the reply from other websites but would still run their request.
+        if (req.header("Origin") ?? web_origin) != web_origin { return http.Response.status_problem(403) }
         let reply = answer(req)
         req.apply_cors(mut reply, cors)
         reply
@@ -39,8 +41,7 @@ priv fn list() -> http.Response needs { std.sys.Stdio, sql.Db } {
 }
 
 priv fn add(req: http.Request) -> http.Response needs { std.sys.Stdio, sql.Db } {
-    // CORS hides the reply from other websites but still runs their request. Browsers ask first
-    // only when the body is declared as JSON.
+    // An old browser may leave out Origin. It still asks first when the body is declared as JSON.
     let kind = (req.header("Content-Type") ?? "").lower()
     if kind != "application/json" && !kind.starts_with("application/json;") {
         return http.Response.status_problem(415)

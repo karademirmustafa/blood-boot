@@ -1,6 +1,6 @@
 /// What the API and the page agree on. Each service is deployed on its own, so a running page can
-/// be older or newer than the API. Only add optional fields to
-/// version 1. To rename, remove or require one, add a version 2.
+/// be older or newer than the API. Only add optional fields
+/// and new errors to version 1. To rename, remove or require one, add a version 2.
 namespace address_contract
 
 pub const PATH: str = "/v1/addresses"

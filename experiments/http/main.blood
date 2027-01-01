@@ -1,0 +1,31 @@
+namespace http_reference
+
+@derive(std.Json)
+struct Message { message: str }
+
+layer Api: http.App {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, "/plaintext", 0)?
+        b.add(.Get, "/json", 1)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if http.unmatched_response(req) is .Some(answer) { return answer }
+        match req.route_id {
+            0 => http.Response.text(200, "Hello, World!")
+            _ => http.Response.json(200, Message { message: "Hello, World!" })
+        }
+    }
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow, http.RouteConflict } {
+    provide { std.sys.Host, Api } {
+        let args = std.os.args()
+        let port = if args.len() > 0 { std.num.parse_u16(args[0])? } else { 8080 }
+        let listener = http.listen(port)?
+        defer { std.sys.Net.close(move listener) ?? () }
+        let signals = std.sys.Signals.open([.Int, .Term])?
+        defer signals.close() ?? ()
+        http.serve_on_signals(listener, signals, http.ServeOptions {}, { _ => .Continue })?
+    }
+}
