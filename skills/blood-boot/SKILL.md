@@ -40,7 +40,7 @@ curl http://127.0.0.1:8080/healthz
 curl -H 'Authorization: Bearer secret' -H 'Content-Type: application/json' -d '{"text":"milk"}' http://127.0.0.1:8080/notes
 ```
 
-For several instances, or data that must outlive the machine, copy [template-postgres](template-postgres) instead. It is the same API on PostgreSQL and serves on `THREADS` threads, 4 by default. Set `DATABASE_URL` in place of `DATABASE_PATH`, and `TEST_DATABASE_URL` for `blood test`. Each test replaces a schema named `test_<name>` in that database, so never point it at real data.
+For several instances, or a database on another machine, copy [template-postgres](template-postgres) instead. It is the same API on PostgreSQL and serves on `THREADS` threads, 4 by default. Set `DATABASE_URL` in place of `DATABASE_PATH`, and `TEST_DATABASE_URL` for `blood test`. Each test replaces a schema named `test_<name>` in that database, so never point it at real data and run only one `blood test` on it at a time.
 
 Commit `package.lock`. Settings are environment variables: `HOST`, `PORT`, `DATABASE_PATH` and `API_TOKENS` (`user=token,user=token`).
 

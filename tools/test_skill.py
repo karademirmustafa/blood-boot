@@ -142,6 +142,11 @@ def main(compiler, template):
         add_resources(compiler, project)
         for command in (["pkg", "lock"], ["check"], ["lint"], ["test"], ["build", "--dev", "app.main", "-o", "server"]):
             run(compiler, *command, cwd=project)
+        if "postgres" in template.name:
+            # What follows # hides the schema from the driver. The test must stop before it writes anywhere else.
+            lost = {**os.environ, "BLOOD_PKG_ALLOW_LOCAL": "1", "TEST_DATABASE_URL": os.environ["TEST_DATABASE_URL"] + "#x"}
+            refused = subprocess.run([compiler, "test"], cwd=project, env=lost, capture_output=True, text=True, timeout=300)
+            assert refused.returncode != 0 and "SearchPathIsIgnored" in refused.stdout + refused.stderr
         run(project / "server", "migrate", cwd=project)
         check_server(project)
     print(f"The skill's {template.name} and the resources added to it work as a project of their own")
