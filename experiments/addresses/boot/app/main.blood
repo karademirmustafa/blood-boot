@@ -4,9 +4,11 @@ namespace app
 struct Settings {
     @config.Config(env: "HOST") host: str = "127.0.0.1",
     @config.Config(env: "PORT") port: u16 = 8080,
-    @config.Config(env: "DATABASE_PATH") database_path: str = "customers.db",
     @config.Config(env: "API_TOKENS") tokens: std.Redacted<str>,
 }
+
+@derive(config.Config)
+struct Storage { @config.Config(env: "DATABASE_PATH") path: str = "customers.db" }
 
 @derive(sql.Row, std.Json)
 struct Customer { id: i64, name: str }
@@ -51,19 +53,21 @@ fn migrations() -> Vec<sql.Migration> {
     ]
 }
 
+@derive(Copy)
 struct UnknownCommand {}
 
 /// `app migrate` updates the database once per release. `app` serves.
 pub fn main() fails { UnknownCommand, boot.auth.InvalidTokens, config.Error, std.Malformed, std.sys.IoError, http.RouteConflict, sql.Error } {
     provide { std.sys.Host } {
-        let settings = config.Loader.new().with_env_keys(["HOST", "PORT", "DATABASE_PATH", "API_TOKENS"]).decode<Settings>()?
         let args = std.os.args()
-        provide { sql.sqlite.Open(settings.database_path, .{}) } {
-            if args == ["migrate"] {
+        if args.len() > 0 && args != ["migrate"] { fail UnknownCommand {} }
+        let storage = config.Loader.new().with_env_keys(["DATABASE_PATH"]).decode<Storage>()?
+        provide { sql.sqlite.Open(storage.path, .{}) } {
+            if args.len() > 0 {
                 let _ = sql.migrate(migrations())?
                 return
             }
-            if args.len() > 0 { fail UnknownCommand {} }
+            let settings = config.Loader.new().with_env_keys(["HOST", "PORT", "API_TOKENS"]).decode<Settings>()?
             provide { boot.auth.Tokens(settings.tokens.clone()), Api.Live, Api.Http.App, boot.auth.Guard, boot.web.Health } {
                 boot.web.serve(settings.host, settings.port)?
             }

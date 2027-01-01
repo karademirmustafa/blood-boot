@@ -12,7 +12,7 @@
 |---|---|---|---|---|
 | Acceptance | Passed | Passed | Passed | Passed |
 | Compiler | 0.0.30 | 0.0.30 | 0.0.25 | 0.0.25 |
-| Starting app, lines | 114 | 72 | 188 | 188 |
+| Starting app, lines | 114 | 76 | 188 | 188 |
 | Lines added for the task | 69 | 53 | 88 | 88 |
 | Check after an edit | 0.09 s | 0.08 s | 0.12 s | 0.13 s |
 | Build after an edit | 1.2 s | 2.1 s | 5.1 s | 4.8 s |
@@ -48,12 +48,16 @@ One image serves the starting version of the prototype and updates its database.
 
 ```sh
 docker build -f experiments/addresses/Dockerfile -t customers .
-docker run --rm -v customers:/app/data -e API_TOKENS=ada=secret customers migrate
-docker run -p 8080:8080 -v customers:/app/data -e API_TOKENS=ada=secret customers
+docker run --rm --read-only -v customers:/app/data customers migrate
+docker run --read-only -p 127.0.0.1:8080:8080 -v customers:/app/data -e API_TOKENS=ada=secret customers
 curl http://localhost:8080/healthz
 ```
 
-Run `migrate` once per release, before the new version starts. `/healthz` shows that the process answers and does not check the database. Outside a container the server accepts only local connections unless `HOST` says otherwise. It has no TLS, so put it behind a proxy that does. [container.py](container.py) checks all of this except the proxy.
+Run `migrate` once per release, before the new version starts. `/healthz` shows that the process answers and does not check the database: without `migrate`, requests for data fail while it still returns 200. Outside a container the server accepts only local connections unless `HOST` says otherwise. It has no TLS, so put it behind a proxy that does.
+
+[container.py](container.py) checks that the image does not run as root, migrates twice without harm, serves with a read-only file system, stops cleanly and keeps its data in a new container.
+
+Docker's default security profile blocks `io_uring`, so the server falls back to `epoll`. One 3 s run of a single-query read on Linux gave 33,808 requests per second in a default container and 60,818 without the profile. The timings above come from outside a container. Keep the profile, because it protects the host.
 
 ## Run it
 

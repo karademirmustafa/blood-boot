@@ -9,11 +9,13 @@ import uuid
 
 IMAGE, VOLUME = sys.argv[1], f"boot-{uuid.uuid4().hex[:8]}"
 LIMITS = ["--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-          "-v", f"{VOLUME}:/app/data", "-e", "API_TOKENS=ada=ada-test-token"]
+          "-v", f"{VOLUME}:/app/data"]
 
 
 def docker(*args, check=True):
-    return subprocess.run(["docker", *args], check=check, capture_output=True, text=True, timeout=60)
+    done = subprocess.run(["docker", *args], capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0 or not check, done.stderr
+    return done
 
 
 def call(port, path, body=None, token="ada-test-token"):
@@ -28,7 +30,7 @@ def call(port, path, body=None, token="ada-test-token"):
 
 def serve(check):
     """Start a container, run `check` against it and expect a clean stop."""
-    name = docker("run", "-d", "-p", "127.0.0.1::8080", *LIMITS, IMAGE).stdout.strip()
+    name = docker("run", "-d", "-p", "127.0.0.1::8080", "-e", "API_TOKENS=ada=ada-test-token", *LIMITS, IMAGE).stdout.strip()
     try:
         port = docker("port", name, "8080").stdout.strip().rsplit(":", 1)[1]
         deadline = time.monotonic() + 10
@@ -55,6 +57,7 @@ def create(port):
     return json.loads(body)
 
 
+assert docker("inspect", "-f", "{{.Config.User}}", IMAGE).stdout.strip() not in ("", "0", "root")
 try:
     for _ in range(2):  # A repeated migration must change nothing.
         docker("run", "--rm", *LIMITS, IMAGE, "migrate")
