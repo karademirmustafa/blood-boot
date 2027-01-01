@@ -19,6 +19,7 @@ pub layer Tokens(tokens: std.Redacted<str>): Auth {
         let configured = tokens.expose().to_owned()
         for entry in configured.split(",") {
             let pair = entry.split_once("=") ?? continue
+            if pair.after.is_empty() { continue }
             if std.Redacted.new("Bearer ${pair.after}").eq_str(given) { return pair.before.clone() }
         }
         fail Denied.Unknown

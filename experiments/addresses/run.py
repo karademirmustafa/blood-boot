@@ -36,6 +36,8 @@ def prepare(name, work, compiler, vendor):
     shutil.copytree(HERE / source, project)
     if vendor:
         shutil.copytree(vendor, project / "vendor")
+    if name == "boot":
+        shutil.copytree(HERE.parents[1] / "packages", project / "packages")
     package, base, server = project / APPS[name][0], work / f"{name}-base", work / f"{name}-server"
     run(compiler, "build", "-o", base, cwd=package)
     run("git", "apply", HERE / f"{source}.patch", cwd=project)

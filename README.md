@@ -18,6 +18,7 @@ Add address management to an existing customer API. Check validation, permission
 
 ## Explore the project
 
+- [Modules](packages/README.md) are the parts of the framework that exist today.
 - [Usage guide](docs/guide/README.md) explains what each part is for and builds a first API.
 - [Developer experience](docs/EXPERIENCE.md) describes the first five minutes.
 - [One task, three ways](experiments/addresses/README.md) compares plain Blood, Moskito and a prototype.

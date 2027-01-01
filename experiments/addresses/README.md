@@ -28,7 +28,7 @@ What limits these numbers:
 - "Tuned" turns off request logging and runs handlers on the I/O thread (`log_requests: false`, `workers: 0`). By default Moskito logs every request as JSON and passes it to one of 16 workers. Both Moskito columns also add request IDs and security headers, which the other two do not.
 - Moskito uses an older compiler and older official packages. The table compares whole stacks and does not show which part causes a difference.
 - The load generator shares the CPU with the server. An earlier run, before `Guard` was added, was up to 30% slower. In both runs tuned Moskito was fastest, default Moskito was slowest, and plain Blood and the prototype were within noise of each other.
-- Line counts leave out tests and the framework, which is 108 lines for the prototype and 3,349 for Moskito. One author wrote all three solutions in one sitting, so they are examples and not a study of developer time.
+- Line counts leave out tests and the framework, which was 108 lines for the prototype and 3,349 for Moskito. The prototype packages have since moved to [packages](../../packages/README.md) and grown. One author wrote all three solutions in one sitting, so they are examples and not a study of developer time.
 
 ## Against the project goals
 

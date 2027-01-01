@@ -1,0 +1,21 @@
+/// Serving an `http.App`: a health check, and a stop that lets open requests finish.
+namespace boot.web
+
+/// Answers `GET /healthz` before anything inside it, such as a login, can refuse the request.
+pub layer Health: http.App needs { http.App } fails { http.RouteConflict } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { http.App.routes(mut b)? }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if req.head.method == .Get && req.path() == b"/healthz" { return http.Response.text(200, "ok") }
+        http.App.handle(mut req)
+    }
+}
+
+/// Serves until SIGINT or SIGTERM. Listens on this machine only, unless `public` is true.
+pub fn serve(port: u16, public: bool = false) needs { http.App, std.sys.Host } fails { std.sys.IoError, http.RouteConflict } {
+    let listener = http.listen_on(if public { http.ANY_ADDR } else { http.LOOPBACK }, port)?
+    defer { std.sys.Net.close(move listener) ?? () }
+    let signals = std.sys.Signals.open([.Int, .Term])?
+    defer signals.close() ?? ()
+    http.serve_on_signals(listener, signals, http.ServeOptions {}, { _ => .Continue })?
+}
