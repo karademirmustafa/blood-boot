@@ -54,7 +54,7 @@ Both answer `GET /healthz` and stop cleanly on SIGTERM. The page keeps no state,
 | What is stored | `api/store.blood` | `api/server.blood` |
 | What is shown | `page/page.blood` | The tests in the same file |
 
-Old and new versions run side by side during a deployment. Only add to version 1 of the contract. An older page ignores a new field and shows a general message for an error it does not know. Both cases have a test. Anything else needs a version 2 path.
+Old and new versions run side by side during a deployment. Only add to version 1 of the contract. An older page ignores a new field and shows a general message for an error it does not know. Both cases have a test. A new request field must be optional, because an older page does not send it. Anything else needs a version 2 path.
 
 ## Check it
 
