@@ -52,3 +52,20 @@ jobs:
           persist-credentials: false
       - run: docker build -f experiments/addresses/Dockerfile -t customers .
       - run: python3 experiments/addresses/container.py customers
+  postgres:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
+        env: { POSTGRES_USER: boot, POSTGRES_PASSWORD: local-test, POSTGRES_DB: demo }
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U boot -d demo" --health-interval 2s --health-retries 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: python3 tools/toolchain.py install .blood-toolchain
+      - run: python3 experiments/postgres/verify.py .blood-toolchain/blood
+        env:
+          DATABASE_URL: postgres://boot:local-test@127.0.0.1:5432/demo?sslmode=disable
