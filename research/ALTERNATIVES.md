@@ -2,7 +2,7 @@
 
 Reviewed on 2027-01-01 for [BB-003](https://github.com/karademirmustafa/blood-boot/issues/15).
 
-**Result** · Moskito already covers most of the planned Blood Boot surface, including the first experiment in our README. Blood Boot should not start a second general framework. It should reuse upstream packages and Moskito, and add only what they lack.
+**Result** · Moskito already covers much of the planned Blood Boot surface and generated the address resource from the first experiment in our README. Permissions, an existing customer API and compatibility are still untested. The maintainer chose to measure raw Blood, Moskito and a small prototype on one task before picking a direction.
 
 ## Versions
 
@@ -16,24 +16,27 @@ Reviewed on 2027-01-01 for [BB-003](https://github.com/karademirmustafa/blood-bo
 
 ## Coverage
 
-"Run" means we ran it. "Docs" means its documentation says so. "Planned" is on its roadmap. "No" means we found nothing.
+"Run" means we ran it, with the evidence below the table. "Docs" means its documentation says so. "Planned" is on its roadmap. "No" means we found nothing.
 
 | Planned for Blood Boot | Blood packages | Moskito | Plasma |
 |---|---|---|---|
 | HTTP, JSON, routing | Run | Run | Docs |
-| Graceful shutdown | Run | Docs | Not checked |
+| Graceful shutdown | Run | Docs | Docs |
 | SQL and migrations | Docs (`sql`) | Run on SQLite, PostgreSQL in docs | Docs |
 | New project and resource generator | `blood new` only | Run | Docs, project only |
-| Typed config with value origin and redacted secrets | Docs (`config`) | Generated app uses `config` | Not checked |
+| Typed config with value origin and redacted secrets | Docs (`config`) | Generated app uses `config` | No |
 | Project inspection with JSON output | `blood map`, `blood show` | Run (`explain`, `routes`) | Docs (`routes`, `doctor`) |
-| API compatibility check | No | Docs (`api diff`, `review`) | No |
-| Change impact analysis | No | Planned (`impact`) | No |
+| HTTP API compatibility check | No | Docs (`api diff`, `review`) | No |
+| Change impact analysis | Symbol callers only (`blood show --callers`) | Planned (`impact`) | No |
 | OpenAPI | Docs | Docs | No |
-| Login | `jwt` package | Docs, OAuth and roles planned | Docs, OAuth and OIDC without ID token verification |
+| Login | `jwt` package | Docs, bearer guard. Sessions, OAuth and roles planned | Docs, OAuth and OIDC without ID token verification |
 | Metrics and tracing | Docs (`metrics`, `otel`) | No | No |
-| Durable jobs, Redis cache | `redis` package | Planned | No |
+| Durable jobs | No | In-memory jobs, durable planned | No |
+| Redis | `redis` package | Planned | Docs, session storage only |
 | MCP server | `mcp` package | No | No |
 | Agent token measurements | No | Published, 5 runs per cell | No |
+
+Blood HTTP and shutdown were run in [PR 58](https://github.com/karademirmustafa/blood-boot/pull/58). The Moskito runs are in the next section.
 
 ## Our trial
 
@@ -43,19 +46,20 @@ We repeated the first step of our experiment, an address resource, on Linux x86-
 moskito new mos && cd mos
 moskito generate resource addresses customer_id:int line:string city:string
 moskito check && moskito test
+moskito routes && moskito explain addresses.create
 moskito call --fresh 'POST /addresses {"customer_id":1,"line":"A","city":"B"}' 'GET /addresses'
 ```
 
 Lint found nothing, both tests passed, and the calls returned 201 and 200 with the stored address. No file was edited by hand. The application directory has 239 lines. A cold `check` took 19 s and a cold `test` 21 s. This is one run, not a benchmark, and it did not cover permissions or an existing customer API. We did not run Plasma.
 
-Moskito [reports](https://github.com/DarthBenro008/moskito/blob/df63ca43a578967bf6e4227321d16d0eda8e6b8b/evals/README.md) 50% to 88% fewer tokens than plain Blood when building or extending an API, and no clear difference for bug fixes and reviews. Those are its own numbers from a small sample. We have not reproduced them.
+Moskito [publishes](https://github.com/DarthBenro008/moskito/blob/df63ca43a578967bf6e4227321d16d0eda8e6b8b/evals/README.md) token counts against plain Blood, with five runs per cell. A new CRUD API took 88% fewer tokens. In a later round, after Moskito was changed for some of the tasks, two features on existing apps took 50% and 61% fewer, with overlapping ranges. Bug fixes and reviews showed no clear difference. We have not reproduced any of this.
 
 ## Options
 
 | Option | Benefit | Cost |
 |---|---|---|
-| **A. Extend Moskito** | Starts from a working base. Effort goes into gaps: OIDC with verified tokens, metrics and tracing, impact analysis, config starters. | Depends on an alpha project that pins an older compiler. |
+| A. Build on Moskito as separate packages | Starts from a working base. Effort goes into gaps: OIDC with verified tokens, metrics and tracing, impact analysis, config starters. | Depends on an alpha project that pins an older compiler. |
 | B. Independent framework | Full control. | Repeats routing, generators, migrations and agent tools that already work. Must beat Moskito to be useful. |
 | C. Contribute upstream only | Least code to maintain. | No Blood Boot product. Blood does not accept outside pull requests. |
 
-We recommend A, with starters written against the official Blood packages where possible so they also work without Moskito. First check that Moskito builds with Blood 0.0.30 and ask its maintainer about planned overlap. Revisit B if either blocks us.
+A is our provisional preference. The maintainer asked for a measurement first, which is also the gate in [OPERATIONS.md](../docs/OPERATIONS.md#gates). The same address task, with permissions and an existing customer API, will run on raw Blood, Moskito and a prototype against one set of acceptance tests. Plasma stays a documentation-only comparison unless those results make it relevant.
