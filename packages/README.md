@@ -4,8 +4,8 @@ Each folder is its own Blood package that depends only on official ones. Use one
 
 | Module | What it gives you |
 |---|---|
-| [`boot.web`](web/web.blood) | `serve` with a clean stop, and `Health`, which answers `GET /healthz`. |
-| [`boot.auth`](auth/auth.blood) | `Tokens` names the caller of a bearer token. `Guard` refuses everyone else before the body is read. |
+| [`boot.web`](web/web.blood) | `serve` with a clean stop, and `Health`, which answers `/healthz`. |
+| [`boot.auth`](auth/auth.blood) | `Tokens` names the caller of a bearer token. `Guard` refuses everyone else before the handler runs or the body is parsed. The server still receives the body first, up to 1 MB. |
 | [`boot.data`](data/data.blood) | `stored` and `found` turn database results into 404, 409, 500 or 503. `text` trims and limits input. |
 
 Layers wrap from left to right, so the health check stays open and everything else needs a token:

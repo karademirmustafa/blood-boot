@@ -57,6 +57,11 @@ def prepare(name, work, compiler, vendor):
     return project, base, server
 
 
+def check_health(server):
+    with tempfile.TemporaryDirectory() as tmp, acceptance.serving(server, os.path.join(tmp, "app.db"), "") as call:
+        acceptance.expect("health without a token", call("GET", "/healthz", token=None)[0], 200)
+
+
 def spread(values):
     return [statistics.median(values), min(values), max(values)]
 
@@ -127,6 +132,8 @@ def main():
         for name, future in ready.items():
             project, base, server = future.result()
             acceptance.accept(str(server), str(base), APPS[name][2])
+            if name == "boot":
+                check_health(server)
             built[name] = str(server)
             results[name] = {"accepted": True, "binary_mb": os.path.getsize(server) / 1e6}
             if args.measure:

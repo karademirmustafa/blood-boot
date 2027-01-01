@@ -47,7 +47,8 @@ def serving(binary, database, migrate, stderr=None):
             response = client.getresponse()
             data = response.read()
             client.close()
-            return response.status, json.loads(data) if response.status in (200, 201) else data
+            is_json = response.getheader("Content-Type", "").startswith("application/json")
+            return response.status, json.loads(data) if is_json else data
 
         call.port, call.pid = port, server.pid
         yield call

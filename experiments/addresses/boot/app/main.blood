@@ -50,7 +50,7 @@ fn migrations() -> Vec<sql.Migration> {
     ]
 }
 
-pub fn main() fails { config.Error, std.sys.IoError, http.RouteConflict, sql.Error } {
+pub fn main() fails { boot.auth.InvalidTokens, config.Error, std.sys.IoError, http.RouteConflict, sql.Error } {
     provide { std.sys.Host } {
         let settings = config.Loader.new().with_env_keys(["PORT", "DATABASE_PATH", "API_TOKENS"]).decode<Settings>()?
         provide { sql.sqlite.Open(settings.database_path, .{}), boot.auth.Tokens(settings.tokens.clone()), Api.Live, Api.Http.App, boot.auth.Guard, boot.web.Health } {

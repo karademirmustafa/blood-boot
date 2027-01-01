@@ -12,27 +12,44 @@ pub shareable service Auth { fn user(header: Option<str>) -> str fails { Denied 
 
 pub fn user(header: Option<str>) -> str needs { Auth } fails { Denied } { Auth.user(header)? }
 
-/// Bearer tokens written as `user=token,user=token`.
-pub layer Tokens(tokens: std.Redacted<str>): Auth {
+/// Bearer tokens written as `user=token,user=token`. Anything else stops the start.
+pub layer Tokens(tokens: std.Redacted<str>): Auth fails { InvalidTokens } {
+    let users: Vec<(str, std.Redacted<str>)> = parse(tokens)?
+
     fn user(header: Option<str>) -> str fails { Denied } {
-        let .Some(given) = header else { fail Denied.Unknown }
-        let configured = tokens.expose().to_owned()
-        for entry in configured.split(",") {
-            let pair = entry.split_once("=") ?? continue
-            if pair.after.is_empty() { continue }
-            if std.Redacted.new("Bearer ${pair.after}").eq_str(given) { return pair.before.clone() }
+        let .Some(value) = header else { fail Denied.Unknown }
+        let given = value.trim().split_once(" ") ?? fail Denied.Unknown
+        if given.before.lower() != "bearer" { fail Denied.Unknown }
+        for i in 0..users.len() {
+            if users[i].1.eq_str(given.after.trim()) { return users[i].0.clone() }
         }
         fail Denied.Unknown
     }
 }
 
-/// Refuses a request without a known token before its body is read.
+/// The token setting is empty or has an entry without a name or a token.
+@derive(Copy, Eq, Show)
+pub struct InvalidTokens {}
+
+priv fn parse(tokens: std.Redacted<str>) -> Vec<(str, std.Redacted<str>)> fails { InvalidTokens } {
+    let configured = tokens.expose().to_owned()
+    let users: Vec<(str, std.Redacted<str>)> = []
+    for entry in configured.split(",") {
+        let pair = entry.split_once("=") ?? fail InvalidTokens {}
+        let (name, token) = (pair.before.trim(), pair.after.trim())
+        if name.is_empty() || token.is_empty() { fail InvalidTokens {} }
+        users.push((name, std.Redacted.new(token)))
+    }
+    users
+}
+
+/// Refuses a request without a known token before its handler runs or its body is parsed.
 pub layer Guard: http.App needs { http.App, Auth } fails { http.RouteConflict } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { http.App.routes(mut b)? }
 
     fn handle(mut req: http.Request) -> http.Response {
         let caller: Option<str> = try Auth.user(req.header("Authorization"))
-        if caller is .None { return http.problem(401u16, "authentication required") }
+        if caller is .None { return http.problem(401u16, "authentication required").with_header("WWW-Authenticate", "Bearer") }
         http.App.handle(mut req)
     }
 }

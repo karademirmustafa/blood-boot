@@ -8,6 +8,7 @@ layer Closed: http.App {
 test "the health check answers in front of a closed app" {
     provide { Closed, Health } {
         assert http.call(.Get, "/healthz").status == 200
+        assert http.call(.Head, "/healthz").status == 200
         assert http.call(.Get, "/").status == 401
         assert http.call(.Post, "/healthz").status == 401
     }

@@ -6,6 +6,7 @@ on:
       - experiments/**
       - packages/**
       - workspace.blood
+      - package.lock
       - tools/toolchain.*
   push:
     branches: [main]
@@ -14,6 +15,7 @@ on:
       - experiments/**
       - packages/**
       - workspace.blood
+      - package.lock
       - tools/toolchain.*
   workflow_dispatch:
 concurrency:
