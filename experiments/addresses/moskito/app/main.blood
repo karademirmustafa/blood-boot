@@ -1,0 +1,86 @@
+namespace app
+
+@derive(http.Api)
+service Root {
+    @http.get(path: "/", public: true)
+    fn health() -> str
+    @http.mount(path: "/customers")
+    fn customers(mut r: http.At<Customers.Http.Routes>) -> http.Response
+    // moskito:routes
+}
+
+layer Root.Live: Root needs {
+    Customers,
+    // moskito:services
+} {
+    fn health() -> str { "ok" }
+    fn customers(mut r: http.At<Customers.Http.Routes>) -> http.Response { Customers.Http.handle(mut r) }
+    // moskito:handlers
+}
+
+pub fn migrations(_dialect: sql.Dialect) -> Vec<sql.Migration> {
+    [
+        Customers.migration(_dialect),
+        // moskito:migrations
+    ]
+}
+
+/// From the environment or `.env`. Every problem is reported at once, and secrets never are.
+@derive(config.Config)
+struct Settings {
+    @config.Config(env: "PORT") port: u16 = 8080,
+    @config.Config(env: "DATABASE_PATH") database_path: str = "customers.db",
+    @config.Config(env: "API_TOKENS") tokens: std.Redacted<str>,
+}
+
+pub fn main() -> u8 fails { http.RouteConflict, sql.Error } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        try { run()? } catch {
+            config.Error { issues } => stop("${config.Error { issues }}"),
+            std.sys.IoError { path, kind } => stop("Cannot open $path: $kind"),
+            moskito.db.NotCurrent { pending, modified } => stop("${moskito.db.NotCurrent { pending, modified }}"),
+            sql.Error.Connection => stop("Cannot reach the database."),
+            e => fail e,
+        }
+    }
+}
+
+fn stop(why: str) -> u8 needs { std.sys.Stdio } { std.sys.Stdio.eprintln(why); 1 }
+
+fn run() -> u8 needs { std.sys.Host, std.tasks.Tasks } fails { config.Error, std.sys.IoError, http.RouteConflict, sql.Error, moskito.db.NotCurrent } {
+    let settings = config.Loader.new().with_dotenv_file(".env", true).with_env_keys(["PORT", "DATABASE_PATH", "API_TOKENS"]).decode<Settings>()?
+    let args = std.os.args()
+    if args.get_cloned(0) == .Some("db") {
+        // Pending migrations are tried out here before they touch the real database.
+        // Creating the directory fails if it exists, so only what is new here is removed.
+        let scratch = "${settings.database_path}.${std.sys.Process.pid()}-${std.sys.Clock.now()}.scratch"
+        std.sys.Fs.create_dir(scratch)?
+        defer std.sys.Fs.remove_tree(scratch) ?? ()
+        return provide { sql.sqlite.Open("$scratch/db", .{}) } { provide { moskito.db.ScratchDb } {
+            provide { sql.sqlite.Open(settings.database_path, .{}) } { moskito.db.command(args.slice(1, args.len()), migrations(.Sqlite))? }
+        } }
+    }
+    provide { sql.sqlite.Open(settings.database_path, .{}) } { serve(settings.port, settings.tokens)? }
+    0
+}
+
+/// The application's own layers. Each host, such as `serve`, adds what surrounds them.
+pub bundle App = {
+    Customers.Sql,
+    // moskito:layers
+    Root.Live, Root.Http.App
+}
+
+/// CORS origins, response headers and request logging.
+pub fn web() -> moskito.web.Options { .{} }
+
+fn serve(port: u16, tokens: std.Redacted<str>) needs { std.sys.Host, std.tasks.Tasks, sql.Db } fails { std.sys.IoError, http.RouteConflict, sql.Error, moskito.db.NotCurrent } {
+    moskito.db.ensure_current(migrations(sql.Db.dialect()))?
+    provide {
+        moskito.web.Log.Stderr, moskito.web.Ids, Auth.Tokens(tokens), App, moskito.web.Guard(Root.Http.contract(), []), moskito.StrictParams(Root.Http.contract()), moskito.web.Stack(web())
+    } { moskito.serve(port, .{})? }
+}
+
+test "health" {
+    assert Root.Http.contract().endpoints[0].path == "/"
+}

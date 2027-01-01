@@ -1,0 +1,145 @@
+diff --git a/app/addresses.blood b/app/addresses.blood
+new file mode 100644
+--- /dev/null
++++ b/app/addresses.blood
+@@ -0,0 +1,58 @@
++namespace app
++
++@derive(sql.Row, std.Json)
++struct Addresses.Output { id: i64, line: str, city: str, postal_code: str }
++
++@derive(std.Json)
++struct Addresses.Input { line: str, city: str, postal_code: str }
++
++/// Limits on the input that its types do not express. Answered with 422.
++@derive(Copy)
++enum Addresses.Invalid { Line, City, Postal_code }
++
++impl http.Status for Addresses.Invalid {
++    fn status(_e: Self) -> u16 { 422 }
++}
++
++fn Addresses.text(value: str, wrong: Addresses.Invalid) -> str fails { Addresses.Invalid } {
++    let text = value.trim()
++    let length: u64 = 0
++    for _ in text.chars() { length += 1 }
++    if length == 0 || length > 200 { fail wrong }
++    text
++}
++
++fn Addresses.check(input: Addresses.Input) -> Addresses.Input fails { Addresses.Invalid } {
++    Addresses.Input {
++        line: Addresses.text(input.line, .Line)?,
++        city: Addresses.text(input.city, .City)?,
++        postal_code: Addresses.text(input.postal_code, .Postal_code)?,
++    }
++}
++
++/// The routes are in `Customers`, because every address belongs to one.
++fn Addresses.list(customer_id: i64) -> Vec<Addresses.Output> needs { sql.Db, moskito.web.Log, moskito.web.RequestId, std.sys.Clock } fails { Database } {
++    stored(try sql"SELECT id, line, city, postal_code FROM addresses WHERE customer_id = $customer_id ORDER BY id".query_as<Addresses.Output>())?
++}
++
++fn Addresses.get(customer_id: i64, id: i64) -> Addresses.Output needs { sql.Db, moskito.web.Log, moskito.web.RequestId, std.sys.Clock } fails { std.NotFound, Database } {
++    let found = stored(try sql"SELECT id, line, city, postal_code FROM addresses WHERE id = $id AND customer_id = $customer_id".query_opt<Addresses.Output>())?
++    found ?? fail std.NotFound {}
++}
++
++fn Addresses.create(customer_id: i64, input: Addresses.Input) -> Addresses.Output needs { sql.Db, moskito.web.Log, moskito.web.RequestId, std.sys.Clock } fails { Addresses.Invalid, Database } {
++    let a = Addresses.check(input)?
++    stored(try sql"INSERT INTO addresses(customer_id, line, city, postal_code) VALUES($customer_id, ${a.line}, ${a.city}, ${a.postal_code}) RETURNING id, line, city, postal_code".returning_one<Addresses.Output>())?
++}
++
++fn Addresses.remove(customer_id: i64, id: i64) needs { sql.Db, moskito.web.Log, moskito.web.RequestId, std.sys.Clock } fails { std.NotFound, Database } {
++    if stored(try sql"DELETE FROM addresses WHERE id = $id AND customer_id = $customer_id".exec())? == 0 { fail std.NotFound {} }
++}
++
++fn Addresses.migration(dialect: sql.Dialect) -> sql.Migration {
++    sql.Migration {
++        version: 2,
++        name: "create_addresses",
++        up: "CREATE TABLE addresses(id ${moskito.db.generated_key(dialect)}, customer_id BIGINT NOT NULL REFERENCES customers(id), line TEXT NOT NULL, city TEXT NOT NULL, postal_code TEXT NOT NULL);",
++    }
++}
+diff --git a/app/addresses_tests.blood b/app/addresses_tests.blood
+new file mode 100644
+--- /dev/null
++++ b/app/addresses_tests.blood
+@@ -0,0 +1,22 @@
++namespace app
++
++test "addresses follow their customer" {
++    provide { std.sys.Host } {
++        provide { sql.sqlite.MemoryWith(.{}) } {
++            provide { moskito.db.TestDb(migrations(sql.Db.dialect())), moskito.web.Log.Stderr, moskito.web.Ids } {
++                let input = Addresses.Input { line: " 1 Main St ", city: "Ankara", postal_code: "06100" }
++                let owner = provide { Auth.As("ada"), Customers.Sql } {
++                    let customer = Customers.create(Customers.Input { name: "Acme" })?
++                    assert Customers.create_address(customer.id, input)?.line == "1 Main St"
++                    let blank: Option<Addresses.Output> = try Customers.create_address(customer.id, Addresses.Input { line: " ", city: "Ankara", postal_code: "06100" })
++                    assert blank is .None
++                    customer
++                }
++                provide { Auth.As("grace"), Customers.Sql } {
++                    let seen: Option<Vec<Addresses.Output>> = try Customers.list_addresses(owner.id)
++                    assert seen is .None
++                }
++            }
++        }
++    }
++}
+--- a/app/customers.blood
++++ b/app/customers.blood
+@@ -16,6 +16,23 @@
+     @http.post(path: "/", status: 201)
+     @http.body(input)
+     fn create(input: Customers.Input) -> Customers.Output fails { Denied, Database }
++
++    @moskito.effects(reads: "addresses")
++    @http.get(path: "/{id}/addresses")
++    fn list_addresses(id: i64) -> Vec<Addresses.Output> fails { Denied, std.NotFound, Database }
++
++    @moskito.effects(writes: "addresses")
++    @http.post(path: "/{id}/addresses", status: 201)
++    @http.body(input)
++    fn create_address(id: i64, input: Addresses.Input) -> Addresses.Output fails { Denied, std.NotFound, Addresses.Invalid, Database }
++
++    @moskito.effects(reads: "addresses")
++    @http.get(path: "/{id}/addresses/{address_id}")
++    fn get_address(id: i64, address_id: i64) -> Addresses.Output fails { Denied, std.NotFound, Database }
++
++    @moskito.effects(writes: "addresses")
++    @http.delete(path: "/{id}/addresses/{address_id}", status: 204)
++    fn remove_address(id: i64, address_id: i64) fails { Denied, std.NotFound, Database }
+ }
+ 
+ layer Customers.Sql: Customers needs { Auth, sql.Db, moskito.web.Log, moskito.web.RequestId, std.sys.Clock } {
+@@ -25,6 +42,18 @@
+         let owner = Auth.user()?.name
+         stored(try sql"INSERT INTO customers(owner, name) VALUES($owner, ${input.name}) RETURNING id, name".returning_one<Customers.Output>())?
+     }
++
++    fn list_addresses(id: i64) -> Vec<Addresses.Output> fails { Denied, std.NotFound, Database } { Addresses.list(Customers.owned(id)?.id)? }
++
++    fn create_address(id: i64, input: Addresses.Input) -> Addresses.Output fails { Denied, std.NotFound, Addresses.Invalid, Database } {
++        Addresses.create(Customers.owned(id)?.id, input)?
++    }
++
++    fn get_address(id: i64, address_id: i64) -> Addresses.Output fails { Denied, std.NotFound, Database } {
++        Addresses.get(Customers.owned(id)?.id, address_id)?
++    }
++
++    fn remove_address(id: i64, address_id: i64) fails { Denied, std.NotFound, Database } { Addresses.remove(Customers.owned(id)?.id, address_id)? }
+ }
+ 
+ /// The caller's customer. Someone else's looks missing.
+--- a/app/main.blood
++++ b/app/main.blood
+@@ -21,6 +21,7 @@
+ pub fn migrations(_dialect: sql.Dialect) -> Vec<sql.Migration> {
+     [
+         Customers.migration(_dialect),
++        Addresses.migration(_dialect),
+         // moskito:migrations
+     ]
+ }

@@ -35,6 +35,7 @@ jobs:
       - run: python3 tools/toolchain.py verify .blood-toolchain/blood | tee -a "$GITHUB_STEP_SUMMARY"
         shell: bash
       - run: python3 experiments/http/verify.py .blood-toolchain/blood
+      - run: python3 experiments/addresses/run.py .blood-toolchain/blood
       - if: runner.os == 'macOS'
         run: brew install --quiet llvm lld
       - run: python3 experiments/web/verify.py .blood-toolchain/blood

@@ -1,0 +1,43 @@
+namespace app
+
+@derive(sql.Row, std.Json)
+struct Customers.Output { id: i64, name: str }
+
+@derive(std.Json)
+struct Customers.Input { name: str }
+
+@derive(http.Api)
+service Customers {
+    @moskito.effects(reads: "customers")
+    @http.get(path: "/{id}")
+    fn get(id: i64) -> Customers.Output fails { Denied, std.NotFound, Database }
+
+    @moskito.effects(writes: "customers")
+    @http.post(path: "/", status: 201)
+    @http.body(input)
+    fn create(input: Customers.Input) -> Customers.Output fails { Denied, Database }
+}
+
+layer Customers.Sql: Customers needs { Auth, sql.Db, moskito.web.Log, moskito.web.RequestId, std.sys.Clock } {
+    fn get(id: i64) -> Customers.Output fails { Denied, std.NotFound, Database } { Customers.owned(id)? }
+
+    fn create(input: Customers.Input) -> Customers.Output fails { Denied, Database } {
+        let owner = Auth.user()?.name
+        stored(try sql"INSERT INTO customers(owner, name) VALUES($owner, ${input.name}) RETURNING id, name".returning_one<Customers.Output>())?
+    }
+}
+
+/// The caller's customer. Someone else's looks missing.
+fn Customers.owned(id: i64) -> Customers.Output needs { Auth, sql.Db, moskito.web.Log, moskito.web.RequestId, std.sys.Clock } fails { Denied, std.NotFound, Database } {
+    let owner = Auth.user()?.name
+    let found = stored(try sql"SELECT id, name FROM customers WHERE id = $id AND owner = $owner".query_opt<Customers.Output>())?
+    found ?? fail std.NotFound {}
+}
+
+fn Customers.migration(dialect: sql.Dialect) -> sql.Migration {
+    sql.Migration {
+        version: 1,
+        name: "create_customers",
+        up: "CREATE TABLE customers(id ${moskito.db.generated_key(dialect)}, owner TEXT NOT NULL, name TEXT NOT NULL);",
+    }
+}
