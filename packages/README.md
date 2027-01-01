@@ -4,7 +4,7 @@ Each folder is its own Blood package that depends only on official ones. Use one
 
 | Module | What it gives you |
 |---|---|
-| [`boot.web`](web/web.blood) | `serve` with a clean stop, and `Health`, which answers `/healthz`. |
+| [`boot.web`](web/web.blood) | `serve` with a clean stop, `serve_threads` for several requests at once, and `Health`, which answers `/healthz`. |
 | [`boot.auth`](auth/auth.blood) | `Tokens` names the caller of a bearer token. `Guard` refuses everyone else before the handler runs or the body is parsed. The server still receives the body first, up to 1 MB. |
 | [`boot.data`](data/data.blood) | `stored` and `found` turn database results into 404, 409, 500 or 503. `text` trims and limits input. |
 
@@ -15,5 +15,7 @@ provide { boot.auth.Tokens(tokens), Api.Live, Api.Http.App, boot.auth.Guard, boo
     boot.web.serve("127.0.0.1", 8080)?
 }
 ```
+
+`serve` handles one request at a time. With a database that waits on the network, use `serve_threads`, as the [PostgreSQL example](../experiments/postgres/app/main.blood) does.
 
 The [address app](../experiments/addresses/boot/app/main.blood) uses all three. Nothing is released yet, and names can change.

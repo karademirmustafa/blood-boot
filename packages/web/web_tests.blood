@@ -13,3 +13,19 @@ test "the health check answers in front of a closed app" {
         assert http.call(.Post, "/healthz").status == 401
     }
 }
+
+layer Conflicting: http.App {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, "/", 0)?
+        b.add(.Get, "/", 1)?
+    }
+    fn handle(mut req: http.Request) -> http.Response { http.problem(500u16, "unused") }
+}
+
+test "a thread that cannot serve names the reason and stops the others" {
+    let run = Run { host: "127.0.0.1", port: 0, stop: std.sync.Atomic.new<bool>(false), failure: std.sync.Mutex.new<Option<str>>(.None) }
+    provide { std.sys.Host, Conflicting } { serve_thread(run) }
+    assert run.stop.load(.Acquire)
+    let Run { failure, .. } = move run
+    assert std.sync.Mutex.into_inner(move failure) == .Some("a route is invalid or conflicts with another")
+}
