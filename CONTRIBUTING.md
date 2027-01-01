@@ -26,6 +26,16 @@ git fetch upstream
 git switch -c fix/short-description upstream/main
 ```
 
+## Branches
+
+Blood Boot uses trunk-based development. `main` is the only long-lived branch and stays releasable.
+
+- Start each change from the latest `main` and keep it small enough to merge within days.
+- Name the branch `type/short-description` with a type from the [commit table](#write-the-commit), such as `fix/queue-retry`. If your agent's platform requires a prefix such as `claude/` or `codex/`, keep that prefix.
+- Merge through a pull request only. It becomes one squashed commit on `main`.
+- GitHub deletes a branch in this repository after its merge. Delete the one in your fork yourself, and start the next change on a new branch.
+- Releases are `v*` tags on `main`. There are no develop or release branches.
+
 ## Verify the change
 
 From the repository root run:

@@ -7,7 +7,8 @@ Blood Boot helps agents change Blood APIs correctly with less context. Provide S
 ## Start
 
 - Begin with the active issue, its acceptance tests and the smallest relevant example. Without an issue, follow [CONTRIBUTING.md](CONTRIBUTING.md).
-- "Start", "continue" and "başla" from the maintainer mean: execute the next verified task now. Read [docs/OPERATIONS.md](docs/OPERATIONS.md), then reconcile the current PR and the open queue before editing. Follow the active milestone and accepted ADRs, read only the relevant sections, and keep going while the session permits.
+- Follow [docs/OPERATIONS.md](docs/OPERATIONS.md), the active milestone and accepted ADRs. Read only the relevant sections. Reconcile the current PR and the open queue before editing.
+- "Start", "continue" and "başla" from the maintainer mean: execute the next verified task now. Keep going while the session permits.
 - If `.boot/PLAN.md` exists, this is the maintainer's own checkout. Read it in full, then `.boot/START.md`, which takes precedence where they overlap. Read `.boot/LAUNCH.md` last and execute it before handing off. Its cloud setup sequence overrides earlier notes. Do real work and run the checks in the same session. Keep `.boot` private and never use `git add -f`. If `.boot` is missing, never recreate it.
 
 ## Commands
@@ -20,6 +21,8 @@ python3 tools/check.py --self-test    # validate commit policy and agent files
 python3 tools/test_cloud.py           # validate task selection and benchmarks
 git log --format=%B origin/main..HEAD | python3 tools/check.py --message
 ```
+
+In a fork, compare with `upstream/main` instead.
 
 These checks never qualify as product validation alone. Also run the product tests and the benchmark for the changed behavior. Each directory in `experiments/` lists its own commands.
 
@@ -42,6 +45,7 @@ These checks never qualify as product validation alone. Also run the product tes
 
 ## Commit and review
 
+- Work trunk-based: one short-lived branch per change, squashed into `main` through a PR. Name it `type/short-description` unless your platform requires a prefix. See [branches](CONTRIBUTING.md#branches).
 - Use Conventional Commits. Disable automatic tool signatures, attribution footers, Co-authored-by and Co-authorized-by in all new agent-authored commits, squash messages, PRs and release notes. Preserve real authorship, third-party notices and required legal records. Do not rewrite history.
 - Review against [docs/REVIEW.md](docs/REVIEW.md), in a fresh session that did not write the change.
 
