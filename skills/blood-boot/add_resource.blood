@@ -4,7 +4,10 @@
 const USAGE: str = "usage: blood run add_resource.blood -- Task tasks title:text done:bool minutes:int"
 
 /// Names that Blood, SQLite, PostgreSQL or the generated code already use.
-const RESERVED: str = "add all alter analyse analyze and any array as asc assert asymmetric authorization autoincrement begin between binary boot both break by case cast catch check cmax cmin collate collation column commit concurrently const constraint continue copy create cross ctid current_catalog current_date current_role current_schema current_time current_timestamp current_user default defer deferrable delete desc distinct do drop else end ensures enum errdefer escape except exists fail fails false fetch fn for foreign fork freeze from full grant group having id if ilike impl in index initially inner input insert intersect into is isnull join key lateral layer leading left let like limit linear localtime localtimestamp loop main match migrations move mut namespace natural needs not nothing notnull null of offset on only or order outer overlaps owner placing primary priv provide pub raise recur references region requires return returning right scope select self service session_user set similar some sql struct symmetric system_user table tableoid tablesample test then to trailing trait transaction true try union unique update use user using values variadic verbose view when where while window with xmax xmin"
+const RESERVED: str = "add all alter analyse analyze and any array as asc assert asymmetric authorization autoincrement begin between binary boot both break by case cast catch check clone cmax cmin collate collation column commit concurrently const constraint continue copy create cross ctid current_catalog current_date current_role current_schema current_time current_timestamp current_user default defer deferrable delete desc distinct do drop else end ensures enum errdefer escape except exists fail fails false fetch fn for foreign fork freeze from full grant group having id if ilike impl in index initially inner input insert intersect into is isnull join key lateral layer leading left let like limit linear localtime localtimestamp loop main match migrations move mut namespace natural needs not nothing notnull null of offset on only or order outer overlaps owner placing primary priv provide pub raise recur references region requires return returning right schema_migrations scope select self service session_user set similar some sql struct symmetric system_user table tableoid tablesample test then to to_owned trailing trait transaction true try union unique update use user using values variadic verbose view when where while window with xmax xmin"
+
+/// Types and traits that a type of the same name would hide.
+const BUILT_IN: str = "Clone Copy Default Drop Eq Err Fn Hash Map None Ok Option Ord Result Self Set Show Some Vec"
 
 const SOURCE: str = r#"/// @Service@ that belong to the caller.
 namespace app
@@ -184,7 +187,9 @@ fn next_version(text: str) -> i64 {
 fn connect(main: str, service: str, table: str) -> str fails { Refused } {
     let text = insert(main, end_of(main, "service Api {\n", 0)?, "    @http.mount(path: \"/$table\")\n    fn $table(mut r: http.At<$service.Http.Routes>) -> http.Response\n\n")
     let needs = end_of(text, "layer Api.Live: Api needs {", 0)?
+    let brace = end_of(text, "}", needs)?
     let close = end_of(text, " } {\n", needs)?
+    if close != brace + 3 { fail Refused { reason: "app/main.blood has more than `needs` on `layer Api.Live`. Nothing was changed" } }
     text = insert(text, close, "    fn $table(mut r: http.At<$service.Http.Routes>) -> http.Response { $service.Http.handle(mut r) }\n\n")
     text = insert(text, close - 5, ", $service")
     let start = end_of(text, "fn migrations() -> Vec<sql.Migration> {\n    [\n", 0)?
@@ -235,9 +240,12 @@ fn add(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { Refused, std.
     }
     if !valid { fail Refused { reason: "`$kind` must be a type name such as OrderLine" } }
     let table = snake(args[1])?
+    if table.starts_with("sqlite_") { fail Refused { reason: "SQLite keeps names that start with sqlite_ for itself" } }
     if table.ends_with("_tests") { fail Refused { reason: "`$table` would be read as a test file. Choose another name" } }
     let service = pascal(table)
-    if kind == "Option" || kind == "Vec" { fail Refused { reason: "`$kind` is a type of Blood. Choose another name" } }
+    for name in BUILT_IN.split(" ") {
+        if name == kind || name == service { fail Refused { reason: "`$name` is a name of Blood. Choose another name" } }
+    }
     if kind == service { fail Refused { reason: "The type and the table need different names, such as Task and tasks" } }
     let fields: Vec<Field> = []
     for i in 2..args.len() {
@@ -256,7 +264,7 @@ fn add(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { Refused, std.
         if name == "$table.blood" || name == "${table}_tests.blood" { fail Refused { reason: "app/$name already exists" } }
         let path = "app/$name"
         let before = std.sys.Fs.read_text(path)?
-        for taken in ["struct $kind ", "struct $service ", "service $kind ", "service $service ", "CREATE TABLE $table("] {
+        for taken in ["struct $kind ", "struct $service ", "enum $kind ", "enum $service ", "service $kind ", "service $service ", "TABLE $table(", "INDEX $table ", "INDEX ${table}_owner "] {
             if before.contains(taken) { fail Refused { reason: "$path already has `${taken.trim()}`" } }
         }
         let connected = before.clone()
@@ -265,12 +273,11 @@ fn add(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { Refused, std.
             connected = connect(before, service, table)?
             others = layers(connected)?
         }
-        let lines = [if line.contains("provide {") { line.replace("Api.Live, ", "$service.Live, Api.Live, ") } else { line.clone() } for line in connected.split("\n")]
-        let text = std.text.join(lines, "\n")
+        let text = connected.replace(" Api.Live,", " $service.Live, Api.Live,")
         if name == "main.blood" { provided = text != connected }
         if text != before { edits.push((path, text)) }
     }
-    if !provided { fail Refused { reason: "app/main.blood has no `provide` line with `Api.Live, `. Nothing was changed" } }
+    if !provided { fail Refused { reason: "app/main.blood does not provide `Api.Live,`. Nothing was changed" } }
 
     let values: Vec<(str, str)> = [
         ("Type", kind.clone()),
@@ -287,9 +294,10 @@ fn add(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { Refused, std.
         ("output", list(fields, ",", |f| sample(f, "x"))),
         ("layers", others),
     ]
-    edits.push(("app/$table.blood", fill(SOURCE, values)))
-    edits.push(("app/${table}_tests.blood", fill(TESTS, values)))
-    for (path, text) in edits {
+    // The new files come first, so that a write that fails does not leave main.blood pointing at nothing.
+    let files: Vec<(str, str)> = [("app/$table.blood", fill(SOURCE, values)), ("app/${table}_tests.blood", fill(TESTS, values))]
+    for edit in edits { files.push(edit.clone()) }
+    for (path, text) in files {
         std.sys.Fs.write_atomic(path, std.bytes.of_str(text).view_of())?
         std.sys.Stdio.eprintln("wrote $path")
     }

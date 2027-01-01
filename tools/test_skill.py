@@ -46,9 +46,12 @@ def add_resources(compiler, project):
         return {path.name: path.read_text() for path in (project / "app").iterdir()}
 
     assert add("Task", "tasks", "title:text", "done:bool", "minutes:int") == 0
+    assert add("Partner", "partner_api", "quantity:int") == 0
     assert add("OrderLine", "order_lines", "quantity:int") == 0
+    main = project / "app/main.blood"
+    main.write_text(main.read_text() + "\n@derive(Copy, Eq)\nenum Priority { Low, High }\n")
     before = files()
-    assert "Tasks.migration(2),\n        OrderLines.migration(3)," in before["main.blood"]
+    assert "Tasks.migration(2),\n        PartnerApi.migration(3),\n        OrderLines.migration(4)," in before["main.blood"]
     for refused in (
         ["Task", "tasks", "title:text"],
         ["Note", "other_notes", "title:text"],
@@ -57,15 +60,24 @@ def add_resources(compiler, project):
         ["Order", "orders", "total:float"],
         ["Order", "orders", "total:int", "total:int"],
         ["Order", "../orders", "total:int"],
+        ["Priority", "priorities", "total:int"],
+        ["Choice", "option", "total:int"],
+        ["Copy", "copies", "total:int"],
+        ["Order", "clone", "total:int"],
+        ["Order", "schema_migrations", "total:int"],
+        ["Order", "sqlite_stats", "total:int"],
+        ["Owner", "tasks_owner", "total:int"],
     ):
         assert add(*refused) == 2, refused
-    main = project / "app/main.blood"
-    main.write_text(before["main.blood"].replace("fn migrations()", "fn changes()"))
-    changed = files()
-    assert add("Order", "orders", "total:int") == 2
-    assert files() == changed
+        assert files() == before, refused
+    needs = "layer Api.Live: Api needs { boot.auth.Auth, sql.Db, Tasks, PartnerApi, OrderLines }"
+    for old, new in (("fn migrations()", "fn changes()"), (needs, needs + " fails { X }")):
+        assert old in before["main.blood"]
+        main.write_text(before["main.blood"].replace(old, new))
+        changed = files()
+        assert add("Order", "orders", "total:int") == 2
+        assert files() == changed
     main.write_text(before["main.blood"])
-    assert files() == before
 
 
 def check_server(project):

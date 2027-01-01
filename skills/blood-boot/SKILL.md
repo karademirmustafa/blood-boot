@@ -51,7 +51,7 @@ blood run <this skill>/add_resource.blood -- Task tasks title:text done:bool min
 blood check && blood lint && blood test
 ```
 
-It writes `app/tasks.blood` with list, create, read, update and delete for the caller's own rows, a migration, and `app/tasks_tests.blood`. It also connects them in `app/main.blood` and the other files in `app/`. If something does not fit, it says what and changes nothing. Text is trimmed and holds 1 to 200 characters. The result is ordinary code: read it, then change the rules to what the user asked for. The migration and the test are for SQLite. On PostgreSQL, change `id` to `BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY` and run the test against a PostgreSQL database.
+It writes `app/tasks.blood` with list, create, read, update and delete for the caller's own rows, a migration, and `app/tasks_tests.blood`. It also connects them in `app/main.blood` and the other files in `app/`. It refuses names and projects that it can see do not fit, and then changes nothing. Commit first, so that you can undo the rest. Text is trimmed and holds 1 to 200 characters. The result is ordinary code: read it, then change the rules to what the user asked for. The migration and the test are for SQLite. On PostgreSQL, change `id` to `BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY` and run the test against a PostgreSQL database. If `Api.Live` needs a service of yours whose layer is not called `<service>.Live`, correct that name in the new test.
 
 ## Add an endpoint by hand
 
