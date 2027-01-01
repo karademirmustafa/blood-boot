@@ -1,0 +1,6 @@
+Package {
+    name: "toolchain_probe"
+    version: "0.1.0"
+    entry: "toolchain_probe.main"
+    toolchain: "0.0.30"
+}
