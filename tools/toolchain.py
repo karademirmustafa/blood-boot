@@ -9,9 +9,9 @@ import subprocess
 import sys
 import tarfile
 import tempfile
-import urllib.error
 import urllib.request
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 PIN = json.loads((ROOT / "tools/toolchain.json").read_text())
@@ -63,15 +63,14 @@ def install(dest):
     print(dest / "blood")
 
 
-def blood(compiler, args, cwd, cache):
-    env = dict(os.environ, BLOOD_CACHE_DIR=str(cache), BLOOD_TOOLCHAIN_AUTO="0", BLOOD_CPU="generic")
+def run(command, **options):
     try:
-        done = subprocess.run([compiler, *args], cwd=cwd, env=env, text=True, capture_output=True, timeout=300)
-    except subprocess.TimeoutExpired:
-        raise SystemExit(f"blood {args[0]} did not finish within 300 seconds")
-    if done.returncode:
-        raise SystemExit(f"blood {args[0]} failed\n{done.stdout}{done.stderr}")
-    return done.stdout + done.stderr
+        return subprocess.run(command, text=True, check=True, timeout=300, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, **options).stdout
+    except subprocess.CalledProcessError as error:
+        raise SystemExit(f"{Path(command[0]).name} failed with status {error.returncode}\n{error.stdout}")
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise SystemExit(f"Could not run {Path(command[0]).name}: {error}")
 
 
 def verify(compiler):
@@ -79,7 +78,7 @@ def verify(compiler):
     if not compiler:
         raise SystemExit("Compiler not found. Run: python3 tools/toolchain.py install .blood-toolchain")
     compiler = str(Path(compiler).absolute())
-    version = subprocess.check_output([compiler, "--version"], text=True).strip()
+    version = run([compiler, "--version"]).strip()
     if version.split()[:2] != ["blood", PIN["version"]]:
         raise SystemExit(f"Expected Blood {PIN['version']}, found {version}")
     digests = []
@@ -87,20 +86,29 @@ def verify(compiler):
         # Separate source and cache directories, so the second build cannot reuse the first.
         with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as cache:
             work = Path(tmp, "probe")
+            env = dict(os.environ, BLOOD_CACHE_DIR=cache, BLOOD_TOOLCHAIN_AUTO="0", BLOOD_CPU="generic")
             shutil.copytree(PROBE, work)
-            result = blood(compiler, ["test"], work, cache)
+            result = run([compiler, "test"], cwd=work, env=env)
             if not re.search(r"\bpassed=1 failed=0 skipped=0\b", result):
                 raise SystemExit("The probe test did not run exactly once:\n" + result)
             binary = Path(tmp, "probe-bin")
-            blood(compiler, ["build", "-o", str(binary)], work, cache)
-            output = subprocess.check_output([str(binary)], text=True, timeout=10)
-            if output != "blood boot toolchain ok\n":
+            run([compiler, "build", "-o", str(binary)], cwd=work, env=env)
+            if run([str(binary)]) != "blood boot toolchain ok\n":
                 raise SystemExit("Unexpected probe output")
             digests.append(hashlib.sha256(binary.read_bytes()).hexdigest())
     if digests[0] != digests[1]:
         raise SystemExit("Builds differ: " + " ".join(digests))
     print(json.dumps({"compiler": version, "host": host(), "clean_builds": 2,
                       "binary_sha256": digests[0], "identical": True}))
+
+
+def rejects(message, action, *args):
+    try:
+        action(*args)
+    except SystemExit as error:
+        assert message in str(error), error
+    else:
+        raise AssertionError(f"Expected failure: {message}")
 
 
 def self_test():
@@ -111,29 +119,15 @@ def self_test():
     assert set(PIN["sha256"]) == set(HOSTS.values())
     assert all(re.fullmatch("[0-9a-f]{64}", v) for v in PIN["sha256"].values())
     with tempfile.TemporaryDirectory() as tmp:
-        sample = Path(tmp, "sample")
+        sample, target = Path(tmp, "sample"), Path(tmp, "install")
         sample.write_bytes(b"blood")
         verify_digest(sample, hashlib.sha256(b"blood").hexdigest())
-        try:
-            verify_digest(sample, "0" * 64)
-        except SystemExit:
-            pass
-        else:
-            raise AssertionError("A wrong checksum was accepted")
-        target, original = Path(tmp, "install"), urllib.request.urlopen
-
-        def offline(*args, **kwargs):
-            raise urllib.error.URLError("offline")
-
-        urllib.request.urlopen = offline
-        try:
-            install(target)
-        except SystemExit as error:
-            assert "Download failed" in str(error) and not target.exists()
-        else:
-            raise AssertionError("An offline install did not fail")
-        finally:
-            urllib.request.urlopen = original
+        rejects("Checksum mismatch", verify_digest, sample, "0" * 64)
+        with patch("urllib.request.urlopen", side_effect=OSError("offline")), \
+                patch(f"{__name__}.host", return_value="linux-x86_64"):
+            rejects("Download failed", install, target)
+        assert not target.exists()
+    rejects("failed with status 3", run, [sys.executable, "-c", "raise SystemExit(3)"])
     print("Toolchain pin checks passed")
 
 
