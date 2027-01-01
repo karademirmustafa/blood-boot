@@ -58,8 +58,11 @@ def check(server):
             values = {"DATABASE_URL": f"postgres://boot:secret@{host}:{port}/postgres{mode}"}
             return {**values, "DATABASE_CA_FILE": str(folder / f"{trust}.pem")} if trust else values
 
+        def migrate(**options):
+            return subprocess.run([server, "migrate"], env=environment(**options), capture_output=True, text=True, timeout=60)
+
         def connects(**options):
-            return subprocess.run([server, "migrate"], env=environment(**options), capture_output=True, timeout=60).returncode == 0
+            return migrate(**options).returncode == 0
 
         postgres("initdb", "-U", "boot", "--auth=scram-sha-256", "--pwfile=password")
         access = folder / "data/pg_hba.conf"
@@ -77,9 +80,14 @@ def check(server):
             access.write_text("host all all 127.0.0.1/32 scram-sha-256\n")
             present("right")
             assert connects(mode="?sslmode=disable"), "the server should also allow unencrypted connections now"
-            assert not connects(mode=""), "the app accepted an address without sslmode"
+            for mode in ("", "?sslmode=prefer"):
+                assert "SslModeIsNotSet" in migrate(mode=mode).stderr, "the app accepted an address that allows both"
+        except BaseException:
+            if (folder / "log").exists():
+                print((folder / "log").read_text())
+            raise
         finally:
-            postgres("pg_ctl", "-m", "immediate", "stop")
+            subprocess.run([binaries / "pg_ctl", "-D", "data", "-m", "immediate", "stop"], cwd=folder, stdout=subprocess.DEVNULL, timeout=60, **USER)
 
 
 def serve(server, environment):
