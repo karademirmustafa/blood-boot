@@ -1,0 +1,73 @@
+---
+name: blood-boot
+description: Build, change, test or deploy an HTTP API in the Blood language with the Blood Boot modules (`boot.web`, `boot.auth`, `boot.data`). Use when a project depends on one of them, or when the user wants a backend, REST API or JSON service in Blood with token login, SQLite or PostgreSQL, health checks or migrations. Not for web pages.
+---
+
+# Blood Boot
+
+Blood Boot is a set of small, independent modules on top of Blood's own `http` and `sql` packages. It is at the feasibility stage: names can change, and only Blood 0.0.30 is supported.
+
+| Module | Use it for |
+|---|---|
+| `boot.web` | `serve` with a clean stop, `serve_threads` for several requests at once, and `Health`, which answers `/healthz` |
+| `boot.auth` | `Tokens` and `Guard`: bearer tokens, checked before a handler runs |
+| `boot.data` | `stored`, `found` and `text`: database results and input as 404, 409, 422, 500 or 503 |
+
+## Before you write code
+
+1. `blood -V` must work. If it does not, ask the user to install [Blood](https://github.com/anomalyco/blood). Do not pipe an installer into a shell yourself. If it prints another version than 0.0.30, run `blood toolchain install 0.0.30` once. Building needs Clang 16 or newer, or 18 or newer on arm64 (Apple Clang 17 or newer).
+2. Do not guess Blood syntax. Run `blood guide` once, and `blood guide http` for routes. Search them instead of reading them whole.
+3. Read signatures from the version the project uses, not from memory: `blood map --sig 'boot.*'` or `blood show boot.web.serve`.
+
+## Start a project
+
+Copy the [template](template) next to this file. It has one resource with an owner, a migration and a test.
+
+```sh
+cp -r <this skill>/template my-api
+cd my-api
+blood pkg lock
+blood test
+blood build app.main -o server
+./server migrate
+API_TOKENS=ada=secret ./server
+```
+
+Then check it:
+
+```sh
+curl http://127.0.0.1:8080/healthz
+curl -H 'Authorization: Bearer secret' -H 'Content-Type: application/json' -d '{"text":"milk"}' http://127.0.0.1:8080/notes
+```
+
+Commit `package.lock`. Settings are environment variables: `HOST`, `PORT`, `DATABASE_PATH` and `API_TOKENS` (`user=token,user=token`).
+
+## Add an endpoint
+
+Work in this order in `app/main.blood`. The compiler names each step you miss.
+
+1. Add a migration with the next version number. Never edit one that has been released.
+2. Describe the row with `@derive(sql.Row, std.Json)` and the request body with `@derive(std.Json)`.
+3. Declare the operation in `service Api` with its method, path and status. List every failure after `fails`.
+4. Implement it in `layer Api.Live`. Get the caller with `boot.auth.user(auth)?`, clean each text with `boot.data.text(value, max)?`, and wrap a query in `boot.data.found(try ...)?` for one row or `boot.data.stored(try ...)?` for the rest. `exec()` returns the number of changed rows: after an `UPDATE` or `DELETE` of one row, `fail std.NotFound {}` when it is 0.
+5. Extend `app/main_tests.blood`: the normal case, no token (401), another user (404) and bad input (422).
+
+[This patch](https://github.com/karademirmustafa/blood-boot/blob/main/experiments/addresses/boot.patch) adds a nested resource with list, create, read and delete.
+
+## Avoid these mistakes
+
+- Put the caller in the `WHERE` clause. A row of another user must answer 404, like a row that does not exist.
+- Write values into SQL as `$name` or `${expression}` inside `sql"..."`. They become parameters. Never build the text yourself.
+- Keep the layer order `Tokens, Api.Live, Api.Http.App, Guard, Health`. `Guard` must wrap the app, and `Health` must wrap `Guard` so that it stays open.
+- Keep secrets in `std.Redacted<str>`, and never log them or write them into a file in the repository.
+
+## Deploy
+
+The result is one binary. Run `server migrate` once per release, before the new version starts. Set `HOST=0.0.0.0` only in a container or behind a proxy, because the server has no TLS. SQLite ties the service to one machine.
+
+- Container: adapt this [Dockerfile](https://github.com/karademirmustafa/blood-boot/blob/main/experiments/addresses/Dockerfile).
+- Several instances: use PostgreSQL as in this [example](https://github.com/karademirmustafa/blood-boot/tree/main/experiments/postgres). It also uses `boot.web.serve_threads`, because `serve` handles one request at a time and would wait for the database.
+
+## Finish
+
+Run `blood check`, `blood lint` and `blood test`, then build, start the server and request what you changed. `blood pkg update` moves to the newest modules: read what changed first.
