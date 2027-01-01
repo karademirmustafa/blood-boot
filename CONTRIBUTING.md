@@ -68,6 +68,7 @@ git log --format=%B origin/main..HEAD | python3 tools/check.py --message
 - Change one behavior per pull request and avoid unrelated formatting.
 - Link the issue and fill in the template with the commands you ran and their results.
 - Include an example for public API changes.
+- Keep code lean. Add a short comment only where it explains a reason the code cannot show, and remove dead or commented-out code.
 - Write code, documentation and GitHub records in English. Use the [writing guide](docs/EXPERIENCE.md).
 - Keep secrets, private paths and personal data out of patches and logs.
 
