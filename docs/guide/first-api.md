@@ -2,7 +2,7 @@
 
 You will copy the HTTP reference, add an endpoint that accepts an address, and test it without opening a port. This uses plain Blood 0.0.30 and its official `http` package.
 
-You need Git, Python 3.9 or newer, curl, and Clang 16 or newer (18 or newer on Linux arm64). It works on Linux and on Macs with Apple silicon.
+You need Git, Python 3.9 or newer, curl, and Clang 16 or newer (18 or newer on Linux arm64). The steps were tested on Linux x86-64. CI also runs the HTTP reference on Macs with Apple silicon. A Linux arm64 compiler is pinned but untested.
 
 ## 1. Install the compiler
 
@@ -97,6 +97,8 @@ You did not write that answer. `req.json` rejects a body that does not match the
 The endpoint returns the address but does not store it. Storage is not covered here yet.
 
 ## 5. Build a binary
+
+Press Ctrl-C to stop the server, then run in the same terminal:
 
 ```sh
 blood build -o server
