@@ -9,7 +9,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -83,6 +83,24 @@ def main():
                         for i in range(400)]
             expect("concurrent transfers", {job.result() for job in jobs}, {204})
             expect("balances after them", balances(a), [900, 1100])
+
+            # While one transfer waits for a lock, other threads must still read.
+            lock = subprocess.Popen(["psql", os.environ["DATABASE_URL"], "-q", "-c",
+                                     "BEGIN; UPDATE accounts SET balance = balance WHERE id = 1; "
+                                     "SELECT pg_sleep(2); ROLLBACK"], stdout=subprocess.DEVNULL)
+            time.sleep(0.5)
+            with ThreadPoolExecutor(33) as pool:
+                blocked = pool.submit(transfer, a, 1, 2, 1)
+                time.sleep(0.2)
+                reads = [pool.submit(balances, a) for _ in range(32)]
+                expect("a read during the lock", next(as_completed(reads)).result(), [900, 1100])
+                assert not blocked.done() and lock.poll() is None, "the read waited for the lock"
+                expect("the blocked transfer", blocked.result(), 204)
+            lock.wait()
+            expect("transfer back", transfer(a, 2, 1, 1), 204)
+
+            taken = subprocess.run([server], env={**os.environ, "PORT": str(a)}, timeout=10, stderr=subprocess.DEVNULL)
+            assert taken.returncode != 0, "a second server shared the port"
 
             first.kill()
             first.wait()

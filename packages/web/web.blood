@@ -23,3 +23,48 @@ pub fn serve(host: str, port: u16) needs { http.App, std.sys.Host } fails { std.
         match try std.sys.Signals.try_recv(signals) { .Ok(.None) => .Continue, _ => .Stop }
     })?
 }
+
+/// What the threads of one `serve_threads` call share.
+pub struct Run {
+    priv host: str,
+    priv port: u16,
+    priv stop: std.sync.Atomic<bool>,
+    priv failed: std.sync.Atomic<bool>,
+}
+
+@derive(Copy, Eq, Show)
+pub struct ThreadFailed {}
+
+/// Like `serve`, on `threads` threads. Each one calls `worker`, which provides an app and passes the run to `serve_thread`.
+/// The system gives every connection to one thread, so a slow request delays only the connections of its own thread.
+pub fn serve_threads(host: str, port: u16, threads: u64, worker: |Run| -> () from {}) needs { std.sys.Host, std.tasks.Tasks } fails { ThreadFailed, std.Malformed, std.sys.IoError } {
+    if threads == 0 { fail ThreadFailed {} }
+    // The threads share the port on purpose. Fail here if another program already has it.
+    std.sys.Net.close(http.listen_on(std.sys.Ipv4Addr.parse(host)?.bits(), port)?)?
+    let signals = std.sys.Signals.open([.Int, .Term])?
+    defer signals.close() ?? ()
+    let run = Run { host: host.clone(), port, stop: std.sync.Atomic.new<bool>(false), failed: std.sync.Atomic.new<bool>(false) }
+    scope {
+        let jobs: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new()
+        for _ in 0..threads { jobs.push(fork { worker(run) }) }
+        while !run.stop.load(.Acquire) && (try std.sys.Signals.try_recv(signals)) is .Ok(.None) { std.tasks.sleep(std.time.millis(50)) ?? () }
+        run.stop.store(true, .Release)
+        for job in move jobs { job.join_ok() }
+    }
+    if run.failed.load(.Acquire) { fail ThreadFailed {} }
+}
+
+/// Serves the provided app on one thread. A failure stops all of them.
+pub fn serve_thread(run: Run) needs { http.App, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let served: Option<()> = try serve_shared(run)
+    if served is .None { run.failed.store(true, .Release) }
+    run.stop.store(true, .Release)
+}
+
+priv fn serve_shared(run: Run) needs { http.App, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.Malformed, std.sys.IoError, http.RouteConflict } {
+    let listener = http.listen_reuseport_on(std.sys.Ipv4Addr.parse(run.host)?.bits(), run.port)?
+    defer { std.sys.Net.close(move listener) ?? () }
+    http.serve_on(listener, http.ServeOptions { tick_ms: .Some(100) }, |_now: u64| -> http.TickAction {
+        if run.stop.load(.Acquire) { .Stop } else { .Continue }
+    })?
+}
