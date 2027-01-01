@@ -74,8 +74,11 @@ def main(mode):
     if mode == "--apply" and (os.getenv("BLOOD_BOOT_QUEUE_ENABLED") != "true" or
                               (not info["private"] and os.getenv("ALLOW_PUBLIC_QUEUE") != "true")):
         raise SystemExit("Queue not authorized for this repository visibility")
+    # Listings can lag behind writes, so remember every issue seen or created in this run.
+    known = {}
     for _ in range(TARGET + 1):
-        count, pending, remaining = plan(fetch(base))
+        known.update((item["number"], item) for item in fetch(base))
+        count, pending, remaining = plan(known.values())
         print(f"Open {count}/{TARGET} | eligible {remaining} | proposed {len(pending)}")
         if mode == "--preview":
             for key, title, _ in pending:
@@ -96,6 +99,7 @@ def main(mode):
                 "- [ ] Link the reviewed change or decision and any measured impact.\n\n"
                 "Keep this task scoped to the named outcome. Follow docs/OPERATIONS.md.")
         created = api(base + "/issues", {"title": f"[{key}] {title}", "body": body})
+        known[created["number"]] = created
         print("Created", key, created["number"])
     raise SystemExit("Concurrent changes detected. Reconcile again later.")
 
