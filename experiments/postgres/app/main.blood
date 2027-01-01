@@ -82,10 +82,14 @@ fn migrations() -> Vec<sql.Migration> {
 @derive(Copy)
 struct UnknownCommand {}
 
-/// `app migrate` updates the database once per release. `app` serves.
+/// `app describe` prints the API. `app migrate` updates the database once per release. `app` serves.
 pub fn main() fails { UnknownCommand, boot.web.ThreadFailed, config.Error, std.Malformed, std.sys.IoError, sql.Error } {
     provide { std.sys.Host, std.tasks.PoolTasks, crypto.awslc.Sys, crypto.awslc.Live, tls.awslc.Sys, tls.awslc.Live } {
         let args = std.os.args()
+        if args == ["describe"] {
+            std.sys.Stdio.write_out(boot.describe.json(Api.Http.contract()))?
+            return
+        }
         if args.len() > 0 && args != ["migrate"] { fail UnknownCommand {} }
         let storage = config.Loader.new().with_env_keys(["DATABASE_URL"]).decode<Storage>()?
         let pool = sql.pg.Pool.open_url(storage.url.expose())?

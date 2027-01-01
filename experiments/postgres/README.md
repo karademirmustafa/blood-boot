@@ -23,6 +23,18 @@ Each instance serves on 4 threads by default. Set `THREADS` to change that. Each
 
 Median and range of three runs on a 4 vCPU Linux machine, which also ran PostgreSQL and the load. Each run was `wrk -t1 -c32 -d3s --latency http://127.0.0.1:8080/accounts/1`. Start with one thread per core and measure your own queries.
 
+## For agents
+
+`server describe` prints the API as JSON and needs no database:
+
+```json
+{"operation":"get_account","method":"GET","path":"/accounts/{id}","status":200,
+ "inputs":[{"name":"id","location":"path","type":"i64","required":true}],
+ "output":"Account","errors":["Database","NotFound"]}
+```
+
+The compiler derives it from the service, so it cannot fall behind the code. `blood show app.Transfer` prints the fields of a type. The JSON does not give the status code of each error yet.
+
 ## Run it
 
 Needs Blood from [tools/toolchain.py](../../tools/toolchain.py), `psql` and an empty database.

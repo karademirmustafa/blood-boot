@@ -1,0 +1,42 @@
+/// An API as stable JSON, so an agent can learn it without reading the source.
+namespace boot.describe
+
+@derive(std.Json)
+struct Input { name: str, location: str, type: str, required: bool }
+
+@derive(std.Json)
+struct Route { operation: str, method: str, path: str, status: u16, inputs: Vec<Input>, output: str, errors: Vec<str> }
+
+/// `version` changes when a field is renamed or removed.
+@derive(std.Json)
+struct Description { version: u32, service: str, routes: Vec<Route> }
+
+/// The routes in `contract` in the order they are declared. Pass `YourApi.Http.contract()`.
+pub fn json(contract: http.ApiContract) -> str {
+    let routes = [
+        Route {
+            operation: e.operation.clone(),
+            method: e.method.name().upper(),
+            path: e.path.clone(),
+            status: e.status,
+            inputs: [Input { name: p.wire_name.clone(), location: place(p.location), type: p.type_name.clone(), required: p.required } for p in e.params],
+            output: e.response_type.clone(),
+            errors: in_order(e.errors),
+        } for e in contract.endpoints
+    ]
+    std.json.encode(Description { version: 1, service: contract.name.clone(), routes })
+}
+
+/// The derived contract does not promise an order.
+fn in_order(names: Vec<str>) -> Vec<str> {
+    let sorted = names.clone()
+    sorted.sort()
+    sorted
+}
+
+fn place(location: http.ParamIn) -> str {
+    match location {
+        .Path => "path", .Query => "query", .Header => "header", .Cookie => "cookie",
+        .Body => "body", .Form => "form", .RawBody => "raw_body",
+    }
+}
