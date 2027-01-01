@@ -38,7 +38,7 @@ def status(request):
 
 
 def add_resources(compiler, project):
-    """Two resources, so that the second one finds the first. A refusal must leave every file as it was."""
+    """Several resources, so that each one finds those before it. A refusal must leave every file as it was."""
     def add(*arguments):
         return subprocess.run([compiler, "run", SKILL / "add_resource.blood", "--", *arguments], cwd=project, timeout=300).returncode
 
@@ -47,7 +47,7 @@ def add_resources(compiler, project):
 
     assert add("Task", "tasks", "title:text", "done:bool", "minutes:int") == 0
     assert add("Partner", "partner_api", "quantity:int") == 0
-    assert add("OrderLine", "order_lines", "quantity:int") == 0
+    assert add("OrderLine", "order_lines", "quantity:int", "task:tasks", "note:notes") == 0
     main = project / "app/main.blood"
     main.write_text(main.read_text() + "\n@derive(Copy, Eq)\nenum Priority { Low, High }\n")
     before = files()
@@ -58,6 +58,7 @@ def add_resources(compiler, project):
         ["Order", "orders"],
         ["Order", "orders", "select:text"],
         ["Order", "orders", "total:float"],
+        ["Order", "orders", "line:order_lines", "line_id:int"],
         ["Order", "orders", "total:int", "total:int"],
         ["Order", "../orders", "total:int"],
         ["Priority", "priorities", "total:int"],
@@ -77,6 +78,10 @@ def add_resources(compiler, project):
         changed = files()
         assert add("Order", "orders", "total:int") == 2
         assert files() == changed
+    main.write_text(before["main.blood"].replace("owner TEXT NOT NULL", "writer TEXT NOT NULL"))
+    changed = files()
+    assert add("Photo", "photos", "note:notes") == 2
+    assert files() == changed
     main.write_text(before["main.blood"])
 
 
@@ -101,6 +106,11 @@ def check_server(project):
         assert status(urllib.request.Request(f"{base}/tasks", task, headers)) == 201
         assert status(urllib.request.Request(f"{base}/tasks/1", task, headers, method="PUT")) == 200
         assert json.load(urllib.request.urlopen(urllib.request.Request(f"{base}/tasks", headers=headers), timeout=5)) == [{"id": 1, **json.loads(task)}]
+        line = b'{"quantity":2,"task_id":1,"note_id":1}'
+        assert status(urllib.request.Request(f"{base}/order_lines", line, headers)) == 201
+        assert status(urllib.request.Request(f"{base}/order_lines", line.replace(b"1", b"2"), headers)) == 404
+        assert status(urllib.request.Request(f"{base}/tasks/1", headers=headers, method="DELETE")) == 409
+        assert status(urllib.request.Request(f"{base}/order_lines/1", headers=headers, method="DELETE")) == 204
         assert status(urllib.request.Request(f"{base}/tasks/1", headers=headers, method="DELETE")) == 204
         server.send_signal(signal.SIGTERM)
         assert server.wait(timeout=10) == 0
