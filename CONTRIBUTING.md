@@ -1,20 +1,95 @@
 # Contribute a small, testable change
 
-Start with one ready issue. Verify its acceptance criteria, then use a separate branch. Avoid unrelated formatting. Read [the workflow](docs/OPERATIONS.md) and [the writing guide](docs/EXPERIENCE.md).
+Blood Boot is at the feasibility stage. Bug reports, reproducible measurements, documentation fixes and work on open issues are all useful now.
 
-## Verify a clean checkout
+**License** · Blood Boot uses the [Apache License 2.0](LICENSE). Contributions are accepted under the same license.
 
-Use Git and Python 3.9 or newer. From the project root run:
+## Choose where to start
+
+| You want to | Start here |
+|---|---|
+| Report something broken | [Open a bug report](https://github.com/karademirmustafa/blood-boot/issues/new?template=bug_report.yml) |
+| Suggest a change | [Open a proposal](https://github.com/karademirmustafa/blood-boot/issues/new?template=proposal.yml) before writing code |
+| Work on an existing task | Pick an [open issue](https://github.com/karademirmustafa/blood-boot/issues) without an assignee, comment that you want it and wait for the maintainer to assign it |
+| Fix a typo or broken link | Open a pull request directly |
+| Report a vulnerability | Follow the [security policy](SECURITY.md), not a public issue |
+
+Titles such as `[BB-002]` come from the [task catalog](tools/backlog.json). Keep that prefix unchanged, because the queue uses it to recognize the task.
+
+## Set up a clean checkout
+
+You need Git and Python 3.9 or newer. There are no packages to install. Fork the repository and clone your fork. From its root run:
+
+```sh
+git remote add upstream https://github.com/karademirmustafa/blood-boot.git
+git fetch upstream
+git switch -c fix/short-description upstream/main
+```
+
+## Verify the change
+
+From the repository root run:
 
 ```sh
 python3 tools/queue.py
 python3 tools/check.py --self-test
 python3 tools/test_cloud.py
-python3 tools/measure.py --base . --suite smoke
 ```
 
-The last command compares a checkout to itself for a smoke test. Use a separate checkout of the baseline commit for meaningful comparisons. The starter measures Python CLI startup only. Add product-specific tests and results for any Blood change. Record the exact compiler version and platform class.
+To compare performance, measure against a separate checkout of the baseline:
 
-## Submit
+```sh
+git worktree add --detach ../blood-boot-base upstream/main
+python3 tools/measure.py --base ../blood-boot-base --suite smoke
+git worktree remove ../blood-boot-base
+```
 
-Use a Conventional Commit title. Link the issue and list commands, behavior, risks and performance deltas. Include an example for public API changes. Confirm review findings on the exact commit. Keep secrets, private paths and unrelated details out of patches and logs. Report security concerns privately to the repository maintainer.
+The starter measures Python CLI startup only. Add product-specific tests and results for any Blood change, and record the exact compiler version and platform class. See the [benchmark guide](benchmarks/README.md).
+
+## Write the commit
+
+Use a [Conventional Commits](https://www.conventionalcommits.org/) title:
+
+| Type | Use it for |
+|---|---|
+| `feat` | New behavior |
+| `fix` | Corrected behavior |
+| `docs` | Documentation only |
+| `test` | Tests only |
+| `perf` | A measured performance change |
+| `chore` | Maintenance and tooling |
+
+Leave out `Co-authored-by` lines and tool signatures. CI catches common forms in commit messages and pull request text, but read your own text too. Check your commits first:
+
+```sh
+git log --format=%B upstream/main..HEAD | python3 tools/check.py --message
+```
+
+## Open the pull request
+
+- Change one behavior per pull request and avoid unrelated formatting.
+- Link the issue and fill in the template with the commands you ran and their results.
+- Include an example for public API changes.
+- Keep code lean. Add a short comment only where it explains a reason the code cannot show, and remove dead or commented-out code.
+- Write code, documentation and GitHub records in English. Use the [writing guide](docs/EXPERIENCE.md).
+- Keep secrets, private paths and personal data out of patches and logs.
+
+## Review and merge
+
+`main` only accepts pull requests. GitHub enforces these rules for everyone, including the maintainer:
+
+- The `check` and `measure` checks pass.
+- Every review conversation is resolved.
+- Pull requests are squashed into one commit.
+
+Use the Conventional Commits format for the pull request title too. Editing the title or description does not rerun a failed `check`, so push a commit afterwards.
+
+The maintainer reviews the latest commit before merging. After a review starts, add new commits instead of force-pushing. If a pull request goes quiet, leave a comment on it.
+
+Release tags (`v*`) cannot be moved or deleted.
+
+The [engineering workflow](docs/OPERATIONS.md) has the full process.
+
+## Use coding agents responsibly
+
+Agent-assisted changes are welcome. Point the agent to [AGENTS.md](AGENTS.md), then read, run and understand the result before you submit it. Answer review questions yourself. Pull requests nobody has checked may be closed without a full review.

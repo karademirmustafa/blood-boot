@@ -1,13 +1,23 @@
 ## What changes for users?
 
+<!-- What changed, and the problem it solves. -->
+
+<!-- Delete this line if there is no issue. -->
 Closes #
 
 ## Evidence
 
+<!-- Exact commands you ran and their results. -->
+
+```sh
+
+```
+
 - [ ] Acceptance criteria and regression tests
 - [ ] Baseline, candidate and measured change or reason not applicable
 - [ ] Updated example or migration notes if applicable
-- [ ] Independent review of the latest head
+- [ ] No secrets, local paths or generated files in the diff
+- [ ] Maintainer: independent review of the latest head
 
 ## Risk and rollback
 
