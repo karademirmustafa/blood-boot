@@ -39,7 +39,7 @@ What limits these numbers:
 | Safe defaults | Our first plain and prototype versions answered a malformed body before they checked the token. The `Guard` in Moskito had this right from the start. The acceptance checks now cover it. |
 | Performance | The prototype reaches about 80% of the reads and 94% of the writes of tuned Moskito without an engine of its own. |
 | Easy deployment | Each version is one binary that links only to glibc and reads its settings from environment variables. The prototype and Moskito apply migrations with a separate command, which is safer with several instances. The prototype also has a [container](#container). |
-| Independent scaling | Each API runs without a web frontend. SQLite ties all three to one host, so running several instances needs PostgreSQL. That is [issue 40](https://github.com/karademirmustafa/blood-boot/issues/40). |
+| Independent scaling | Each API runs without a web frontend. SQLite ties all three to one host. The prototype also runs as [two instances on PostgreSQL](#two-instances-on-postgresql). |
 | AI-native | Not measured. It needs repeated agent runs with token counts. |
 
 ## Container
@@ -58,6 +58,17 @@ Run `migrate` once per release, before the new version starts. `/healthz` shows 
 [container.py](container.py) checks that the image does not run as root, migrates twice without harm, serves with a read-only file system, stops cleanly and keeps its data in a new container.
 
 Docker's default security profile blocks `io_uring`, so the server falls back to `epoll`. One 3 s run of a single-query read on Linux gave 33,808 requests per second in a default container and 60,818 without the profile. The timings above come from outside a container. Keep the profile, because it protects the host.
+
+## Two instances on PostgreSQL
+
+The prototype passes the same acceptance checks as two instances on one PostgreSQL 16 database, with each request going to the other instance than the one before. That includes the upgrade from the starting version, a restart and a clean stop of both.
+
+[postgres.patch](postgres.patch) changes the dependencies, settings and start of the app, and `run.py` replaces the types of its id columns. The handlers and their queries stay as they are. We did not measure this version.
+
+```sh
+export DATABASE_URL='postgres://user:password@127.0.0.1:5432/empty?sslmode=disable'
+python3 experiments/addresses/run.py .blood-toolchain/blood --postgres
+```
 
 ## Run it
 

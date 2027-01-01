@@ -1,6 +1,7 @@
 """Check an address API over real sockets. Knows nothing about its implementation."""
 import argparse
 import http.client
+import itertools
 import json
 import os
 import shlex
@@ -16,29 +17,34 @@ HOME = {"line": "1 Main St", "city": "Ankara", "postal_code": "06100"}
 
 
 @contextmanager
-def serving(binary, database, migrate, stderr=None):
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        port = probe.getsockname()[1]
-    env = {**os.environ, "PORT": str(port), "DATABASE_PATH": database,
-           "API_TOKENS": f"ada={ADA},grace={GRACE}"}
+def serving(binary, database, migrate, stderr=None, instances=1):
+    """Yield a function that sends each request to the next instance."""
+    env = {**os.environ, "DATABASE_PATH": database, "API_TOKENS": f"ada={ADA},grace={GRACE}"}
     cwd = os.path.dirname(database)
     if migrate:
         subprocess.run([binary, *shlex.split(migrate)], env=env, cwd=cwd, check=True, timeout=30,
                        stdout=subprocess.DEVNULL, stderr=stderr)
-    server = subprocess.Popen([binary], env=env, cwd=cwd, stderr=stderr)
+    servers, ports = [], []
     try:
-        deadline = time.monotonic() + 10
-        while True:
-            try:
-                socket.create_connection(("127.0.0.1", port), 1).close()
-                break
-            except ConnectionRefusedError:
-                assert server.poll() is None and time.monotonic() < deadline, "the server did not start"
-                time.sleep(0.01)
+        for _ in range(instances):
+            with socket.socket() as probe:
+                probe.bind(("127.0.0.1", 0))
+                port = probe.getsockname()[1]
+            server = subprocess.Popen([binary], env={**env, "PORT": str(port)}, cwd=cwd, stderr=stderr)
+            servers.append(server)
+            ports.append(port)
+            deadline = time.monotonic() + 10
+            while True:
+                try:
+                    socket.create_connection(("127.0.0.1", port), 1).close()
+                    break
+                except ConnectionRefusedError:
+                    assert server.poll() is None and time.monotonic() < deadline, "the server did not start"
+                    time.sleep(0.01)
+        turns = itertools.cycle(ports)
 
         def call(method, path, body=None, token=ADA):
-            client = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+            client = http.client.HTTPConnection("127.0.0.1", next(turns), timeout=10)
             headers = {"Authorization": f"Bearer {token}"} if token else {}
             if body is not None:
                 body = body if isinstance(body, bytes) else json.dumps(body).encode()
@@ -50,12 +56,14 @@ def serving(binary, database, migrate, stderr=None):
             is_json = response.getheader("Content-Type", "").startswith("application/json")
             return response.status, json.loads(data) if is_json else data
 
-        call.port, call.pid = port, server.pid
+        call.port, call.pid = ports[0], servers[0].pid
         yield call
-        server.send_signal(signal.SIGTERM)
-        assert server.wait(timeout=10) == 0, "unclean shutdown"
+        for server in servers:
+            server.send_signal(signal.SIGTERM)
+        for server in servers:
+            assert server.wait(timeout=10) == 0, "unclean shutdown"
     finally:
-        if server.poll() is None:
+        for server in servers:
             server.kill()
             server.wait()
 
@@ -138,17 +146,17 @@ def check_lists(call, lists):
         expect(f"rows of {path}", call("GET", path, token=token), (200, rows))
 
 
-def accept(server, base, migrate=""):
+def accept(server, base, migrate="", instances=1):
     with tempfile.TemporaryDirectory() as tmp:
         database = os.path.join(tmp, "app.db")
-        with serving(base, database, migrate) as call:
+        with serving(base, database, migrate, instances=instances) as call:
             path, kept = customers(call)
             expect("no addresses yet", call("GET", path + "/addresses")[0], 404)
-        with serving(server, database, migrate) as call:
+        with serving(server, database, migrate, instances=instances) as call:
             expect("customer after the upgrade", call("GET", path), (200, kept))
             customers(call)
             lists = addresses(call, path)
-        with serving(server, database, migrate) as call:
+        with serving(server, database, migrate, instances=instances) as call:
             check_lists(call, lists)
 
 
