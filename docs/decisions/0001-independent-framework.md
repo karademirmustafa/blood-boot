@@ -10,7 +10,7 @@ We build on the official Blood packages (`http`, `sql`, `config`, `otel`, `metri
 
 ## Why this can work
 
-The comparison showed tuned Moskito about 1.8 times as fast as our prototype on reads. Most of that gap came from how the prototype started the official server. `http.serve_on_signals` in Blood 0.0.30 waits with `epoll`, while `http.serve_on` uses `io_uring`. Exploratory runs of the same app, 2 s each with `wrk` and 32 connections:
+The first comparison showed tuned Moskito about 1.8 times as fast as our prototype on reads. After the fix below it is about 1.3 times. Most of that gap came from how the prototype started the official server. `http.serve_on_signals` in Blood 0.0.30 waits with `epoll`, while `http.serve_on` uses `io_uring`. Exploratory runs of the same app, 2 s each with `wrk` and 32 connections:
 
 | Requests per second | `serve_on_signals` | `serve_on` | Moskito tuned |
 |---|---|---|---|

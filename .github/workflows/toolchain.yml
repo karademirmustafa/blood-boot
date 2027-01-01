@@ -43,3 +43,12 @@ jobs:
       - run: .blood-toolchain/blood check && .blood-toolchain/blood lint && .blood-toolchain/blood test
       - run: python3 experiments/http/verify.py .blood-toolchain/blood
       - run: python3 experiments/addresses/run.py .blood-toolchain/blood
+  container:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: docker build -f experiments/addresses/Dockerfile -t customers .
+      - run: python3 experiments/addresses/container.py customers

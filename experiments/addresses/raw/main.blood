@@ -44,7 +44,7 @@ layer Auth.Tokens(tokens: std.Redacted<str>): Auth {
     }
 }
 
-/// Refuses a request without a known token before its body is read.
+/// Refuses a request without a known token before its body is parsed.
 layer Guard: http.App needs { http.App, Auth } fails { http.RouteConflict } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { http.App.routes(mut b)? }
 

@@ -12,7 +12,7 @@ Layers wrap from left to right, so the health check stays open and everything el
 
 ```blood
 provide { boot.auth.Tokens(tokens), Api.Live, Api.Http.App, boot.auth.Guard, boot.web.Health } {
-    boot.web.serve(8080)?
+    boot.web.serve("127.0.0.1", 8080)?
 }
 ```
 
