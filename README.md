@@ -10,6 +10,7 @@ Add address management to an existing customer API. Check validation, permission
 
 ## Explore the project
 
+- [Usage guide](docs/guide/README.md) explains what each part is for and builds a first API.
 - [Developer experience](docs/EXPERIENCE.md) describes the first five minutes.
 - [Raw Blood HTTP reference](experiments/http/README.md) is the working baseline.
 - [Engineering workflow](docs/OPERATIONS.md) explains how to pick, measure and review a change.
