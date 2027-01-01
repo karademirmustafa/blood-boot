@@ -17,13 +17,12 @@ The browser calls the API directly, so the page's server never waits for it and 
 Install the [pinned toolchain](../toolchain/README.md). The browser part also needs `wasm-ld`: `sudo apt install clang lld` on Ubuntu, `brew install llvm lld` on macOS. Then run from `experiments/web`:
 
 ```sh
-../../.blood-toolchain/blood build address_page.bw_call -o target/page.wasm \
-  --emit cdylib --target wasm32-unknown-unknown --opt z --lto full
-../../.blood-toolchain/blood run address_api.main
-../../.blood-toolchain/blood run address_page.main   # in a second terminal
+python3 dev.py ../../.blood-toolchain/blood
 ```
 
-Open <http://localhost:8080>.
+Open <http://localhost:8080>. After each save, `dev.py` tests, rebuilds and restarts only the service that changed, or both for a change in `contract`. If a test or a build fails, it prints the error and the last good version keeps running. Reload the page to see a change.
+
+In two runs on a 4-core Linux container, a change reached the restarted service in about 1.5 s for the page, 2 s for the API and 4 to 6 s for the contract. Noticing the save adds up to 0.2 s.
 
 ## Deploy it
 
