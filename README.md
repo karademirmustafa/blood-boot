@@ -29,6 +29,16 @@ Add address management to an existing customer API. Check validation, permission
 - [Engineering workflow](docs/OPERATIONS.md) explains how to pick, measure and review a change.
 - [Contribution guide](CONTRIBUTING.md) covers reporting a problem, setting up a checkout and opening a pull request.
 
+## Use it with a coding agent
+
+The [Blood Boot skill](skills/blood-boot/SKILL.md) teaches an agent to start an API, add an endpoint, test it and deploy it. It follows the open [Agent Skills](https://agentskills.io) format, which Codex, Claude Code, Gemini CLI, Cursor, GitHub Copilot and others read:
+
+```sh
+npx skills add karademirmustafa/blood-boot
+```
+
+That command needs Node.js 22.20 or newer. Without it, copy `skills/blood-boot` into `.agents/skills/` of your project, or into `.claude/skills/` for Claude Code.
+
 ## Check the starter
 
 With Python 3.9 or newer, run these commands from the repository root.

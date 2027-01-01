@@ -1,0 +1,18 @@
+namespace app
+
+const ADA: str = "Authorization: Bearer ada-token\r\nContent-Type: application/json\r\n"
+const BOB: str = "Authorization: Bearer bob-token\r\n"
+
+test "a note is stored trimmed and only its owner can read it" {
+    provide { std.sys.Host } {
+        provide { sql.sqlite.MemoryWith(.{ migrations: migrations() }), boot.auth.Tokens(std.Redacted.new("ada=ada-token,bob=bob-token")), Api.Live, Api.Http.App, boot.auth.Guard, boot.web.Health } {
+            let added = http.call(.Post, "/notes", ADA, "{\"text\":\" milk \"}")
+            assert added.status == 201
+            assert added.body.as_bytes() == b"{\"id\":1,\"text\":\"milk\"}"
+            assert http.call(.Get, "/notes/1", ADA).status == 200
+            assert http.call(.Get, "/notes/1", BOB).status == 404
+            assert http.call(.Get, "/notes/1").status == 401
+            assert http.call(.Post, "/notes", ADA, "{\"text\":\" \"}").status == 422
+        }
+    }
+}

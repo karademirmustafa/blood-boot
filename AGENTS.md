@@ -24,7 +24,7 @@ git log --format=%B origin/main..HEAD | python3 tools/check.py --message
 
 In a fork, compare with `upstream/main` instead.
 
-These checks never qualify as product validation alone. Also run the product tests and the benchmark for the changed behavior. Each directory in `experiments/` lists its own commands.
+These checks never qualify as product validation alone. Also run the product tests and the benchmark for the changed behavior. Each directory in `experiments/` lists its own commands. After a change to `packages/` or `skills/`, run `python3 tools/test_skill.py .blood-toolchain/blood`.
 
 ## Layout
 
@@ -32,6 +32,7 @@ These checks never qualify as product validation alone. Also run the product tes
 |---|---|
 | `packages/` | The framework: one Blood package per module, with its tests |
 | `experiments/` | Feasibility trials in Blood, each with a README and a verifier |
+| `skills/blood-boot` | Skill and project template for people who build with Blood Boot. Not rules for this repository. |
 | `tools/` | Python checks, task queue, benchmark runner and the pinned Blood toolchain |
 | `benchmarks/` | Measurement policy and guide |
 | `research/` | Comparisons with existing projects |
