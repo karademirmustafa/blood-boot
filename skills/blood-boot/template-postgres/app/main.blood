@@ -1,0 +1,84 @@
+/// Notes that belong to the caller. Replace them with your own data.
+namespace app
+
+@derive(config.Config)
+struct Settings {
+    @config.Config(env: "HOST") host: str = "127.0.0.1",
+    @config.Config(env: "PORT") port: u16 = 8080,
+    @config.Config(env: "THREADS") threads: u64 = 4,
+    @config.Config(env: "API_TOKENS") tokens: std.Redacted<str>,
+}
+
+@derive(config.Config)
+struct Storage { @config.Config(env: "DATABASE_URL") url: std.Redacted<str> }
+
+@derive(sql.Row, std.Json)
+struct Note { id: i64, text: str }
+
+@derive(std.Json)
+struct Note.Input { text: str }
+
+@derive(http.Api)
+service Api {
+    @http.post(path: "/notes", status: 201)
+    @http.headers(auth: "Authorization")
+    @http.body(input)
+    fn create_note(auth: Option<str>, input: Note.Input) -> Note fails { boot.auth.Denied, boot.data.Invalid, boot.data.Database }
+
+    @http.get(path: "/notes/{id}")
+    @http.headers(auth: "Authorization")
+    fn get_note(auth: Option<str>, id: i64) -> Note fails { boot.auth.Denied, std.NotFound, boot.data.Database }
+}
+
+layer Api.Live: Api needs { boot.auth.Auth, sql.Db } {
+    fn create_note(auth: Option<str>, input: Note.Input) -> Note fails { boot.auth.Denied, boot.data.Invalid, boot.data.Database } {
+        let owner = boot.auth.user(auth)?
+        let text = boot.data.text(input.text, 200)?
+        boot.data.stored(try sql"INSERT INTO notes(owner, text) VALUES($owner, $text) RETURNING id, text".returning_one<Note>())?
+    }
+
+    fn get_note(auth: Option<str>, id: i64) -> Note fails { boot.auth.Denied, std.NotFound, boot.data.Database } {
+        let owner = boot.auth.user(auth)?
+        boot.data.found(try sql"SELECT id, text FROM notes WHERE id = $id AND owner = $owner".query_opt<Note>())?
+    }
+}
+
+/// Only add to this list. A database that already ran a version does not run it again.
+fn migrations() -> Vec<sql.Migration> {
+    [
+        sql.Migration {
+            version: 1,
+            name: "create_notes",
+            up: "CREATE TABLE notes(id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY, owner TEXT NOT NULL, text TEXT NOT NULL)",
+        },
+    ]
+}
+
+/// Each thread runs this, and all of them share the pool.
+fn worker(pool: sql.pg.Pool, run: boot.web.Run) needs { boot.auth.Auth, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, crypto.Crypto, tls.Tls } {
+    provide { sql.pg.Pooled(pool), Api.Live, Api.Http.App, boot.auth.Guard, boot.web.Health } { boot.web.serve_thread(run) }
+}
+
+@derive(Copy)
+struct UnknownCommand {}
+
+/// `app migrate` updates the database once per release. `app` serves.
+pub fn main() fails { UnknownCommand, boot.auth.InvalidTokens, boot.web.ThreadFailed, config.Error, std.Malformed, std.sys.IoError, sql.Error } {
+    provide { std.sys.Host, std.tasks.PoolTasks, crypto.awslc.Sys, crypto.awslc.Live, tls.awslc.Sys, tls.awslc.Live } {
+        let args = std.os.args()
+        if args.len() > 0 && args != ["migrate"] { fail UnknownCommand {} }
+        let storage = config.Loader.new().with_env_keys(["DATABASE_URL"]).decode<Storage>()?
+        let pool = sql.pg.Pool.open_url(storage.url.expose())?
+        defer pool.close()
+        if args.len() > 0 {
+            provide { sql.pg.Pooled(pool) } { let _ = sql.migrate(migrations())? }
+            return
+        }
+        let settings = config.Loader.new().with_env_keys(["HOST", "PORT", "THREADS", "API_TOKENS"]).decode<Settings>()?
+        provide { boot.auth.Tokens(settings.tokens.clone()) } {
+            boot.web.serve_threads(settings.host, settings.port, settings.threads, |run| {
+                worker(pool, run)
+            })?
+        }
+    }
+}

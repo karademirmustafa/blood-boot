@@ -1,4 +1,6 @@
-"""Build the skill's template as a project of its own, the way an agent would, and send real requests."""
+"""Build a template of the skill as a project of its own, the way an agent would, and send real requests.
+
+With --postgres, DATABASE_URL and TEST_DATABASE_URL name an empty database, which may be the same one."""
 import json
 import os
 import re
@@ -84,6 +86,13 @@ def add_resources(compiler, project):
     assert add("Photo", "photos", "note:notes") == 2
     assert files() == changed
     main.write_text(before["main.blood"])
+    tests = project / "app/main_tests.blood"
+    if "fn test_database(" in before[tests.name]:
+        tests.write_text(before[tests.name].replace("fn test_database(", "fn database("))
+        changed = files()
+        assert add("Order", "orders", "total:int") == 2
+        assert files() == changed
+        tests.write_text(before[tests.name])
 
 
 def check_server(project):
@@ -119,13 +128,13 @@ def check_server(project):
         server.kill()
 
 
-def main(compiler):
+def main(compiler, template):
     version = json.loads((ROOT / "tools/toolchain.json").read_text())["version"]
-    assert re.findall(r'toolchain: "(.+?)"', (SKILL / "template/workspace.blood").read_text()) == [version]
+    assert re.findall(r'toolchain: "(.+?)"', (template / "workspace.blood").read_text()) == [version]
     with tempfile.TemporaryDirectory() as temporary:
         source, project = Path(temporary, "source"), Path(temporary, "project")
         publish(source)
-        shutil.copytree(SKILL / "template", project)
+        shutil.copytree(template, project)
         manifest = project / "app/package.blood"
         text = manifest.read_text()
         assert text.count(URL) == 3
@@ -135,8 +144,8 @@ def main(compiler):
             run(compiler, *command, cwd=project)
         run(project / "server", "migrate", cwd=project)
         check_server(project)
-    print("The skill's template and the resources added to it work as a project of their own")
+    print(f"The skill's {template.name} and the resources added to it work as a project of their own")
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]).resolve())
+    main(Path(sys.argv[1]).resolve(), SKILL / ("template-postgres" if "--postgres" in sys.argv else "template"))

@@ -1,0 +1,36 @@
+namespace app
+
+const ADA: str = "Authorization: Bearer ada-token\r\nContent-Type: application/json\r\n"
+const BOB: str = "Authorization: Bearer bob-token\r\n"
+
+@derive(Copy)
+struct TestDatabaseUrlIsNotSet {}
+
+/// A pool on an empty schema `test_<name>` in the database that TEST_DATABASE_URL names, with the migrations run.
+/// Each test needs its own name, because an earlier schema of that name is dropped.
+fn test_database(name: str) -> sql.pg.Pool needs { std.sys.Env, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, crypto.Crypto, tls.Tls } fails { TestDatabaseUrlIsNotSet, sql.Error } {
+    let url = std.sys.Env.var("TEST_DATABASE_URL") ?? fail TestDatabaseUrlIsNotSet {}
+    let setup = sql.pg.Pool.open_url(url)?
+    defer setup.close()
+    provide { sql.pg.Pooled(setup) } { sql.exec_script("DROP SCHEMA IF EXISTS test_$name CASCADE; CREATE SCHEMA test_$name")? }
+    let pool = sql.pg.Pool.open_url("$url${if url.contains("?") { "&" } else { "?" }}options=-c%20search_path%3Dtest_$name")?
+    errdefer pool.close()
+    provide { sql.pg.Pooled(pool) } { let _ = sql.migrate(migrations())? }
+    pool
+}
+
+test "a note is stored trimmed and only its owner can read it" {
+    provide { std.sys.Host, std.tasks.PoolTasks, crypto.awslc.Sys, crypto.awslc.Live, tls.awslc.Sys, tls.awslc.Live } {
+        let pool = test_database("notes")?
+        defer pool.close()
+        provide { sql.pg.Pooled(pool), boot.auth.Tokens(std.Redacted.new("ada=ada-token,bob=bob-token")), Api.Live, Api.Http.App, boot.auth.Guard, boot.web.Health } {
+            let added = http.call(.Post, "/notes", ADA, "{\"text\":\" milk \"}")
+            assert added.status == 201
+            assert added.body.as_bytes() == b"{\"id\":1,\"text\":\"milk\"}"
+            assert http.call(.Get, "/notes/1", ADA).status == 200
+            assert http.call(.Get, "/notes/1", BOB).status == 404
+            assert http.call(.Get, "/notes/1").status == 401
+            assert http.call(.Post, "/notes", ADA, "{\"text\":\" \"}").status == 422
+        }
+    }
+}

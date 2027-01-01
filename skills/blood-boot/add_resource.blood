@@ -76,7 +76,7 @@ fn @Service@.migration(version: i64) -> sql.Migration {
     sql.Migration {
         version,
         name: "create_@table@",
-        up: "CREATE TABLE @table@(id INTEGER PRIMARY KEY, owner TEXT NOT NULL, @definitions@); CREATE INDEX @table@_owner ON @table@(owner, id)@indexes@",
+        up: "CREATE TABLE @table@(id @key@, owner TEXT NOT NULL, @definitions@); CREATE INDEX @table@_owner ON @table@(owner, id)@indexes@",
     }
 }
 "#
@@ -84,8 +84,8 @@ fn @Service@.migration(version: i64) -> sql.Migration {
 const TESTS: str = r##"namespace app
 
 test "only the owner can work with @table@" {
-    provide { std.sys.Host } {
-        provide { sql.sqlite.MemoryWith(.{ migrations: migrations() }), boot.auth.Tokens(std.Redacted.new("ada=ada-token,bob=bob-token")), @layers@Api.Live, Api.Http.App, boot.auth.Guard, boot.web.Health } {
+    provide { @host@ } {
+@pool@        provide { @database@, boot.auth.Tokens(std.Redacted.new("ada=ada-token,bob=bob-token")), @layers@Api.Live, Api.Http.App, boot.auth.Guard, boot.web.Health } {
 @parents@            let ada = "Authorization: Bearer ada-token\r\nContent-Type: application/json\r\n"
             let bob = "Authorization: Bearer bob-token\r\nContent-Type: application/json\r\n"
             let input = r#"{@input@}"#
@@ -364,6 +364,8 @@ fn add(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { Refused, std.
     if !provided { fail Refused { reason: "app/main.blood does not provide `Api.Live,`. Nothing was changed" } }
 
     let linked = links.len() > 0
+    let postgres = files.any(|f| f.path == "app/main.blood" && f.text.contains("sql.pg."))
+    if postgres && !files.any(|f| f.text.contains("fn test_database(")) { fail Refused { reason: "app/ has no `fn test_database`. Copy it from app/main_tests.blood of the PostgreSQL template" } }
     // The pieces with placeholders of their own come first.
     let values: Vec<(str, str)> = [
         ("list", (if linked { LIST_OF_LINK } else { LIST }).clone()),
@@ -377,6 +379,10 @@ fn add(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { Refused, std.
         ("linked", list(links, "", |f| " AND ${exists(f)}")),
         ("indexes", list(links, "", |f| "; CREATE INDEX ${table}_${f.name} ON $table(${f.name}, id)")),
         ("parents", parents),
+        ("key", if postgres { "BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY" } else { "INTEGER PRIMARY KEY" }),
+        ("host", if postgres { "std.sys.Host, std.tasks.PoolTasks, crypto.awslc.Sys, crypto.awslc.Live, tls.awslc.Sys, tls.awslc.Live" } else { "std.sys.Host" }),
+        ("pool", if postgres { "        let pool = test_database(\"$table\")?\n        defer pool.close()\n" } else { "" }),
+        ("database", if postgres { "sql.pg.Pooled(pool)" } else { "sql.sqlite.MemoryWith(.{ migrations: migrations() })" }),
         ("Type", kind.clone()),
         ("Service", service.clone()),
         ("table", table.clone()),
