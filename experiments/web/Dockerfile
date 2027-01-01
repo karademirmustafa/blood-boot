@@ -1,7 +1,7 @@
 # One image per service. Run from the repository root:
 #   docker build -f experiments/web/Dockerfile --target api -t address-api .
 #   docker build -f experiments/web/Dockerfile --target page -t address-page .
-FROM ubuntu:24.04 AS toolchain
+FROM ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09 AS toolchain
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates clang git lld python3
 WORKDIR /src
 COPY tools/toolchain.py tools/toolchain.json tools/
@@ -19,7 +19,7 @@ RUN blood build address_page.main -o /out/server
 RUN blood build address_page.bw_call -o /out/target/page.wasm \
       --emit cdylib --target wasm32-unknown-unknown --opt z --lto full
 
-FROM gcr.io/distroless/cc-debian13:nonroot AS service
+FROM gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd AS service
 WORKDIR /app
 ENV PORT=8080
 EXPOSE 8080

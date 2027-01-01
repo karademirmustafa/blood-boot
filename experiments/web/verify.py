@@ -18,10 +18,10 @@ MAIN_ST = {"street": "1 Main St", "city": "Ankara"}
 ADDED = {"id": 1, **MAIN_ST}
 
 
-def request(port, method, path, body=None, **headers):
+def request(port, method, path, body=None, kind="application/json", **headers):
     client = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
     if body:
-        headers["Content-Type"] = "application/json"
+        headers["Content-Type"] = kind
     client.request(method, path, json.dumps(body) if body else None, headers)
     response = client.getresponse()
     data = response.read()
@@ -80,9 +80,12 @@ def check_api(port, origin):
 
     _, headers, _ = request(port, "OPTIONS", "/v1/addresses", Origin=origin, **{
         "Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "content-type"})
-    expect("preflight", headers["Access-Control-Allow-Origin"], origin)
-    _, headers, _ = request(port, "GET", "/v1/addresses", Origin="http://other.test")
-    expect("other website", headers["Access-Control-Allow-Origin"], None)
+    expect("preflight origin", headers["Access-Control-Allow-Origin"], origin)
+    expect("preflight method", "POST" in headers["Access-Control-Allow-Methods"], True)
+    expect("preflight header", headers["Access-Control-Allow-Headers"], "Content-Type")
+    # A browser sends this from any website without a preflight.
+    status, headers, _ = request(port, "POST", "/v1/addresses", MAIN_ST, "text/plain", Origin="http://other.test")
+    expect("other website", (status, headers["Access-Control-Allow-Origin"]), (415, None))
     expect("empty list", api("GET"), (200, []))
     expect("add", api("POST", MAIN_ST), (201, ADDED))
     expect("duplicate", api("POST", MAIN_ST), (409, "Duplicate"))
@@ -106,11 +109,11 @@ def main(compiler):
         page_port, api_port = free_port(), free_port()
         origin, api_url = f"http://localhost:{page_port}", f"http://localhost:{api_port}"
         # Neither service needs the other to start, answer or stop.
-        page = start(f"{tmp}/page", page_port, API_URL=api_url)
+        page = start(f"{tmp}/page", page_port, API_URL=f"{api_url}/")
         try:
             check_page(page_port, api_url, wasm.read_bytes())
             stop(page)
-            api = start(f"{tmp}/api", api_port, WEB_ORIGIN=origin)
+            api = start(f"{tmp}/api", api_port, WEB_ORIGIN=f"{origin}/")
             try:
                 check_api(api_port, origin)
                 stop(api)

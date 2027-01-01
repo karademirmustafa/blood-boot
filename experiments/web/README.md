@@ -2,7 +2,7 @@
 
 Veinlet is the working name for the web side of Blood Boot. This experiment asks what it should add, using an address list. The page and the API are built, deployed, scaled and stopped on their own. They share one small contract.
 
-The page builds on [blood-web](https://github.com/anomalyco/blood-web), the Blood team's own experimental web framework, pinned to one commit. Nothing from it is copied or rewritten here. The API does not use it.
+The page builds on [blood-web](https://github.com/anomalyco/blood-web), the Blood team's own experimental web framework, pinned to one commit. Nothing from it is copied or rewritten here. The API does not use it, although a build in this workspace downloads it because both share one lock file.
 
 | Package | Holds | Depends on |
 |---|---|---|
@@ -40,7 +40,7 @@ docker run -p 8080:8080 -e API_URL=http://localhost:8081 address-page
 |---|---|---|
 | `PORT` | Both | Port to listen on. 8080 in an image. Without one, the page uses 8080 and the API 8081. |
 | `API_URL` | Page | Origin of the API as the browser sees it |
-| `WEB_ORIGIN` | API | The only website whose pages may call the API |
+| `WEB_ORIGIN` | API | The only website whose pages may use the API from a browser |
 | `DATABASE_PATH` | API | SQLite file |
 
 Both answer `GET /healthz` and stop cleanly on SIGTERM. The page keeps no state, so it can run in any number of copies. The API can not yet: SQLite is a single file. A shared database such as PostgreSQL has to replace it first.
@@ -54,7 +54,7 @@ Both answer `GET /healthz` and stop cleanly on SIGTERM. The page keeps no state,
 | What is stored | `api/store.blood` | `api/server.blood` |
 | What is shown | `page/page.blood` | The tests in the same file |
 
-Old and new versions run side by side during a deployment. Only add to version 1 of the contract. An older page ignores a new field and shows a general message for an error it does not know. Both cases have a test. A new request field must be optional, because an older page does not send it. Anything else needs a version 2 path.
+Old and new versions run side by side during a deployment. Only add optional fields to version 1 of the contract, and deploy the API first. An older page ignores a new field and shows a general message for an error it does not know. Both cases have a test. Anything else needs a version 2 path.
 
 ## Check it
 
@@ -70,4 +70,5 @@ It runs the tests, builds both services and sends real requests. It starts the p
 
 - blood-web already covers rendering, typed requests and the browser runtime. Veinlet should not repeat them.
 - The start-up code is the same in both services: port, address, health check and clean stop. That is a concrete job for a Blood Boot starter.
+- During a page update, a browser can get the HTML of one version and the WebAssembly of the other. File names that contain a hash would prevent that. They are not built here.
 - The page needs its own line to let the browser call another origin. The framework assumes one server for both.

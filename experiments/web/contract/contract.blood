@@ -1,5 +1,6 @@
 /// What the API and the page agree on. Each service is deployed on its own, so a running page can
-/// be older or newer than the API. Only add to version 1. To rename or remove, add a version 2.
+/// be older or newer than the API. Only add optional fields to
+/// version 1. To rename, remove or require one, add a version 2.
 namespace address_contract
 
 pub const PATH: str = "/v1/addresses"
@@ -36,10 +37,13 @@ priv fn check_field(field: str, value: str) -> Option<AddressError> {
     .None
 }
 
-test "the version 1 wire format still holds, and new fields are ignored" {
+// Do not edit this test when you add a field. It stands for the services already running.
+test "version 1 messages still decode, and new fields are ignored" {
     let a = std.json.decode<Address>(
         "{\"id\":1,\"street\":\"1 Main St\",\"city\":\"Ankara\",\"added_later\":true}",
     )?
-    assert std.json.encode(a) == "{\"id\":1,\"street\":\"1 Main St\",\"city\":\"Ankara\"}"
+    assert a.id == 1 && a.street == "1 Main St" && a.city == "Ankara"
+    let n = std.json.decode<NewAddress>("{\"street\":\"1 Main St\",\"city\":\"Ankara\"}")?
+    assert check(n) is .None
     assert std.json.encode(AddressError.Duplicate) == "\"Duplicate\""
 }

@@ -40,10 +40,13 @@ priv fn home(api_url: str) -> http.Response {
     page.with_header("Content-Security-Policy", policy)
 }
 
+/// An origin has no path, and "http://host/" would never equal one.
+priv fn without_slash(url: str) -> str { std.text.strip_suffix(url, "/") ?? url.clone() }
+
 pub fn main() fails { std.sys.IoError, std.Malformed, std.Overflow, http.RouteConflict } {
     provide { std.sys.Host } {
         let port = std.num.parse_u16(std.os.env("PORT") ?? "8080")?
-        let api_url = std.os.env("API_URL") ?? "http://localhost:8081"
+        let api_url = without_slash(std.os.env("API_URL") ?? "http://localhost:8081")
         let addr = if std.os.args().contains("--public") { http.ANY_ADDR } else { http.LOOPBACK }
         provide { Site(api_url) } {
             let listener = http.listen_on(addr, port)?

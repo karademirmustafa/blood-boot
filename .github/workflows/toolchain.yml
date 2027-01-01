@@ -44,7 +44,9 @@ jobs:
     timeout-minutes: 10
     strategy:
       matrix:
-        service: [api, page]
+        include:
+          - { service: api, path: v1/addresses }
+          - { service: page, path: page.wasm }
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -53,3 +55,4 @@ jobs:
       - run: |
           docker run -d -p 8080:8080 service
           curl -fsS --retry 10 --retry-delay 1 --retry-all-errors http://localhost:8080/healthz
+          curl -fsS -o /dev/null http://localhost:8080/${{ matrix.path }}
