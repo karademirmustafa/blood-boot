@@ -23,3 +23,7 @@ python3 tools/check.py --self-test
 ```
 
 These offline checks validate the task catalog and commit policy. They do not install Blood or measure application performance.
+
+## License
+
+Blood Boot is licensed under the [Apache License 2.0](LICENSE). Contributions are accepted under the same license.
