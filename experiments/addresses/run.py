@@ -17,7 +17,7 @@ HERE = Path(__file__).resolve().parent
 # Package to build, file to edit, arguments that prepare the database.
 APPS = {
     "raw": (".", "main.blood", ""),
-    "boot": ("app", "app/main.blood", ""),
+    "boot": ("app", "app/main.blood", "migrate"),
     "moskito": ("app", "app/addresses.blood", "db migrate"),
     "moskito-tuned": ("app", "app/addresses.blood", "db migrate"),
 }

@@ -11,9 +11,9 @@ pub layer Health: http.App needs { http.App } fails { http.RouteConflict } {
     }
 }
 
-/// Serves on this machine until SIGINT or SIGTERM.
-pub fn serve(port: u16) needs { http.App, std.sys.Host } fails { std.sys.IoError, http.RouteConflict } {
-    let listener = http.listen(port)?
+/// Serves until SIGINT or SIGTERM. `host` is an IPv4 address: `127.0.0.1` accepts only this machine, `0.0.0.0` everyone.
+pub fn serve(host: str, port: u16) needs { http.App, std.sys.Host } fails { std.Malformed, std.sys.IoError, http.RouteConflict } {
+    let listener = http.listen_on(std.sys.Ipv4Addr.parse(host)?.bits(), port)?
     defer { std.sys.Net.close(move listener) ?? () }
     let signals = std.sys.Signals.open([.Int, .Term])?
     defer signals.close() ?? ()
