@@ -29,7 +29,7 @@ def test_stale_listing():
         return {"full_name": "owner/blood-boot", "has_issues": True, "archived": False, "private": True}
 
     env = {"GITHUB_REPOSITORY": "owner/blood-boot", "BLOOD_BOOT_QUEUE_ENABLED": "true"}
-    with patch.object(catalog, "api", fake_api), patch.dict(os.environ, env), redirect_stdout(io.StringIO()):
+    with patch.multiple(catalog, api=fake_api, PAUSE=0), patch.dict(os.environ, env), redirect_stdout(io.StringIO()):
         catalog.main("--apply")
     assert created == [f"[{k}] {t}" for k, t, _ in catalog.ROWS[:catalog.TARGET]]
 
