@@ -4,12 +4,14 @@ on:
     paths:
       - .github/workflows/toolchain.yml
       - experiments/toolchain/**
+      - experiments/web/**
       - tools/toolchain.*
   push:
     branches: [main]
     paths:
       - .github/workflows/toolchain.yml
       - experiments/toolchain/**
+      - experiments/web/**
       - tools/toolchain.*
   workflow_dispatch:
 concurrency:

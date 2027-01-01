@@ -14,7 +14,7 @@ Install the [pinned toolchain](../toolchain/README.md). The browser part also ne
 ../../.blood-toolchain/blood run -- 8080
 ```
 
-Open <http://localhost:8080>. The steps are the same on a laptop and in a cloud container. Addresses are kept in `addresses.db`.
+Open <http://localhost:8080>. The steps are the same on a laptop and in a cloud container, but the server only answers on the machine it runs on. To open it from elsewhere, forward the port and keep the `Host` header. Addresses are kept in `addresses.db`.
 
 ## How it fits together
 
@@ -35,7 +35,7 @@ From the repository root:
 python3 experiments/web/verify.py .blood-toolchain/blood
 ```
 
-It runs the page tests, builds both parts and sends real requests: an add, a duplicate (409), a missing street (422), the list, the page and the WebAssembly file. It does not drive a browser and makes no speed claim.
+It runs the page tests, builds both parts and sends real requests: an add, a duplicate (409), a missing street (422), the list, the page, and the script and WebAssembly file it links to. It does not drive a browser and makes no speed claim.
 
 ## What we learned
 

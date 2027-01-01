@@ -2,6 +2,7 @@
 import http.client
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -41,7 +42,7 @@ def expect(name, seen, wanted):
         raise SystemExit(f"{name}: expected {wanted}, got {seen}")
 
 
-def check(port):
+def check(port, wasm):
     def api(method, body=None):
         status, _, data = request(port, method, "/api/addresses", body)
         return status, json.loads(data)
@@ -56,8 +57,12 @@ def check(port):
 
     status, kind, page = request(port, "GET", "/")
     expect("page", (status, kind.split(";")[0], b"1 Main St, Ankara" in page), (200, "text/html", True))
-    status, kind, _ = request(port, "GET", "/page.wasm")
-    expect("wasm", (status, kind), (200, "application/wasm"))
+    # Follow the page's own links, so a broken one fails here and not in a browser.
+    island, = re.findall(r'data-bw-src="([^"]+)"', page.decode())
+    expect("wasm", request(port, "GET", island), (200, "application/wasm", wasm))
+    script, = re.findall(r'<script[^>]* src="([^"]+)"', page.decode())
+    status, kind, _ = request(port, "GET", script)
+    expect("script", (status, kind.split(";")[0]), (200, "text/javascript"))
 
 
 def main(compiler):
@@ -75,7 +80,7 @@ def main(compiler):
         server = subprocess.Popen([f"{tmp}/server", str(port)], cwd=tmp)
         try:
             wait(port, server)
-            check(port)
+            check(port, wasm.read_bytes())
         finally:
             server.kill()
             server.wait()

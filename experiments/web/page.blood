@@ -49,11 +49,22 @@ pub fn on(mut s: State, move msg: Msg, mut c: web.Cmds<Msg>) {
         .Listed(reply) => { let _ = s.addresses.receive(reply) },
         .Saved(reply) => {
             if s.save.receive(add_address(), move reply) {
-                s.street = ""
-                s.city = ""
+                clear_saved(mut s)
                 s.addresses.refresh(mut c)
             }
         },
+    }
+}
+
+/// Keeps an address that was typed while the previous one was being saved.
+priv fn clear_saved(mut s: State) {
+    let same = match s.save.value() {
+        .Some(a) => a.street == s.street && a.city == s.city,
+        .None => false,
+    }
+    if same {
+        s.street = ""
+        s.city = ""
     }
 }
 
@@ -64,7 +75,7 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
         v.submit(if s.save.is_running() { "Saving" } else { "Add address" })
     }
     if problem(s) is .Some(text) {
-        v.p { v => v.text(text) }
+        v.p(role: "alert") { v => v.text(text) }
     }
     if s.addresses.value() is .Some(addresses) {
         v.ul { v =>
@@ -80,7 +91,10 @@ priv fn problem(s: State) -> Option<str> {
     match s.save.error() {
         .Some(.Domain(_, why)) => .Some(explain(why)),
         .Some(_) => .Some("That did not save. Try again."),
-        .None => .None,
+        .None => {
+            if s.addresses.state() is .Failed { .. } { return .Some("The list may be out of date. Reload the page.") }
+            .None
+        },
     }
 }
 
@@ -108,12 +122,26 @@ test "a bad address never leaves the browser" {
     assert t.render_html().contains("Enter a street.")
 }
 
-test "the server's reason is shown" {
-    let t = web.TestApp.new(app(), Props { addresses: [] })?
+priv fn submit(mut t: web.TestApp<State, Msg>) -> web.RequestId {
     t.send(.Street("1 Main St"))
     t.send(.City("Ankara"))
     t.send(.Save)
-    let id = t.pending_fetches()[0].0
+    t.pending_fetches()[0].0
+}
+
+test "the server's reason is shown" {
+    let t = web.TestApp.new(app(), Props { addresses: [] })?
+    let id = submit(mut t)
     t.reply_json(id, 409, AddressError.Duplicate)
     assert t.render_html().contains("This address is already saved.")
+}
+
+test "text typed during a save stays, and a failed refresh is reported" {
+    let t = web.TestApp.new(app(), Props { addresses: [] })?
+    let id = submit(mut t)
+    t.send(.Street("2 Side St"))
+    t.reply_json(id, 201, Address { id: 1, street: "1 Main St", city: "Ankara" })
+    assert t.state().street == "2 Side St"
+    t.reply_text(t.pending_fetches()[0].0, 500, "")
+    assert t.render_html().contains("The list may be out of date.")
 }
