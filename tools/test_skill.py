@@ -37,6 +37,37 @@ def status(request):
         return error.code
 
 
+def add_resources(compiler, project):
+    """Two resources, so that the second one finds the first. A refusal must leave every file as it was."""
+    def add(*arguments):
+        return subprocess.run([compiler, "run", SKILL / "add_resource.blood", "--", *arguments], cwd=project, timeout=300).returncode
+
+    def files():
+        return {path.name: path.read_text() for path in (project / "app").iterdir()}
+
+    assert add("Task", "tasks", "title:text", "done:bool", "minutes:int") == 0
+    assert add("OrderLine", "order_lines", "quantity:int") == 0
+    before = files()
+    assert "Tasks.migration(2),\n        OrderLines.migration(3)," in before["main.blood"]
+    for refused in (
+        ["Task", "tasks", "title:text"],
+        ["Note", "other_notes", "title:text"],
+        ["Order", "orders"],
+        ["Order", "orders", "select:text"],
+        ["Order", "orders", "total:float"],
+        ["Order", "orders", "total:int", "total:int"],
+        ["Order", "../orders", "total:int"],
+    ):
+        assert add(*refused) == 2, refused
+    main = project / "app/main.blood"
+    main.write_text(before["main.blood"].replace("fn migrations()", "fn changes()"))
+    changed = files()
+    assert add("Order", "orders", "total:int") == 2
+    assert files() == changed
+    main.write_text(before["main.blood"])
+    assert files() == before
+
+
 def check_server(project):
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
@@ -54,6 +85,11 @@ def check_server(project):
         assert status(urllib.request.Request(f"{base}/notes", b'{"text":"milk"}', headers)) == 201
         assert status(urllib.request.Request(f"{base}/notes/1", headers=headers)) == 200
         assert status(f"{base}/notes/1") == 401
+        task = b'{"title":"milk","done":false,"minutes":5}'
+        assert status(urllib.request.Request(f"{base}/tasks", task, headers)) == 201
+        assert status(urllib.request.Request(f"{base}/tasks/1", task, headers, method="PUT")) == 200
+        assert json.load(urllib.request.urlopen(urllib.request.Request(f"{base}/tasks", headers=headers), timeout=5)) == [{"id": 1, **json.loads(task)}]
+        assert status(urllib.request.Request(f"{base}/tasks/1", headers=headers, method="DELETE")) == 204
         server.send_signal(signal.SIGTERM)
         assert server.wait(timeout=10) == 0
     finally:
@@ -71,11 +107,12 @@ def main(compiler):
         text = manifest.read_text()
         assert text.count(URL) == 3
         manifest.write_text(text.replace(URL, source.as_uri()))
+        add_resources(compiler, project)
         for command in (["pkg", "lock"], ["check"], ["lint"], ["test"], ["build", "--dev", "app.main", "-o", "server"]):
             run(compiler, *command, cwd=project)
         run(project / "server", "migrate", cwd=project)
         check_server(project)
-    print("The skill's template works as a project of its own")
+    print("The skill's template and the resources added to it work as a project of their own")
 
 
 if __name__ == "__main__":

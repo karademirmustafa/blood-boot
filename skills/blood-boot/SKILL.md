@@ -42,7 +42,18 @@ curl -H 'Authorization: Bearer secret' -H 'Content-Type: application/json' -d '{
 
 Commit `package.lock`. Settings are environment variables: `HOST`, `PORT`, `DATABASE_PATH` and `API_TOKENS` (`user=token,user=token`).
 
-## Add an endpoint
+## Add a resource
+
+In a project made from the template, let the [script](add_resource.blood) write the usual code. Give it a type, a table and the fields, each `text`, `int` or `bool`:
+
+```sh
+blood run <this skill>/add_resource.blood -- Task tasks title:text done:bool minutes:int
+blood check && blood lint && blood test
+```
+
+It writes `app/tasks.blood` with list, create, read, update and delete for the caller's own rows, a migration, and `app/tasks_tests.blood`. It also connects them in `app/main.blood` and the other files in `app/`. If something does not fit, it says what and changes nothing. Text is trimmed and holds 1 to 200 characters. The result is ordinary code: read it, then change the rules to what the user asked for. The migration and the test are for SQLite. On PostgreSQL, change `id` to `BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY` and run the test against a PostgreSQL database.
+
+## Add an endpoint by hand
 
 Work in this order in `app/main.blood`. The compiler names each step you miss.
 
