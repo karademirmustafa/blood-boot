@@ -39,3 +39,17 @@ jobs:
       - if: runner.os == 'macOS'
         run: brew install --quiet llvm lld
       - run: python3 experiments/web/verify.py .blood-toolchain/blood
+  images:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      matrix:
+        service: [api, page]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: docker build -f experiments/web/Dockerfile --target ${{ matrix.service }} -t service .
+      - run: |
+          docker run -d -p 8080:8080 service
+          curl -fsS --retry 10 --retry-delay 1 --retry-all-errors http://localhost:8080/healthz
