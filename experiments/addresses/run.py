@@ -36,6 +36,8 @@ def prepare(name, work, compiler, vendor):
     shutil.copytree(HERE / source, project)
     if vendor:
         shutil.copytree(vendor, project / "vendor")
+    if name == "boot":
+        shutil.copytree(HERE.parents[1] / "packages", project / "packages")
     package, base, server = project / APPS[name][0], work / f"{name}-base", work / f"{name}-server"
     run(compiler, "build", "-o", base, cwd=package)
     run("git", "apply", HERE / f"{source}.patch", cwd=project)
@@ -53,6 +55,11 @@ def prepare(name, work, compiler, vendor):
         run(compiler, "test", "app", cwd=project)
     run(compiler, "build", "-o", server, cwd=package)
     return project, base, server
+
+
+def check_health(server):
+    with tempfile.TemporaryDirectory() as tmp, acceptance.serving(server, os.path.join(tmp, "app.db"), "") as call:
+        acceptance.expect("health without a token", call("GET", "/healthz", token=None)[0], 200)
 
 
 def spread(values):
@@ -125,6 +132,8 @@ def main():
         for name, future in ready.items():
             project, base, server = future.result()
             acceptance.accept(str(server), str(base), APPS[name][2])
+            if name == "boot":
+                check_health(server)
             built[name] = str(server)
             results[name] = {"accepted": True, "binary_mb": os.path.getsize(server) / 1e6}
             if args.measure:

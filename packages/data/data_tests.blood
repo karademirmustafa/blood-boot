@@ -1,0 +1,21 @@
+namespace boot.data
+
+test "text is trimmed and measured in characters" {
+    assert text("  Ankara ", 6)? == "Ankara"
+    assert text("şşş", 3)? == "şşş"
+    for wrong in ["", "   ", "şşşş"] {
+        let seen: Option<str> = try text(wrong, 3)
+        assert seen is .None
+    }
+}
+
+fn status(move result: Result<i64, sql.Error>) -> u16 {
+    match try stored(move result) { .Ok(_) => 200, .Err(e) => http.Status.status(e) }
+}
+
+test "database failures become plain statuses" {
+    assert status(.Ok(1)) == 200
+    assert status(.Err(.UniqueViolation)) == 409
+    assert status(.Err(.Busy)) == 503
+    assert status(.Err(.Internal)) == 500
+}

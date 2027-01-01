@@ -1,0 +1,34 @@
+namespace boot.auth
+
+layer Open: http.App {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { b.add(.Get, "/", 0)? }
+    fn handle(mut req: http.Request) -> http.Response { http.Response.text(200, "in") }
+}
+
+fn caller(header: Option<str>) -> Option<str> needs { Auth } { try user(header) }
+
+test "only a complete known token names its user" {
+    provide { Tokens(std.Redacted.new("ada=one, grace=two")) } {
+        assert caller(.Some("Bearer one")) == .Some("ada")
+        assert caller(.Some("bearer  two")) == .Some("grace")
+        for wrong in ["", "one", "Bearer", "Bearer ", "Bearer on", "Basic one", "Bearer one, grace=two", "Bearer ada=one"] {
+            assert caller(.Some(wrong.clone())) is .None
+        }
+        assert caller(.None) is .None
+    }
+}
+
+test "a token setting with a mistake is refused" {
+    for wrong in ["", "ada", "ada=", "=one", "ada=one,", "ada=one,grace", "ada=one,grace=one"] {
+        let users: Option<Vec<(str, std.Redacted<str>)>> = try parse(std.Redacted.new(wrong.clone()))
+        assert users is .None
+    }
+}
+
+test "the guard refuses a request without a token" {
+    provide { Open, Tokens(std.Redacted.new("ada=one")), Guard } {
+        let answer = http.call(.Get, "/")
+        assert answer.status == 401
+        assert answer.header("WWW-Authenticate") == .Some("Bearer")
+    }
+}

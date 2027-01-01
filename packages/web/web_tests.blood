@@ -1,0 +1,15 @@
+namespace boot.web
+
+layer Closed: http.App {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { b.add(.Get, "/", 0)? }
+    fn handle(mut req: http.Request) -> http.Response { http.problem(401u16, "closed") }
+}
+
+test "the health check answers in front of a closed app" {
+    provide { Closed, Health } {
+        assert http.call(.Get, "/healthz").status == 200
+        assert http.call(.Head, "/healthz").status == 200
+        assert http.call(.Get, "/").status == 401
+        assert http.call(.Post, "/healthz").status == 401
+    }
+}

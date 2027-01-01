@@ -30,6 +30,7 @@ These checks never qualify as product validation alone. Also run the product tes
 
 | Path | Contents |
 |---|---|
+| `packages/` | The framework: one Blood package per module, with its tests |
 | `experiments/` | Feasibility trials in Blood, each with a README and a verifier |
 | `tools/` | Python checks, task queue, benchmark runner and the pinned Blood toolchain |
 | `benchmarks/` | Measurement policy and guide |
