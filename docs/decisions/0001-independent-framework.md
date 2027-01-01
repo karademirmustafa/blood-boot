@@ -18,7 +18,23 @@ The first comparison showed tuned Moskito about 1.8 times as fast as our prototy
 | One database query | 35,276 | 66,800 | 71,967 |
 | Two database queries | 28,428 | 41,204 | 51,434 |
 
-So we do not need our own engine to be close. The rest of the gap is open, and it grows with each query, so the database path is the first place to look.
+So we do not need our own engine to be close. The rest of the gap grows with each query, and the next section shows where that time goes.
+
+## Where a database read spends its time
+
+The address app reads one address with two queries. In Blood 0.0.30 about 46% of the instructions for that request move and clear memory to hand SQLite's single write connection to each query and take it back (`callgrind`, 1,000 requests). Two settings reduce this, and neither is free:
+
+| Median requests per second | Reads | Writes | Cost |
+|---|---|---|---|
+| Default | 36,703 | 18,682 | |
+| `sql.sqlite.Open(path, readers: 1)` | 42,607 | 16,380 | Writes are about 12% slower |
+| Moskito tuned | 42,715 | 19,685 | |
+| Default, second run | 38,929 | 21,360 | |
+| `blood build --lto full` | 42,913 | 22,538 | The build takes 119 s instead of 3 s |
+
+Each run is the load test from [run.py](../../experiments/addresses/run.py), 5 alternating rounds of 3 s on a 4 vCPU Linux VM. Single rounds differ by up to 30%, so compare only rows from the same run.
+
+We keep the defaults. Use `readers: 1` when an app mostly reads, and `--lto full` for a release if the longer build is acceptable. A query loop without HTTP took about the same time with the packages of Blood 0.0.25, which Moskito uses, and 0.0.30. So we know what a read costs us, but not why Moskito pays less for it.
 
 ## First milestone
 
