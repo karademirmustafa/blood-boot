@@ -4,6 +4,8 @@ Blood Boot is at the feasibility stage. Bug reports, reproducible measurements, 
 
 **License** · Blood Boot uses the [Apache License 2.0](LICENSE). Contributions are accepted under the same license.
 
+**Conduct** · Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md).
+
 ## Choose where to start
 
 | You want to | Start here |
@@ -34,7 +36,7 @@ Blood Boot uses trunk-based development. `main` is the only long-lived branch an
 - Name the branch `type/short-description` with a type from the [commit table](#write-the-commit), such as `fix/queue-retry`. If your agent's platform requires a prefix such as `claude/` or `codex/`, keep that prefix.
 - Merge through a pull request only. It becomes one squashed commit on `main`.
 - GitHub deletes a branch in this repository after its merge. Delete the one in your fork yourself, and start the next change on a new branch.
-- Releases are `v*` tags on `main`. There are no develop or release branches.
+- Releases are `v*` tags on `main`. There are no long-lived develop or release branches.
 
 ## Verify the change
 

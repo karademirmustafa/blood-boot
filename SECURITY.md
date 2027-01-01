@@ -18,3 +18,7 @@ If that button is missing, open a proposal that only asks for a private contact 
 - A suggested fix, if you have one
 
 Remove credentials, tokens and personal data from logs before you send them.
+
+## Report a conduct problem
+
+The same private form accepts [code of conduct](CODE_OF_CONDUCT.md) reports. Start the title with `Conduct:` and ignore the vulnerability fields. If the report is about the maintainer, use [GitHub's abuse report](https://docs.github.com/en/communities/maintaining-your-safety-on-github/reporting-abuse-or-spam) instead.
