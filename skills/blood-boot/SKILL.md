@@ -15,7 +15,7 @@ Blood Boot is a set of small, independent modules on top of Blood's own `http` a
 
 ## Before you write code
 
-1. `blood -V` must work. If it does not, ask the user to install [Blood](https://github.com/anomalyco/blood). Do not pipe an installer into a shell yourself. In a project that pins another version, run `blood toolchain install 0.0.30` once. Building needs Clang 16 or newer.
+1. `blood -V` must work. If it does not, ask the user to install [Blood](https://github.com/anomalyco/blood). Do not pipe an installer into a shell yourself. If it prints another version than 0.0.30, run `blood toolchain install 0.0.30` once. Building needs Clang 16 or newer, or 18 or newer on Linux arm64.
 2. Do not guess Blood syntax. Run `blood guide` once, and `blood guide http` for routes. Search them instead of reading them whole.
 3. Read signatures from the version the project uses, not from memory: `blood map --sig 'boot.*'` or `blood show boot.web.serve`.
 
@@ -49,7 +49,7 @@ Work in this order in `app/main.blood`. The compiler names each step you miss.
 1. Add a migration with the next version number. Never edit one that has been released.
 2. Describe the row with `@derive(sql.Row, std.Json)` and the request body with `@derive(std.Json)`.
 3. Declare the operation in `service Api` with its method, path and status. List every failure after `fails`.
-4. Implement it in `layer Api.Live`. Get the caller with `boot.auth.user(auth)?`, clean each text with `boot.data.text(value, max)?`, and wrap a query in `boot.data.found(try ...)?` for one row or `boot.data.stored(try ...)?` for the rest.
+4. Implement it in `layer Api.Live`. Get the caller with `boot.auth.user(auth)?`, clean each text with `boot.data.text(value, max)?`, and wrap a query in `boot.data.found(try ...)?` for one row or `boot.data.stored(try ...)?` for the rest. `exec()` returns the number of changed rows: after an `UPDATE` or `DELETE` of one row, `fail std.NotFound {}` when it is 0.
 5. Extend `app/main_tests.blood`: the normal case, no token (401), another user (404) and bad input (422).
 
 [This patch](https://github.com/karademirmustafa/blood-boot/blob/main/experiments/addresses/boot.patch) adds a nested resource with list, create, read and delete.
