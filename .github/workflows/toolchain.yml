@@ -1,15 +1,15 @@
-name: Blood toolchain
+name: Blood experiments
 on:
   pull_request:
     paths:
       - .github/workflows/toolchain.yml
-      - experiments/toolchain/**
+      - experiments/**
       - tools/toolchain.*
   push:
     branches: [main]
     paths:
       - .github/workflows/toolchain.yml
-      - experiments/toolchain/**
+      - experiments/**
       - tools/toolchain.*
   workflow_dispatch:
 concurrency:
@@ -34,3 +34,4 @@ jobs:
       - run: python3 tools/toolchain.py install .blood-toolchain
       - run: python3 tools/toolchain.py verify .blood-toolchain/blood | tee -a "$GITHUB_STEP_SUMMARY"
         shell: bash
+      - run: python3 experiments/http/verify.py .blood-toolchain/blood
