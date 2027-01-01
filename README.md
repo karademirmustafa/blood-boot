@@ -1,8 +1,16 @@
 # Blood Boot
 
-An experimental Blood backend project exploring how coding agents can change an API with fewer mistakes and less context.
+An experimental backend framework for [Blood](https://github.com/anomalyco/blood), built from independent modules, that helps people and coding agents change an API with fewer mistakes and less context.
 
-**Status** · Feasibility stage. No framework binary or published performance results yet.
+**Status** · Feasibility stage. No framework binary yet.
+
+## Goals
+
+- Fast development, with every change verified by the compiler and independent tests.
+- Good runtime performance, backed by measurements that anyone can repeat.
+- Deployment as one small binary or container.
+- Services that deploy and scale on their own, independent of any web frontend, and modules you can use one at a time.
+- Code and tools that let a coding agent make a correct change with little context.
 
 ## First experiment
 
@@ -10,9 +18,12 @@ Add address management to an existing customer API. Check validation, permission
 
 ## Explore the project
 
+- [Usage guide](docs/guide/README.md) explains what each part is for and builds a first API.
 - [Developer experience](docs/EXPERIENCE.md) describes the first five minutes.
+- [One task, three ways](experiments/addresses/README.md) compares plain Blood, Moskito and a prototype.
 - [Raw Blood HTTP reference](experiments/http/README.md) is the working baseline.
 - [Page and API as separate services](experiments/web/README.md) tries the web side of the project.
+- [Decision 1](docs/decisions/0001-independent-framework.md) explains why Blood Boot is independent and what the first milestone contains.
 - [Engineering workflow](docs/OPERATIONS.md) explains how to pick, measure and review a change.
 - [Contribution guide](CONTRIBUTING.md) covers reporting a problem, setting up a checkout and opening a pull request.
 

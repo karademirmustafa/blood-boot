@@ -1,0 +1,34 @@
+namespace app
+
+@derive(std.Json)
+struct User { name: str }
+
+@derive(Copy, Eq, Show)
+enum Denied { Unknown }
+
+impl http.Status for Denied {
+    fn status(_: Self) -> u16 { 401 }
+}
+
+/// The caller of the active request.
+shareable service Auth { fn user() -> User fails { Denied } }
+
+layer Auth.Tokens(tokens: std.Redacted<str>): moskito.web.Auth, Auth {
+    let users: moskito.web.Local = moskito.web.Local.new()
+    defer moskito.web.Local.close(move users)
+
+    fn enter(req: view http.Request) -> bool {
+        let .Some(given) = req.bearer() else { return false }
+        let configured = tokens.expose().to_owned()
+        for entry in configured.split(",") {
+            let pair = entry.split_once("=") ?? continue
+            if std.Redacted.new(pair.after.clone()).eq_str(given) { users.enter(User { name: pair.before.clone() }); return true }
+        }
+        false
+    }
+    fn leave() { users.leave() }
+    fn user() -> User fails { Denied } {
+        let .Some(u) = users.get<User>() else { fail Denied.Unknown }
+        u
+    }
+}

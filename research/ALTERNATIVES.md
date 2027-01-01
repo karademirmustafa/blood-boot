@@ -2,7 +2,7 @@
 
 Reviewed on 2027-01-01 for [BB-003](https://github.com/karademirmustafa/blood-boot/issues/15).
 
-**Result** · Moskito already covers much of the planned Blood Boot surface and generated the address resource from the first experiment in our README. Permissions, an existing customer API and compatibility are still untested. The maintainer chose to measure a small prototype against Moskito before picking a direction.
+**Result** · Moskito already covers much of the planned Blood Boot surface and generated the address resource from the first experiment in our README. [One task, three ways](../experiments/addresses/README.md) tests permissions, an existing customer API and compatibility. After measuring a small prototype against Moskito, the maintainer chose to build an [independent framework](../docs/decisions/0001-independent-framework.md).
 
 ## Versions
 
@@ -62,4 +62,4 @@ Moskito [publishes](https://github.com/DarthBenro008/moskito/blob/df63ca43a57896
 | B. Independent framework | Full control. | Repeats routing, generators, migrations and agent tools that already work. Must beat Moskito to be useful. |
 | C. Contribute upstream only | Least code to maintain. | No Blood Boot product. Blood does not accept outside pull requests. |
 
-A is our provisional preference. The maintainer asked to measure a prototype against Moskito first. The gate in [OPERATIONS.md](../docs/OPERATIONS.md#gates) adds raw Blood. The same address task, with permissions and an existing customer API, will run on raw Blood, Moskito and a prototype against one set of acceptance tests. Plasma stays a documentation-only comparison unless those results make it relevant.
+A was our preference. The same address task, with permissions and an existing customer API, then [ran on all three](../experiments/addresses/README.md) against one set of acceptance tests. The maintainer chose B, and [decision 1](../docs/decisions/0001-independent-framework.md) records why and what comes first. Plasma stayed a documentation-only comparison.

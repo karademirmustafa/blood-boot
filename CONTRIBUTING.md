@@ -4,6 +4,8 @@ Blood Boot is at the feasibility stage. Bug reports, reproducible measurements, 
 
 **License** · Blood Boot uses the [Apache License 2.0](LICENSE). Contributions are accepted under the same license.
 
+**Conduct** · Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md).
+
 ## Choose where to start
 
 | You want to | Start here |
@@ -25,6 +27,16 @@ git remote add upstream https://github.com/karademirmustafa/blood-boot.git
 git fetch upstream
 git switch -c fix/short-description upstream/main
 ```
+
+## Branches
+
+Blood Boot uses trunk-based development. `main` is the only long-lived branch and stays releasable.
+
+- Start each change from the latest `main` and keep it small enough to merge within days.
+- Name the branch `type/short-description` with a type from the [commit table](#write-the-commit), such as `fix/queue-retry`. If your agent's platform requires a prefix such as `claude/` or `codex/`, keep that prefix.
+- Merge through a pull request only. It becomes one squashed commit on `main`.
+- GitHub deletes a branch in this repository after its merge. Delete the one in your fork yourself, and start the next change on a new branch.
+- Releases are `v*` tags on `main`. There are no long-lived develop or release branches.
 
 ## Verify the change
 
@@ -90,6 +102,17 @@ Release tags (`v*`) cannot be moved or deleted.
 
 The [engineering workflow](docs/OPERATIONS.md) has the full process.
 
-## Use coding agents responsibly
+## Use a coding agent
 
-Agent-assisted changes are welcome. Point the agent to [AGENTS.md](AGENTS.md), then read, run and understand the result before you submit it. Answer review questions yourself. Pull requests nobody has checked may be closed without a full review.
+Agent-assisted changes are welcome with any tool. All of them share [AGENTS.md](AGENTS.md), so there is nothing to set up for these:
+
+| Tool | How it loads the guide |
+|---|---|
+| Codex, Cursor, Antigravity, Copilot cloud agent and CLI | Reads `AGENTS.md` directly |
+| Claude Code | `CLAUDE.md` imports it |
+| Gemini CLI | `.gemini/settings.json` names it |
+| Aider | `.aider.conf.yml` loads it |
+
+With any other tool, ask the agent to read `AGENTS.md` first. To support a new tool, add the smallest file that points to `AGENTS.md`. Do not copy the rules.
+
+Read, run and understand the result before you submit it. Answer review questions yourself. Pull requests nobody has checked may be closed without a full review.

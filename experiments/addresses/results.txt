@@ -1,0 +1,7 @@
+2027-01-01, Linux 6.18 x86-64 cloud VM, 4 vCPU Intel Xeon 2.10 GHz, wrk 4.1.0, 3 rounds of 3 s, 32 connections
+Lists are median, lowest, highest.
+
+raw: {"accepted": true, "binary_mb": 5.31, "check_s": [0.09, 0.09, 0.11], "build_s": [1.84, 1.79, 1.85], "read_rps": [27517.09, 27079.43, 27646.31], "read_p99_ms": [1.4, 1.27, 1.67], "write_rps": [17182.88, 17013.34, 17254.78], "write_p99_ms": [11.0, 10.89, 11.31], "peak_mb": [10.9, 10.89, 10.91]}
+boot: {"accepted": true, "binary_mb": 5.31, "check_s": [0.08, 0.08, 0.1], "build_s": [2.21, 2.09, 2.25], "read_rps": [27504.82, 27147.81, 27563.55], "read_p99_ms": [1.49, 1.29, 1.54], "write_rps": [16921.39, 16601.44, 17366.23], "write_p99_ms": [11.41, 10.7, 11.66], "peak_mb": [10.85, 10.47, 10.94]}
+moskito: {"accepted": true, "binary_mb": 6.52, "check_s": [0.11, 0.1, 0.11], "build_s": [4.91, 4.86, 4.94], "read_rps": [10131.85, 9267.67, 12843.94], "read_p99_ms": [6.01, 4.78, 6.37], "write_rps": [7079.36, 6589.29, 8927.39], "write_p99_ms": [14.85, 12.91, 15.26], "peak_mb": [15.68, 15.42, 15.98]}
+moskito-tuned: {"accepted": true, "binary_mb": 6.52, "check_s": [0.1, 0.1, 0.13], "build_s": [4.76, 4.67, 4.99], "read_rps": [49123.74, 48818.96, 49598.76], "read_p99_ms": [0.97, 0.86, 1.04], "write_rps": [22579.49, 21821.83, 23931.56], "write_p99_ms": [11.1, 9.96, 19.73], "peak_mb": [14.32, 14.24, 14.51]}

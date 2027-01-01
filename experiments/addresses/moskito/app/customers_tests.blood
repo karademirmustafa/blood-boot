@@ -1,0 +1,18 @@
+namespace app
+
+layer Auth.As(name: str): Auth { fn user() -> User fails { Denied } { User { name: name.clone() } } }
+
+test "customers belong to their creator" {
+    provide { std.sys.Host } {
+        provide { sql.sqlite.MemoryWith(.{}) } {
+            provide { moskito.db.TestDb(migrations(sql.Db.dialect())), moskito.web.Log.Stderr, moskito.web.Ids } {
+                let made = provide { Auth.As("ada"), Customers.Sql } { Customers.create(Customers.Input { name: "Acme" })? }
+                provide { Auth.As("ada"), Customers.Sql } { assert Customers.get(made.id)?.name == "Acme" }
+                provide { Auth.As("grace"), Customers.Sql } {
+                    let seen: Option<Customers.Output> = try Customers.get(made.id)
+                    assert seen is .None
+                }
+            }
+        }
+    }
+}
