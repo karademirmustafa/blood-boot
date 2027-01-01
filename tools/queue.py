@@ -4,9 +4,11 @@ import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 TARGET = 27
+PAUSE = 3  # GitHub limits rapid content creation.
 ROWS = json.loads(Path(__file__).with_name("backlog.json").read_text(encoding="utf-8"))
 
 
@@ -42,7 +44,7 @@ def api(path, payload=None):
     result = subprocess.run(args, input=json.dumps(payload) if payload else None,
                             text=True, capture_output=True)
     if result.returncode:
-        raise RuntimeError("GitHub request failed. Check access and current state before retrying.")
+        raise SystemExit(f"GitHub request failed: {result.stderr.strip()}\nCheck the open issues before retrying.")
     return json.loads(result.stdout)
 
 
@@ -74,8 +76,11 @@ def main(mode):
     if mode == "--apply" and (os.getenv("BLOOD_BOOT_QUEUE_ENABLED") != "true" or
                               (not info["private"] and os.getenv("ALLOW_PUBLIC_QUEUE") != "true")):
         raise SystemExit("Queue not authorized for this repository visibility")
+    # Listings can lag behind writes.
+    known = {}
     for _ in range(TARGET + 1):
-        count, pending, remaining = plan(fetch(base))
+        known.update((item["number"], item) for item in fetch(base))
+        count, pending, remaining = plan(known.values())
         print(f"Open {count}/{TARGET} | eligible {remaining} | proposed {len(pending)}")
         if mode == "--preview":
             for key, title, _ in pending:
@@ -96,7 +101,9 @@ def main(mode):
                 "- [ ] Link the reviewed change or decision and any measured impact.\n\n"
                 "Keep this task scoped to the named outcome. Follow docs/OPERATIONS.md.")
         created = api(base + "/issues", {"title": f"[{key}] {title}", "body": body})
-        print("Created", key, created["number"])
+        known[created["number"]] = created
+        print("Created", key, created["number"], flush=True)
+        time.sleep(PAUSE)
     raise SystemExit("Concurrent changes detected. Reconcile again later.")
 
 
