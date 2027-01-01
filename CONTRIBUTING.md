@@ -82,7 +82,7 @@ git log --format=%B upstream/main..HEAD | python3 tools/check.py --message
 - Every review conversation is resolved.
 - Pull requests are squashed into one commit.
 
-Use the Conventional Commits format for the pull request title too. Editing the title or description does not rerun a failed `check`, so push a commit afterwards.
+Use the Conventional Commits format for the pull request title too. Editing the title or description reruns `check`.
 
 The maintainer reviews the latest commit before merging. After a review starts, add new commits instead of force-pushing. If a pull request goes quiet, leave a comment on it.
 
