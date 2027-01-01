@@ -1,9 +1,20 @@
 name: Blood toolchain
 on:
   pull_request:
+    paths:
+      - .github/workflows/toolchain.yml
+      - experiments/toolchain/**
+      - tools/toolchain.*
   push:
     branches: [main]
+    paths:
+      - .github/workflows/toolchain.yml
+      - experiments/toolchain/**
+      - tools/toolchain.*
   workflow_dispatch:
+concurrency:
+  group: toolchain-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
