@@ -27,7 +27,7 @@ pub layer Tokens(tokens: std.Redacted<str>): Auth fails { InvalidTokens } {
     }
 }
 
-/// The token setting is empty or has an entry without a name or a token.
+/// The token setting is empty, has an entry without a name or a token, or repeats a token.
 @derive(Copy, Eq, Show)
 pub struct InvalidTokens {}
 
@@ -38,6 +38,7 @@ priv fn parse(tokens: std.Redacted<str>) -> Vec<(str, std.Redacted<str>)> fails 
         let pair = entry.split_once("=") ?? fail InvalidTokens {}
         let (name, token) = (pair.before.trim(), pair.after.trim())
         if name.is_empty() || token.is_empty() { fail InvalidTokens {} }
+        for i in 0..users.len() { if users[i].1.eq_str(token) { fail InvalidTokens {} } }
         users.push((name, std.Redacted.new(token)))
     }
     users

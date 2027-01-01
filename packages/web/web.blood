@@ -19,7 +19,7 @@ pub fn serve(port: u16) needs { http.App, std.sys.Host } fails { std.sys.IoError
     defer signals.close() ?? ()
     // `http.serve_on_signals` cannot use io_uring, which made database reads about 1.5 times as fast.
     http.serve_on(listener, http.ServeOptions { tick_ms: .Some(100) }, |_now: u64| -> http.TickAction {
-        let signal: Option<std.sys.Signal> = std.sys.Signals.try_recv(signals) ?? .None
-        if signal is .Some(_) { .Stop } else { .Continue }
+        // Also stop when signals cannot be read: nothing else would end the process.
+        match try std.sys.Signals.try_recv(signals) { .Ok(.None) => .Continue, _ => .Stop }
     })?
 }

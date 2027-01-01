@@ -19,12 +19,16 @@ test "only a complete known token names its user" {
 }
 
 test "a token setting with a mistake is refused" {
-    for wrong in ["", "ada", "ada=", "=one", "ada=one,", "ada=one,grace"] {
+    for wrong in ["", "ada", "ada=", "=one", "ada=one,", "ada=one,grace", "ada=one,grace=one"] {
         let users: Option<Vec<(str, std.Redacted<str>)>> = try parse(std.Redacted.new(wrong.clone()))
         assert users is .None
     }
 }
 
 test "the guard refuses a request without a token" {
-    provide { Open, Tokens(std.Redacted.new("ada=one")), Guard } { assert http.call(.Get, "/").status == 401 }
+    provide { Open, Tokens(std.Redacted.new("ada=one")), Guard } {
+        let answer = http.call(.Get, "/")
+        assert answer.status == 401
+        assert answer.header("WWW-Authenticate") == .Some("Bearer")
+    }
 }
