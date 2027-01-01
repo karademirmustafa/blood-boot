@@ -1,0 +1,63 @@
+name: Paired benchmarks
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '0 2 * * *'
+    - cron: '0 4 * * 1'
+  workflow_dispatch:
+    inputs:
+      suite:
+        type: choice
+        options: [smoke, nightly, weekly]
+        default: smoke
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 28
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Sample both revisions
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before || vars.BENCH_BASE }}
+          SUITE: ${{ inputs.suite || (github.event.schedule == '0 4 * * 1' && 'weekly') || (github.event_name == 'schedule' && 'nightly') || 'smoke' }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$BASE" =~ ^[0-9a-f]{40}$ ]] || ! git cat-file -e "$BASE^{commit}"; then
+            BASE=$(git rev-parse --verify HEAD^ 2>/dev/null || git rev-parse HEAD)
+          fi
+          export BASE
+          git worktree add --detach "$RUNNER_TEMP/base" "$BASE"
+          python3 tools/measure.py --base "$RUNNER_TEMP/base" --suite "$SUITE" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: metrics-${{ github.run_id }}-${{ github.run_attempt }}
+          path: results/
+          retention-days: 30
+          if-no-files-found: error
+  feedback:
+    needs: measure
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.BB_FEEDBACK == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency: benchmark-feedback
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: metrics-${{ github.run_id }}-${{ github.run_attempt }}
+          path: results
+      - run: python3 tools/feedback.py
+        env:
+          GH_TOKEN: ${{ github.token }}

@@ -1,0 +1,4 @@
+{
+  "cli_ms": 10, "startup_ms": 10, "p95_ms": 10, "p99_ms": 10,
+  "rss_mb": 10, "build_ms": 10, "tokens_per_success": 10, "rps": 5
+}

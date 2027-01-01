@@ -1,0 +1,39 @@
+name: Release rehearsal
+on:
+  workflow_dispatch:
+    inputs:
+      draft:
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  package:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          python3 tools/check.py --self-test
+          python3 tools/package.py
+          cd dist && sha256sum -c SHA256SUMS
+          unzip -t *.zip
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: source-rehearsal
+          path: dist/
+      - if: inputs.draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v=$(cat version.txt)
+          test "$v" != "0.0.0"
+          grep -F "$v" CHANGELOG.md
+          test -f LICENSE
+          if gh release view "v$v" >/dev/null 2>&1; then exit 1; fi
+          gh release create "v$v" dist/* --draft --target "$GITHUB_SHA" --title "Blood Boot v$v" --notes-file CHANGELOG.md

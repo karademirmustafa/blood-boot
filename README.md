@@ -1,0 +1,25 @@
+# Blood Boot
+
+An experimental Blood backend project exploring how coding agents can change an API with fewer mistakes and less context.
+
+**Status** · Feasibility stage. No framework binary or published performance results yet.
+
+## First experiment
+
+Add address management to an existing customer API. Check validation, permissions, persistence and compatibility with independent tests. Compare the work against raw Blood and an existing framework before committing to a larger API.
+
+## Explore the project
+
+- [Developer experience](docs/EXPERIENCE.md) describes the first five minutes.
+- [Engineering workflow](docs/OPERATIONS.md) explains how to pick, measure and review a change.
+
+## Check the starter
+
+With Python 3.9 or newer, run these commands from the repository root.
+
+```sh
+python3 tools/queue.py
+python3 tools/check.py --self-test
+```
+
+These offline checks validate the task catalog and commit policy. They do not install Blood or measure application performance.

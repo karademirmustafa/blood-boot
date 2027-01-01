@@ -1,0 +1,31 @@
+name: Maintain engineering queue
+on:
+  issues:
+    types: [closed, deleted, transferred]
+  schedule:
+    - cron: '37 * * * *'
+  workflow_dispatch:
+concurrency:
+  group: engineering-queue
+  cancel-in-progress: false
+permissions:
+  contents: read
+  issues: write
+jobs:
+  reconcile:
+    if: vars.BLOOD_BOOT_QUEUE_ENABLED == 'true' && github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: python3 tools/check.py --self-test
+      - name: Restore eligible work
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BLOOD_BOOT_QUEUE_ENABLED: ${{ vars.BLOOD_BOOT_QUEUE_ENABLED }}
+          ALLOW_PUBLIC_QUEUE: ${{ vars.ALLOW_PUBLIC_QUEUE }}
+        run: |
+          set -o pipefail
+          python3 tools/queue.py --apply | tee -a "$GITHUB_STEP_SUMMARY"
