@@ -17,7 +17,7 @@ Content-Length: 27
 {"message":"Hello, World!"}
 ```
 
-Blood also sends a `Date` header. `/plaintext` returns `Hello, World!`. Ctrl-C stops the server after open requests finish.
+Blood also sends a `Date` header. `/plaintext` returns `Hello, World!`. Ctrl-C stops the server cleanly.
 
 ## Check it
 
@@ -34,5 +34,3 @@ The script builds the server, sends real requests over one connection and compar
 - `http.Response.json` encodes the value itself. Passing it an already encoded string returns status 200 with a quoted string as the body. Checking only the status would miss that.
 - Upstream already provides routing, 404 and 405 answers, JSON and graceful shutdown. Blood Boot should reuse them.
 - The published `v0.0.30` API uses `http.serve`. The upstream development branch documents `http.server.serve`, so read the guide that ships with the pinned compiler.
-
-After a toolchain upgrade, change `toolchain` in `package.blood` and run `blood pkg update` here.

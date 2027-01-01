@@ -26,6 +26,7 @@ def connect(port, server):
         client = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
         try:
             client.connect()
+            client.auto_open = 0  # Fail if the server drops keep-alive.
             return client
         except ConnectionRefusedError:
             if server.poll() is not None or time.monotonic() > deadline:
