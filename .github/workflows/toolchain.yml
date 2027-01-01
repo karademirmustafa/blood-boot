@@ -41,6 +41,16 @@ jobs:
       - run: python3 tools/toolchain.py verify .blood-toolchain/blood | tee -a "$GITHUB_STEP_SUMMARY"
         shell: bash
       - run: .blood-toolchain/blood check && .blood-toolchain/blood lint && .blood-toolchain/blood test
+      - name: Test each module without the others
+        run: |
+          blood="$PWD/.blood-toolchain/blood"
+          for module in packages/*/; do
+            alone="$(mktemp -d)"
+            mkdir "$alone/packages"
+            cp -R "${module%/}" "$alone/packages/"
+            cp workspace.blood "$alone/"
+            (cd "$alone" && "$blood" pkg lock && "$blood" check && "$blood" test)
+          done
       - run: python3 experiments/http/verify.py .blood-toolchain/blood
       - run: python3 experiments/addresses/run.py .blood-toolchain/blood
   container:
