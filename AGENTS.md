@@ -16,6 +16,7 @@ Blood Boot helps agents change Blood APIs correctly with less context. Provide S
 Python 3.9 or newer, no packages to install. Run from the repository root:
 
 ```sh
+git config core.hooksPath .githooks   # once per clone: check every commit
 python3 tools/queue.py                # validate the task catalog
 python3 tools/check.py --self-test    # validate commit policy and agent files
 python3 tools/test_cloud.py           # validate task selection and benchmarks
@@ -32,6 +33,7 @@ These checks never qualify as product validation alone. Also run the product tes
 |---|---|
 | `packages/` | The framework: one Blood package per module, with its tests |
 | `experiments/` | Feasibility trials in Blood, each with a README and a verifier |
+| `.githooks/` | Fast checks before each commit |
 | `tools/` | Python checks, task queue, benchmark runner and the pinned Blood toolchain |
 | `benchmarks/` | Measurement policy and guide |
 | `research/` | Comparisons with existing projects |

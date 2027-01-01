@@ -1,2 +1,4 @@
 /tools/*.py linguist-detectable=false
 /benchmarks/*.py linguist-detectable=false
+# Unchanged blank lines in a patch are a single space.
+*.patch -whitespace
