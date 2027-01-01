@@ -1,2 +1,2 @@
-# Helper scripts support the project but are not the product.
 /tools/*.py linguist-detectable=false
+/benchmarks/*.py linguist-detectable=false
