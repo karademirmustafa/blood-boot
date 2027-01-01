@@ -1,6 +1,7 @@
 """Build a template of the skill as a project of its own, the way an agent would, and send real requests.
 
-With --postgres, DATABASE_URL and TEST_DATABASE_URL name an empty database, which may be the same one."""
+With --postgres, DATABASE_URL and TEST_DATABASE_URL name an empty database, which may be the same one.
+It also starts a PostgreSQL of its own to check encrypted connections, so it needs its programs and openssl."""
 import json
 import os
 import re
@@ -14,6 +15,8 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+
+import test_tls
 
 ROOT = Path(__file__).resolve().parents[1]
 SKILL = ROOT / "skills/blood-boot"
@@ -149,6 +152,8 @@ def main(compiler, template):
             assert refused.returncode != 0 and "SearchPathIsIgnored" in refused.stdout + refused.stderr
         run(project / "server", "migrate", cwd=project)
         check_server(project)
+        if "postgres" in template.name:
+            test_tls.check(project / "server")
     print(f"The skill's {template.name} and the resources added to it work as a project of their own")
 
 

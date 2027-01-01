@@ -82,7 +82,7 @@ Work in this order in `app/main.blood`. The compiler names each step you miss.
 The result is one binary. Run `server migrate` once per release, before the new version starts. Set `HOST=0.0.0.0` only in a container or behind a proxy, because the server has no TLS. SQLite ties the service to one machine.
 
 - Container: adapt this [Dockerfile](https://github.com/karademirmustafa/blood-boot/blob/main/experiments/addresses/Dockerfile).
-- Several instances: start from `template-postgres`. It uses `boot.web.serve_threads`, because `serve` handles one request at a time and would wait for the database. Read the [limits](https://github.com/karademirmustafa/blood-boot/tree/main/experiments/postgres#limits) first. Use `sslmode=verify-full` in `DATABASE_URL` unless the database is on the same machine.
+- Several instances: start from `template-postgres`. It uses `boot.web.serve_threads`, because `serve` handles one request at a time and would wait for the database. Read the [limits](https://github.com/karademirmustafa/blood-boot/tree/main/experiments/postgres#limits) first. End `DATABASE_URL` with `?sslmode=verify-full`, which encrypts the connection and checks the certificate and the host name. If the provider signs with an authority of its own, save its certificate as a PEM file and name it in `DATABASE_CA_FILE`. Use `?sslmode=disable` only for a database on the same machine. The app does not start without a choice.
 
 ## Finish
 
