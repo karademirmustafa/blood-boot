@@ -1,0 +1,76 @@
+--- a/app/main.blood
++++ b/app/main.blood
+@@ -4,11 +4,12 @@
+ struct Settings {
+     @config.Config(env: "HOST") host: str = "127.0.0.1",
+     @config.Config(env: "PORT") port: u16 = 8080,
++    @config.Config(env: "THREADS") threads: u64 = 4,
+     @config.Config(env: "API_TOKENS") tokens: std.Redacted<str>,
+ }
+ 
+ @derive(config.Config)
+-struct Storage { @config.Config(env: "DATABASE_PATH") path: str = "customers.db" }
++struct Storage { @config.Config(env: "DATABASE_URL") url: std.Redacted<str> }
+ 
+ @derive(sql.Row, std.Json)
+ struct Customer { id: i64, name: str }
+@@ -53,24 +54,30 @@
+     ]
+ }
+ 
++fn worker(pool: sql.pg.Pool, run: boot.web.Run) needs { boot.auth.Auth, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, crypto.Crypto, tls.Tls } {
++    provide { sql.pg.Pooled(pool), Api.Live, Api.Http.App, boot.auth.Guard, boot.web.Health } { boot.web.serve_thread(run) }
++}
++
+ @derive(Copy)
+ struct UnknownCommand {}
+ 
+ /// `app migrate` updates the database once per release. `app` serves.
+-pub fn main() fails { UnknownCommand, boot.auth.InvalidTokens, config.Error, std.Malformed, std.sys.IoError, http.RouteConflict, sql.Error } {
+-    provide { std.sys.Host } {
++pub fn main() fails { UnknownCommand, boot.auth.InvalidTokens, boot.web.ThreadFailed, config.Error, std.Malformed, std.sys.IoError, sql.Error } {
++    provide { std.sys.Host, std.tasks.PoolTasks, crypto.awslc.Sys, crypto.awslc.Live, tls.awslc.Sys, tls.awslc.Live } {
+         let args = std.os.args()
+         if args.len() > 0 && args != ["migrate"] { fail UnknownCommand {} }
+-        let storage = config.Loader.new().with_env_keys(["DATABASE_PATH"]).decode<Storage>()?
+-        provide { sql.sqlite.Open(storage.path, .{}) } {
+-            if args.len() > 0 {
+-                let _ = sql.migrate(migrations())?
+-                return
+-            }
+-            let settings = config.Loader.new().with_env_keys(["HOST", "PORT", "API_TOKENS"]).decode<Settings>()?
+-            provide { boot.auth.Tokens(settings.tokens.clone()), Api.Live, Api.Http.App, boot.auth.Guard, boot.web.Health } {
+-                boot.web.serve(settings.host, settings.port)?
+-            }
++        let storage = config.Loader.new().with_env_keys(["DATABASE_URL"]).decode<Storage>()?
++        let pool = sql.pg.Pool.open_url(storage.url.expose())?
++        defer pool.close()
++        if args.len() > 0 {
++            provide { sql.pg.Pooled(pool) } { let _ = sql.migrate(migrations())? }
++            return
++        }
++        let settings = config.Loader.new().with_env_keys(["HOST", "PORT", "THREADS", "API_TOKENS"]).decode<Settings>()?
++        provide { boot.auth.Tokens(settings.tokens.clone()) } {
++            boot.web.serve_threads(settings.host, settings.port, settings.threads, |run| {
++                worker(pool, run)
++            })?
+         }
+     }
+ }
+--- a/app/package.blood
++++ b/app/package.blood
+@@ -6,8 +6,13 @@
+         Dep { name: "boot.data", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+         Dep { name: "boot.web", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+         Dep { name: "config", source: .Blood, caps: [.Env, .Fs] }
++        Dep { name: "crypto", source: .Blood }
++        Dep { name: "crypto.awslc", source: .Blood, allow_ffi: true, caps: [.Random] }
+         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
++        Dep { name: "pg", source: .Blood, caps: [.Clock, .Fs, .Net, .Random] }
+         Dep { name: "sql", source: .Blood, caps: [.Clock] }
+-        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }
++        Dep { name: "sql.pg", source: .Blood, caps: [.Clock, .Fs, .Net, .Random] }
++        Dep { name: "tls", source: .Blood, caps: [.Fs] }
++        Dep { name: "tls.awslc", source: .Blood, allow_ffi: true, caps: [.Fs, .Random] }
+     ]
+ }

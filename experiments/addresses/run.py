@@ -18,6 +18,7 @@ HERE = Path(__file__).resolve().parent
 APPS = {
     "raw": (".", "main.blood", ""),
     "boot": ("app", "app/main.blood", "migrate"),
+    "boot-postgres": ("app", "app/main.blood", "migrate"),
     "moskito": ("app", "app/addresses.blood", "db migrate"),
     "moskito-tuned": ("app", "app/addresses.blood", "db migrate"),
 }
@@ -29,6 +30,13 @@ def run(*command, cwd):
         raise SystemExit(f"{' '.join(map(str, command))}\n{done.stdout}{done.stderr}")
 
 
+def number_rows(main):
+    """Use PostgreSQL's types for ids, which SQLite spells differently."""
+    text = main.read_text()
+    text = text.replace("id INTEGER PRIMARY KEY", "id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY")
+    main.write_text(text.replace("customer_id INTEGER", "customer_id BIGINT"))
+
+
 def prepare(name, work, compiler, vendor):
     """Build the starting version, apply the change and build again."""
     source = name.split("-")[0]
@@ -36,11 +44,19 @@ def prepare(name, work, compiler, vendor):
     shutil.copytree(HERE / source, project)
     if vendor:
         shutil.copytree(vendor, project / "vendor")
-    if name == "boot":
+    if source == "boot":
         shutil.copytree(HERE.parents[1] / "packages", project / "packages")
+    if name == "boot-postgres":
+        for file in ("package.lock", "workspace.blood"):
+            shutil.copy(HERE.parent / "postgres" / file, project / file)
+        run("git", "apply", HERE / "postgres.patch", cwd=project)
+        number_rows(project / "app/main.blood")
     package, base, server = project / APPS[name][0], work / f"{name}-base", work / f"{name}-server"
     run(compiler, "build", "-o", base, cwd=package)
-    run("git", "apply", HERE / f"{source}.patch", cwd=project)
+    # One line of context is enough, because the PostgreSQL version changes the lines around the new table.
+    run("git", "apply", "-C1", HERE / f"{source}.patch", cwd=project)
+    if name == "boot-postgres":
+        number_rows(project / "app/main.blood")
     if name == "moskito-tuned":
         main = project / "app/main.blood"
         text = main.read_text()
@@ -114,11 +130,17 @@ def main():
     parser.add_argument("blood", help="Blood 0.0.30")
     parser.add_argument("--moskito", nargs=2, metavar=("PROJECT", "BLOOD"),
                         help="a project made by `moskito new`, and Blood 0.0.25")
+    parser.add_argument("--postgres", action="store_true",
+                        help="only run two instances on the empty PostgreSQL database in DATABASE_URL")
     parser.add_argument("--measure", action="store_true", help="also time edits and load (Linux, needs wrk)")
     parser.add_argument("--seconds", type=int, default=3)
     parser.add_argument("--rounds", type=int, default=3)
     args = parser.parse_args()
     chosen = {"raw": (args.blood, None), "boot": (args.blood, None)}
+    if args.postgres:
+        if args.moskito or args.measure:
+            parser.error("--postgres runs alone")
+        chosen = {"boot-postgres": (args.blood, None)}
     if args.moskito:
         vendor, compiler = Path(args.moskito[0]).resolve() / "vendor", args.moskito[1]
         chosen["moskito"] = (compiler, vendor)
@@ -131,8 +153,8 @@ def main():
                      for name, (compiler, vendor) in chosen.items()}
         for name, future in ready.items():
             project, base, server = future.result()
-            acceptance.accept(str(server), str(base), APPS[name][2])
-            if name == "boot":
+            acceptance.accept(str(server), str(base), APPS[name][2], 2 if args.postgres else 1)
+            if name.startswith("boot"):
                 check_health(server)
             built[name] = str(server)
             results[name] = {"accepted": True, "binary_mb": os.path.getsize(server) / 1e6}
