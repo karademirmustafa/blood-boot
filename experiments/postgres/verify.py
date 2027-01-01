@@ -66,6 +66,9 @@ def main():
         server = build(os.path.abspath(sys.argv[1]), work)
         for _ in range(2):  # A repeated migration must change nothing.
             subprocess.run([server, "migrate"], check=True, timeout=30)
+        for wrong in ({"THREADS": "0"}, {"THREADS": "65"}, {"PORT": "0"}):
+            refused = subprocess.run([server], env={**os.environ, **wrong}, timeout=10, stderr=subprocess.DEVNULL)
+            assert refused.returncode != 0, f"started with {wrong}"
         running = []
         try:
             (first, a), (second, b) = start(server, running), start(server, running)

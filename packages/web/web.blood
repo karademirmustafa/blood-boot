@@ -24,26 +24,30 @@ pub fn serve(host: str, port: u16) needs { http.App, std.sys.Host } fails { std.
     })?
 }
 
+/// Well below what one process can run, so that a thread always stays free for signals.
+const MAX_THREADS: u64 = 64
+
 /// What the threads of one `serve_threads` call share.
 pub struct Run {
     priv host: str,
     priv port: u16,
     priv stop: std.sync.Atomic<bool>,
-    priv failed: std.sync.Atomic<bool>,
+    priv failure: std.sync.Mutex<Option<str>>,
 }
 
-@derive(Copy, Eq, Show)
-pub struct ThreadFailed {}
+/// Why `serve_threads` ended without a signal.
+@derive(Eq, Show)
+pub struct ThreadFailed { pub reason: str }
 
 /// Like `serve`, on `threads` threads. Each one calls `worker`, which provides an app and passes the run to `serve_thread`.
-/// The system gives every connection to one thread, so a slow request delays only the connections of its own thread.
-pub fn serve_threads(host: str, port: u16, threads: u64, worker: |Run| -> () from {}) needs { std.sys.Host, std.tasks.Tasks } fails { ThreadFailed, std.Malformed, std.sys.IoError } {
-    if threads == 0 { fail ThreadFailed {} }
-    // The threads share the port on purpose. Fail here if another program already has it.
+/// Linux spreads connections over the threads, so a slow request delays only the connections of its own thread. Other systems are untested.
+pub fn serve_threads(host: str, port: u16, threads: u64, worker: |Run| -> () from {}) needs { std.sys.Net, std.sys.Signals, std.tasks.Tasks } fails { ThreadFailed, std.Malformed, std.sys.IoError } {
+    if threads == 0 || threads > MAX_THREADS || port == 0 { fail ThreadFailed { reason: "needs a port and 1 to $MAX_THREADS threads" } }
+    // The threads share the port on purpose, so fail here if a running program already has it.
     std.sys.Net.close(http.listen_on(std.sys.Ipv4Addr.parse(host)?.bits(), port)?)?
     let signals = std.sys.Signals.open([.Int, .Term])?
     defer signals.close() ?? ()
-    let run = Run { host: host.clone(), port, stop: std.sync.Atomic.new<bool>(false), failed: std.sync.Atomic.new<bool>(false) }
+    let run = Run { host: host.clone(), port, stop: std.sync.Atomic.new<bool>(false), failure: std.sync.Mutex.new<Option<str>>(.None) }
     scope {
         let jobs: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new()
         for _ in 0..threads { jobs.push(fork { worker(run) }) }
@@ -51,13 +55,24 @@ pub fn serve_threads(host: str, port: u16, threads: u64, worker: |Run| -> () fro
         run.stop.store(true, .Release)
         for job in move jobs { job.join_ok() }
     }
-    if run.failed.load(.Acquire) { fail ThreadFailed {} }
+    let Run { failure, .. } = move run
+    if std.sync.Mutex.into_inner(move failure) is .Some(reason) { fail ThreadFailed { reason } }
 }
 
 /// Serves the provided app on one thread. A failure stops all of them.
 pub fn serve_thread(run: Run) needs { http.App, std.sys.Net, std.sys.Poll, std.sys.Clock } {
-    let served: Option<()> = try serve_shared(run)
-    if served is .None { run.failed.store(true, .Release) }
+    let failure: Option<str> = try {
+        serve_shared(run)?
+        .None
+    } catch {
+        std.Malformed { .. } => .Some("the address is not valid"),
+        std.sys.IoError { kind, .. } => .Some("$kind"),
+        http.RouteConflict.Duplicate | http.RouteConflict.AmbiguousParam | http.RouteConflict.AmbiguousAffix
+            | http.RouteConflict.DuplicateRouteId | http.RouteConflict.InvalidPattern | http.RouteConflict.BacktrackLimitExceeded => .Some("a route is invalid or conflicts with another"),
+    }
+    if failure is .Some(reason) {
+        run.failure.with { mut first => if first is .None { first = .Some(reason) } }
+    }
     run.stop.store(true, .Release)
 }
 

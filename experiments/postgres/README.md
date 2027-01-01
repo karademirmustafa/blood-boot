@@ -12,7 +12,7 @@ Several copies of one app serve the same data, and a failed transfer leaves no t
 
 ## Threads
 
-Each instance serves on 4 threads by default. Set `THREADS` to change that. Each thread handles one request at a time and holds its own database connection.
+Each instance serves on 4 threads by default. Set `THREADS` to change that. Each thread handles one request at a time and takes a connection from a shared pool.
 
 | Threads | Reads per second | p99 |
 |---|---|---|
@@ -25,7 +25,7 @@ Median and range of three runs on a 4 vCPU Linux machine, which also ran Postgre
 
 ## Run it
 
-Needs Blood from [tools/toolchain.py](../../tools/toolchain.py) `psql` and an empty database.
+Needs Blood from [tools/toolchain.py](../../tools/toolchain.py), `psql` and an empty database.
 
 ```sh
 export DATABASE_URL='postgres://user:password@127.0.0.1:5432/demo?sslmode=disable'
@@ -36,9 +36,9 @@ python3 experiments/postgres/verify.py .blood-toolchain/blood
 
 - Passwords and TLS go through AWS-LC, which the compiler downloads and checks against a fixed hash. Blood describes its bindings to it as unaudited.
 - `sslmode=disable` is for a local database only. Use `sslmode=verify-full` elsewhere. We did not test TLS to PostgreSQL.
-- The system ties each connection to one thread. While a query waits, connections on that thread wait too, including one for `/healthz`. Add `&options=-c%20statement_timeout%3D5000` to the database address to end queries after 5 seconds with a 503.
+- Linux ties each connection to one thread. Other systems are untested. While a query waits, connections on that thread wait too, including one for `/healthz`, and a stop waits for the query. Add `&options=-c%20statement_timeout%3D5000` to the database address to end queries after 5 seconds with a 503.
 - The driver keeps up to 10 connections per instance, so more than 10 threads wait for each other.
 - A connection lost during commit returns 503 although the transfer may be saved, so a retry can repeat it.
 - The app has no login. Keep it on a private address.
 - Upstream expects one migration at a time, so run `migrate` once per release and not from every instance.
-- We did not test a database restart or measure speed here.
+- We did not test a database restart.
