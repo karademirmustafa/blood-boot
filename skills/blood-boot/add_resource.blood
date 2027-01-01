@@ -148,7 +148,7 @@ fn parse_field(arg: str) -> Field fails { Refused } {
     let name = snake(parts[0])?
     let kind = match parts[1] { "text" => Kind.Text, "int" => Kind.Int, "bool" => Kind.Bool, _ => Kind.Link }
     if kind != .Link { return Field { name, kind, table: "" } }
-    Field { name: if name.ends_with("_id") { name } else { "${name}_id" }, kind, table: parts[1].clone() }
+    Field { name: if name.ends_with("_id") { name } else { "${name}_id" }, kind, table: snake(parts[1])? }
 }
 
 fn snake(name: str) -> str fails { Refused } {
@@ -248,34 +248,37 @@ fn definition(files: Vec<File>, table: str) -> Option<str> {
     .None
 }
 
-/// Statements that give a test the row of ada with id 1 in `table`, and the rows that row links to.
+/// Statements that give a test a row of ada with id 1 and one of bob with id 2 in `table`, and the rows they link to.
 fn rows(files: Vec<File>, table: str, mut done: Vec<str>) -> str fails { Refused } {
     if done.contains(table) { return "" }
     done.push(table.clone())
     let columns = definition(files, table) ?? fail Refused { reason: "`$table` is not a type or a table. Use text, int, bool or a table in app/" }
     let text = ""
     let names = "owner"
-    let values = "'ada'"
+    let ada = "'ada'"
+    let bob = "'bob'"
     let owned = false
     for column in columns.split(", ") {
         let words = column.trim().split(" ")
         if words[0] == "owner" { owned = true }
         if words[0] == "owner" || words[0] == "id" || !column.contains("NOT NULL") || column.contains("DEFAULT") { continue }
-        let value = match words[1] {
-            "TEXT" => "'x'",
-            "INTEGER" | "BIGINT" => "7",
-            "BOOLEAN" => "true",
+        let (first, second) = match words[1] {
+            "TEXT" => ("'x'", "'y'"),
+            "INTEGER" | "BIGINT" => ("7", "8"),
+            "BOOLEAN" => ("true", "true"),
             _ => fail Refused { reason: "The test cannot fill `${column.trim()}` of `$table`" },
         }
         if column.contains("REFERENCES ") {
-            value = "1"
+            first = "1"
+            second = "2"
             text.push(rows(files, column.split("REFERENCES ")[1].split("(")[0].trim().clone(), mut done)?)
         }
         names.push(", ${words[0]}")
-        values.push(", $value")
+        ada.push(", $first")
+        bob.push(", $second")
     }
     if !owned { fail Refused { reason: "`$table` has no `owner` column, so a link could reach rows of another user" } }
-    text.push("            let _ = sql\"INSERT INTO $table($names) VALUES($values)\".exec()?\n")
+    text.push("            let _ = sql\"INSERT INTO $table($names) VALUES($ada), ($bob)\".exec()?\n")
     text
 }
 

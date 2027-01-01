@@ -64,6 +64,7 @@ def add_resources(compiler, project):
         ["Priority", "priorities", "total:int"],
         ["Choice", "option", "total:int"],
         ["Copy", "copies", "total:int"],
+        ["String", "strings", "total:int"],
         ["Order", "clone", "total:int"],
         ["Order", "schema_migrations", "total:int"],
         ["Order", "sqlite_stats", "total:int"],
