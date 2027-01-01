@@ -24,7 +24,7 @@ Reviewed on 2027-01-01 for [BB-003](https://github.com/karademirmustafa/blood-bo
 | Graceful shutdown | Run | Docs | Not checked |
 | SQL and migrations | Docs (`sql`) | Run on SQLite, PostgreSQL in docs | Docs |
 | New project and resource generator | `blood new` only | Run | Docs, project only |
-| Typed config with value origin and redacted secrets | Docs (`config`) | Not checked | Not checked |
+| Typed config with value origin and redacted secrets | Docs (`config`) | Generated app uses `config` | Not checked |
 | Project inspection with JSON output | `blood map`, `blood show` | Run (`explain`, `routes`) | Docs (`routes`, `doctor`) |
 | API compatibility check | No | Docs (`api diff`, `review`) | No |
 | Change impact analysis | No | Planned (`impact`) | No |
