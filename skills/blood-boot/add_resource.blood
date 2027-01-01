@@ -1,0 +1,316 @@
+// Adds a resource to a project made from the template. Run it in the project folder:
+// blood run add_resource.blood -- Task tasks title:text done:bool minutes:int
+
+const USAGE: str = "usage: blood run add_resource.blood -- Task tasks title:text done:bool minutes:int"
+
+/// Names that Blood, SQLite, PostgreSQL or the generated code already use.
+const RESERVED: str = "add all alter analyse analyze and any array as asc assert asymmetric authorization autoincrement begin between binary boot both break by case cast catch check clone cmax cmin collate collation column commit concurrently const constraint continue copy create cross ctid current_catalog current_date current_role current_schema current_time current_timestamp current_user default defer deferrable delete desc distinct do drop else end ensures enum errdefer escape except exists fail fails false fetch fn for foreign fork freeze from full grant group having id if ilike impl in index initially inner input insert intersect into is isnull join key lateral layer leading left let like limit linear localtime localtimestamp loop main match migrations move mut namespace natural needs not nothing notnull null of offset on only or order outer overlaps owner placing primary priv provide pub raise recur references region requires return returning right schema_migrations scope select self service session_user set similar some sql struct symmetric system_user table tableoid tablesample test then to to_owned trailing trait transaction true try union unique update use user using values variadic verbose view when where while window with xmax xmin"
+
+/// Types and traits that a type of the same name would hide.
+const BUILT_IN: str = "Clone Copy Default Drop Eq Err Fn Hash Map None Ok Option Ord Result Self Set Show Some Vec"
+
+const SOURCE: str = r#"/// @Service@ that belong to the caller.
+namespace app
+
+@derive(@copy@sql.Row, std.Json)
+struct @Type@ { id: i64, @params@ }
+
+@derive(@copy@std.Json)
+struct @Type@.Input { @params@ }
+
+@derive(http.Api)
+service @Service@ {
+    @http.get(path: "/")
+    @http.headers(auth: "Authorization")
+    @http.query_params(after)
+    fn list(auth: Option<str>, after: Option<i64>) -> Vec<@Type@> fails { boot.auth.Denied, boot.data.Database }
+
+    @http.post(path: "/", status: 201)
+    @http.headers(auth: "Authorization")
+    @http.body(input)
+    fn create(auth: Option<str>, input: @Type@.Input) -> @Type@ fails { boot.auth.Denied, boot.data.Invalid, boot.data.Database }
+
+    @http.get(path: "/{id}")
+    @http.headers(auth: "Authorization")
+    fn get(auth: Option<str>, id: i64) -> @Type@ fails { boot.auth.Denied, std.NotFound, boot.data.Database }
+
+    @http.put(path: "/{id}")
+    @http.headers(auth: "Authorization")
+    @http.body(input)
+    fn update(auth: Option<str>, id: i64, input: @Type@.Input) -> @Type@ fails { boot.auth.Denied, std.NotFound, boot.data.Invalid, boot.data.Database }
+
+    @http.delete(path: "/{id}", status: 204)
+    @http.headers(auth: "Authorization")
+    fn delete(auth: Option<str>, id: i64) fails { boot.auth.Denied, std.NotFound, boot.data.Database }
+}
+
+layer @Service@.Live: @Service@ needs { boot.auth.Auth, sql.Db } {
+    /// At most 100 rows. Pass the last id as `after` to get the next ones.
+    fn list(auth: Option<str>, after: Option<i64>) -> Vec<@Type@> fails { boot.auth.Denied, boot.data.Database } {
+        let owner = boot.auth.user(auth)?
+        boot.data.stored(try sql"SELECT id, @columns@ FROM @table@ WHERE owner = $owner AND id > ${after ?? 0} ORDER BY id LIMIT 100".query_as<@Type@>())?
+    }
+
+    fn create(auth: Option<str>, input: @Type@.Input) -> @Type@ fails { boot.auth.Denied, boot.data.Invalid, boot.data.Database } {
+        let owner = boot.auth.user(auth)?
+@clean@        boot.data.stored(try sql"INSERT INTO @table@(owner, @columns@) VALUES($owner, @values@) RETURNING id, @columns@".returning_one<@Type@>())?
+    }
+
+    fn get(auth: Option<str>, id: i64) -> @Type@ fails { boot.auth.Denied, std.NotFound, boot.data.Database } {
+        let owner = boot.auth.user(auth)?
+        boot.data.found(try sql"SELECT id, @columns@ FROM @table@ WHERE id = $id AND owner = $owner".query_opt<@Type@>())?
+    }
+
+    fn update(auth: Option<str>, id: i64, input: @Type@.Input) -> @Type@ fails { boot.auth.Denied, std.NotFound, boot.data.Invalid, boot.data.Database } {
+        let owner = boot.auth.user(auth)?
+@clean@        boot.data.found(try sql"UPDATE @table@ SET @changes@ WHERE id = $id AND owner = $owner RETURNING id, @columns@".returning_opt<@Type@>())?
+    }
+
+    fn delete(auth: Option<str>, id: i64) fails { boot.auth.Denied, std.NotFound, boot.data.Database } {
+        let owner = boot.auth.user(auth)?
+        if boot.data.stored(try sql"DELETE FROM @table@ WHERE id = $id AND owner = $owner".exec())? == 0 { fail std.NotFound {} }
+    }
+}
+
+fn @Service@.migration(version: i64) -> sql.Migration {
+    sql.Migration {
+        version,
+        name: "create_@table@",
+        up: "CREATE TABLE @table@(id INTEGER PRIMARY KEY, owner TEXT NOT NULL, @definitions@); CREATE INDEX @table@_owner ON @table@(owner, id)",
+    }
+}
+"#
+
+const TESTS: str = r##"namespace app
+
+test "only the owner can work with @table@" {
+    provide { std.sys.Host } {
+        provide { sql.sqlite.MemoryWith(.{ migrations: migrations() }), boot.auth.Tokens(std.Redacted.new("ada=ada-token,bob=bob-token")), @layers@Api.Live, Api.Http.App, boot.auth.Guard, boot.web.Health } {
+            let ada = "Authorization: Bearer ada-token\r\nContent-Type: application/json\r\n"
+            let bob = "Authorization: Bearer bob-token\r\nContent-Type: application/json\r\n"
+            let input = r#"{@input@}"#
+            let row = r#"{"id":1,@output@}"#
+            let added = http.call(.Post, "/@table@", ada, input)
+            assert added.status == 201
+            assert added.body.as_bytes().to_str()? == row
+            assert http.call(.Get, "/@table@", ada).body.as_bytes().to_str()? == "[$row]"
+            assert http.call(.Get, "/@table@?after=1", ada).body.as_bytes().to_str()? == "[]"
+            assert http.call(.Get, "/@table@/1", ada).body.as_bytes().to_str()? == row
+            assert http.call(.Put, "/@table@/1", ada, input).body.as_bytes().to_str()? == row
+            assert http.call(.Get, "/@table@", bob).body.as_bytes().to_str()? == "[]"
+            assert http.call(.Get, "/@table@/1", bob).status == 404
+            assert http.call(.Put, "/@table@/1", bob, input).status == 404
+            assert http.call(.Delete, "/@table@/1", bob).status == 404
+            assert http.call(.Post, "/@table@", ada, "{}").status == 422
+            assert http.call(.Get, "/@table@").status == 401
+            assert http.call(.Delete, "/@table@/1", ada).status == 204
+            assert http.call(.Get, "/@table@/1", ada).status == 404
+        }
+    }
+}
+"##
+
+struct Refused { reason: str }
+
+struct Field { name: str, kind: Kind }
+
+@derive(Copy, Eq)
+enum Kind { Text, Int, Bool }
+
+fn parse_field(arg: str) -> Field fails { Refused } {
+    let parts = arg.split(":")
+    if parts.len() != 2 { fail Refused { reason: "`$arg` is not a field. $USAGE" } }
+    let kind = match parts[1] {
+        "text" => Kind.Text,
+        "int" => Kind.Int,
+        "bool" => Kind.Bool,
+        other => fail Refused { reason: "`$other` is not a type. Use text, int or bool" },
+    }
+    Field { name: snake(parts[0])?, kind }
+}
+
+fn snake(name: str) -> str fails { Refused } {
+    let valid = name.len() > 0 && std.text.is_ascii_lower(name.byte(0))
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        if !(std.text.is_ascii_lower(b) || b == '_' || (b >= '0' && b <= '9')) { valid = false }
+    }
+    if !valid { fail Refused { reason: "`$name` must be lower case letters, digits and _" } }
+    for word in RESERVED.split(" ") {
+        if word == name { fail Refused { reason: "`$name` is reserved. Choose another name" } }
+    }
+    name.clone()
+}
+
+/// `order_lines` as `OrderLines`.
+fn pascal(name: str) -> str {
+    let parts = [if part.is_empty() { "" } else { "${part[0..1].upper()}${part[1..part.len()]}" } for part in name.split("_")]
+    std.text.join(parts, "")
+}
+
+fn list(fields: Vec<Field>, separator: str, write: |Field| -> str) -> str {
+    std.text.join([write(f) for f in fields], separator)
+}
+
+fn fill(template: str, values: Vec<(str, str)>) -> str {
+    let text = template.clone()
+    for (name, value) in values { text = text.replace("@$name@", value) }
+    text
+}
+
+fn insert(text: str, at: u64, addition: str) -> str { "${text[0..at]}$addition${text[at..text.len()]}" }
+
+/// Where `anchor` ends, searching from `from`.
+fn end_of(text: str, anchor: str, from: u64) -> u64 fails { Refused } {
+    let at = text.find_from(anchor, from) ?? fail Refused { reason: "app/main.blood has no `${anchor.trim().split("\n")[0]}` where the template has one. Nothing was changed" }
+    at + anchor.len()
+}
+
+/// One more than the highest version in the migration list.
+fn next_version(text: str) -> i64 {
+    let highest: i64 = 0
+    for mark in ["version: ", ".migration("] {
+        let parts = text.split(mark)
+        for i in 1..parts.len() {
+            let number: i64 = 0
+            for j in 0..parts[i].len() {
+                let b = parts[i].byte(j)
+                if b < '0' || b > '9' { break }
+                number = number * 10 + (b - '0').to_i64()
+            }
+            if number > highest { highest = number }
+        }
+    }
+    highest + 1
+}
+
+fn connect(main: str, service: str, table: str) -> str fails { Refused } {
+    let text = insert(main, end_of(main, "service Api {\n", 0)?, "    @http.mount(path: \"/$table\")\n    fn $table(mut r: http.At<$service.Http.Routes>) -> http.Response\n\n")
+    let needs = end_of(text, "layer Api.Live: Api needs {", 0)?
+    let brace = end_of(text, "}", needs)?
+    let close = end_of(text, " } {\n", needs)?
+    if close != brace + 3 { fail Refused { reason: "app/main.blood has more than `needs` on `layer Api.Live`. Nothing was changed" } }
+    text = insert(text, close, "    fn $table(mut r: http.At<$service.Http.Routes>) -> http.Response { $service.Http.handle(mut r) }\n\n")
+    text = insert(text, close - 5, ", $service")
+    let start = end_of(text, "fn migrations() -> Vec<sql.Migration> {\n    [\n", 0)?
+    let end = end_of(text, "\n    ]\n", start)? - 6
+    insert(text, end, "        $service.migration(${next_version(text[start..end])}),\n")
+}
+
+/// The layers that `Api.Live` needs besides the template's own.
+fn layers(main: str) -> str fails { Refused } {
+    let start = end_of(main, "layer Api.Live: Api needs {", 0)?
+    let end = end_of(main, "}", start)? - 1
+    let text = ""
+    let needs = main[start..end].clone()
+    for part in needs.split(",") {
+        let name = part.trim()
+        if name != "" && name != "boot.auth.Auth" && name != "sql.Db" { text.push("$name.Live, ") }
+    }
+    text
+}
+
+fn column(f: Field) -> str {
+    let kind = match f.kind { .Text => "TEXT", .Int => "BIGINT", .Bool => "BOOLEAN" }
+    "${f.name} $kind NOT NULL"
+}
+
+fn param(f: Field) -> str {
+    let kind = match f.kind { .Text => "str", .Int => "i64", .Bool => "bool" }
+    "${f.name}: $kind"
+}
+
+/// Text is cleaned into a variable first, the rest goes straight into the statement.
+fn value(f: Field) -> str { if f.kind == .Text { "$$${f.name}" } else { "$${input.${f.name}}" } }
+
+fn clean(f: Field) -> str { if f.kind == .Text { "        let ${f.name} = boot.data.text(input.${f.name}, 200)?\n" } else { "" } }
+
+fn sample(f: Field, text: str) -> str {
+    let value = match f.kind { .Text => "\"$text\"", .Int => "7", .Bool => "true" }
+    "\"${f.name}\":$value"
+}
+
+fn add(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { Refused, std.sys.IoError, std.Malformed } {
+    if args.len() < 3 { fail Refused { reason: USAGE } }
+    let kind = args[0]
+    let valid = kind.len() > 0 && std.text.is_ascii_upper(kind.byte(0))
+    for i in 0..kind.len() {
+        let b = std.text.ascii_lower(kind.byte(i))
+        if !(std.text.is_ascii_lower(b) || (b >= '0' && b <= '9')) { valid = false }
+    }
+    if !valid { fail Refused { reason: "`$kind` must be a type name such as OrderLine" } }
+    let table = snake(args[1])?
+    if table.starts_with("sqlite_") { fail Refused { reason: "SQLite keeps names that start with sqlite_ for itself" } }
+    if table.ends_with("_tests") { fail Refused { reason: "`$table` would be read as a test file. Choose another name" } }
+    let service = pascal(table)
+    for name in BUILT_IN.split(" ") {
+        if name == kind || name == service { fail Refused { reason: "`$name` is a name of Blood. Choose another name" } }
+    }
+    if kind == service { fail Refused { reason: "The type and the table need different names, such as Task and tasks" } }
+    let fields: Vec<Field> = []
+    for i in 2..args.len() {
+        let field = parse_field(args[i])?
+        for f in fields { if f.name == field.name { fail Refused { reason: "`${f.name}` appears twice" } } }
+        fields.push(field)
+    }
+
+    if !std.sys.Fs.exists("app/main.blood")? { fail Refused { reason: "There is no app/main.blood here. Run this in the project folder" } }
+    let edits: Vec<(str, str)> = []
+    let provided = false
+    let others = ""
+    for entry in std.sys.Fs.list("app")? {
+        let name = entry.name
+        if !name.ends_with(".blood") { continue }
+        if name == "$table.blood" || name == "${table}_tests.blood" { fail Refused { reason: "app/$name already exists" } }
+        let path = "app/$name"
+        let before = std.sys.Fs.read_text(path)?
+        for taken in ["struct $kind ", "struct $service ", "enum $kind ", "enum $service ", "service $kind ", "service $service ", "TABLE $table(", "INDEX $table ", "INDEX ${table}_owner "] {
+            if before.contains(taken) { fail Refused { reason: "$path already has `${taken.trim()}`" } }
+        }
+        let connected = before.clone()
+        if name == "main.blood" {
+            if before.contains("fn $table(") { fail Refused { reason: "$path already has `fn $table`" } }
+            connected = connect(before, service, table)?
+            others = layers(connected)?
+        }
+        let text = connected.replace(" Api.Live,", " $service.Live, Api.Live,")
+        if name == "main.blood" { provided = text != connected }
+        if text != before { edits.push((path, text)) }
+    }
+    if !provided { fail Refused { reason: "app/main.blood does not provide `Api.Live,`. Nothing was changed" } }
+
+    let values: Vec<(str, str)> = [
+        ("Type", kind.clone()),
+        ("Service", service.clone()),
+        ("table", table.clone()),
+        ("copy", if fields.any(|f| f.kind == .Text) { "" } else { "Copy, " }),
+        ("params", list(fields, ", ", param)),
+        ("columns", list(fields, ", ", |f| f.name.clone())),
+        ("values", list(fields, ", ", value)),
+        ("changes", list(fields, ", ", |f| "${f.name} = ${value(f)}")),
+        ("definitions", list(fields, ", ", column)),
+        ("clean", list(fields, "", clean)),
+        ("input", list(fields, ",", |f| sample(f, " x "))),
+        ("output", list(fields, ",", |f| sample(f, "x"))),
+        ("layers", others),
+    ]
+    // The new files come first, so that a write that fails does not leave main.blood pointing at nothing.
+    let files: Vec<(str, str)> = [("app/$table.blood", fill(SOURCE, values)), ("app/${table}_tests.blood", fill(TESTS, values))]
+    for edit in edits { files.push(edit.clone()) }
+    for (path, text) in files {
+        std.sys.Fs.write_atomic(path, std.bytes.of_str(text).view_of())?
+        std.sys.Stdio.eprintln("wrote $path")
+    }
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.Host } {
+        add(std.os.args()) catch {
+            Refused { reason } => {
+                std.sys.Stdio.eprintln(reason)
+                std.sys.Process.exit(2)
+            }
+            _ => ?,
+        }
+    }
+}
