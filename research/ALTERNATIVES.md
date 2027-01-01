@@ -62,4 +62,4 @@ Moskito [publishes](https://github.com/DarthBenro008/moskito/blob/df63ca43a57896
 | B. Independent framework | Full control. | Repeats routing, generators, migrations and agent tools that already work. Must beat Moskito to be useful. |
 | C. Contribute upstream only | Least code to maintain. | No Blood Boot product. Blood does not accept outside pull requests. |
 
-A is our provisional preference. The maintainer asked to measure a prototype against Moskito first. The gate in [OPERATIONS.md](../docs/OPERATIONS.md#gates) adds raw Blood. The same address task, with permissions and an existing customer API, [has now run](../experiments/addresses/README.md) on raw Blood, Moskito and a prototype against one set of acceptance tests. Plasma stays a documentation-only comparison unless those results make it relevant.
+A was our preference. The same address task, with permissions and an existing customer API, then [ran on all three](../experiments/addresses/README.md) against one set of acceptance tests. The maintainer chose B, and [decision 1](../docs/decisions/0001-independent-framework.md) records why and what comes first. Plasma stayed a documentation-only comparison.
