@@ -6,7 +6,7 @@
 
 ## Results
 
-[results.txt](results.txt) has the raw output and the machine. Load comes from `wrk` with 32 connections on the same machine. Each value is the median of three, with the range in brackets.
+[results.txt](results.txt) has the raw output and the machine. Load comes from `wrk` with 32 connections on the same machine. Timings are the median of three. Brackets show the range where it matters, and the raw output has the rest.
 
 | | Plain Blood | Prototype | Moskito | Moskito tuned |
 |---|---|---|---|---|
@@ -19,7 +19,7 @@
 | Reads per second | 27,517 (27,079 to 27,646) | 27,505 (27,148 to 27,563) | 10,132 (9,268 to 12,844) | 49,124 (48,819 to 49,599) |
 | Read p99 | 1.4 ms | 1.5 ms | 6.0 ms | 1.0 ms |
 | Writes per second | 17,183 (17,013 to 17,255) | 16,921 (16,601 to 17,366) | 7,079 (6,589 to 8,927) | 22,579 (21,822 to 23,932) |
-| Write p99 | 11.0 ms | 11.4 ms | 14.9 ms | 11.1 ms |
+| Write p99 | 11.0 ms (10.9 to 11.3) | 11.4 ms (10.7 to 11.7) | 14.9 ms (12.9 to 15.3) | 11.1 ms (10.0 to 19.7) |
 | Peak memory | 10.9 MB | 10.9 MB | 15.7 MB | 14.3 MB |
 | Binary | 5.3 MB | 5.3 MB | 6.5 MB | 6.5 MB |
 
@@ -27,7 +27,7 @@ What limits these numbers:
 
 - "Tuned" turns off request logging and runs handlers on the I/O thread (`log_requests: false`, `workers: 0`). By default Moskito logs every request as JSON and passes it to one of 16 workers. Both Moskito columns also add request IDs and security headers, which the other two do not.
 - Moskito uses an older compiler and older official packages. The table compares whole stacks and does not show which part causes a difference.
-- The load generator shares the CPU with the server. An earlier run on the same machine was up to 30% slower for every version, with the same order for reads.
+- The load generator shares the CPU with the server. An earlier run, before `Guard` was added, was up to 30% slower. In both runs tuned Moskito was fastest, default Moskito was slowest, and plain Blood and the prototype were within noise of each other.
 - Line counts leave out tests and the framework, which is 108 lines for the prototype and 3,349 for Moskito. One author wrote all three solutions in one sitting, so they are examples and not a study of developer time.
 
 ## Against the project goals
@@ -36,7 +36,7 @@ What limits these numbers:
 |---|---|
 | Fast, verified development | The compiler answers in about 0.1 s in every version. Moskito adds generators, `explain` and API checks. We rewrote the address code it generated, which had no per-owner access, nested routes or trimming and limits bytes instead of characters. |
 | Safe defaults | Our first plain and prototype versions answered a malformed body before they checked the token. The `Guard` in Moskito had this right from the start. The acceptance checks now cover it. |
-| Performance | The tuned Moskito stack was fastest. The prototype adds no measurable cost to plain Blood. |
+| Performance | The tuned Moskito stack was fastest. The prototype adds no measurable runtime cost to plain Blood. |
 | Easy deployment | Each version is one binary that links only to glibc and reads its settings from environment variables. Moskito applies migrations in a separate `db migrate` step, which is safer with several instances. |
 | Independent scaling | Each API runs without a web frontend. SQLite ties all three to one host, so running several instances needs PostgreSQL. That is [issue 40](https://github.com/karademirmustafa/blood-boot/issues/40). |
 | AI-native | Not measured. It needs repeated agent runs with token counts. |
