@@ -49,7 +49,7 @@ jobs:
             mkdir "$alone/packages"
             cp -R "${module%/}" "$alone/packages/"
             cp workspace.blood "$alone/"
-            (cd "$alone" && "$blood" pkg lock && "$blood" check && "$blood" test)
+            (cd "$alone" && "$blood" pkg lock && "$blood" check && "$blood" test) || exit 1
           done
       - run: python3 experiments/http/verify.py .blood-toolchain/blood
       - run: python3 experiments/addresses/run.py .blood-toolchain/blood
