@@ -38,6 +38,7 @@ jobs:
       - if: runner.os == 'macOS'
         run: brew install --quiet llvm lld
       - run: python3 experiments/web/verify.py .blood-toolchain/blood
+      - run: python3 experiments/web/test_dev.py .blood-toolchain/blood
   images:
     runs-on: ubuntu-24.04
     timeout-minutes: 10

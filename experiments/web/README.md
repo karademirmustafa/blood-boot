@@ -22,7 +22,7 @@ python3 dev.py ../../.blood-toolchain/blood
 
 Open <http://localhost:8080>. After each save, `dev.py` tests, rebuilds and restarts only the service that changed, or both for a change in `contract`. If a test or a build fails, it prints the error and the last good version keeps running. Reload the page to see a change.
 
-In two runs on a 4-core Linux container, a change reached the restarted service in about 1.5 s for the page, 2 s for the API and 4 to 6 s for the contract. Noticing the save adds up to 0.2 s.
+On a 4-core Linux container, the changed service answered again about 2 s after a page or API change and 5 s after a contract change, tests included.
 
 ## Deploy it
 
@@ -63,7 +63,7 @@ From the repository root:
 python3 experiments/web/verify.py .blood-toolchain/blood
 ```
 
-It runs the tests, builds both services and sends real requests. It starts the page without the API and the API without the page. It does not drive a browser and makes no speed claim.
+It runs the tests, builds both services and sends real requests. It starts the page without the API and the API without the page. `test_dev.py` checks `dev.py` in the same way. It does not drive a browser and makes no speed claim.
 
 ## What we learned
 
