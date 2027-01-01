@@ -21,6 +21,11 @@ def build(compiler, work):
     shutil.copytree(HERE.parents[1] / "packages", project / "packages")
     for command in (["check"], ["lint"], ["build", "app.main", "-o", "../server"]):
         subprocess.run([compiler, *command], cwd=project, check=True, timeout=300)
+    outline = subprocess.run([compiler, "map", "app", "--outline", "--json"], cwd=project, check=True,
+                             capture_output=True, timeout=60).stdout
+    files = {item["name"]: item["file"] for item in json.loads(outline)["outline"]}
+    expect("source files", [files.get(f"app.{name}") for name in ("Api", "Account", "Transfer", "InvalidTransfer")],
+           ["app/main.blood"] * 4)
     return Path(work, "server")
 
 

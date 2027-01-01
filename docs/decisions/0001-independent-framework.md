@@ -53,7 +53,7 @@ An application made from independent modules that a team can run in a container.
 | Container | One image, a health check, a separate migration command and a clean stop. | [49](https://github.com/karademirmustafa/blood-boot/issues/49) |
 | Several instances | The same app passes acceptance on PostgreSQL with two instances. | [40](https://github.com/karademirmustafa/blood-boot/issues/40) |
 | Speed | The rest of the gap is explained, and one server uses several cores. `http.serve_sharded_until` can do that, but it takes a `Handler`, so our `App` layers need an adapter. | [37](https://github.com/karademirmustafa/blood-boot/issues/37) |
-| Tools for agents | Routes, types, errors and source locations as stable JSON. | [50](https://github.com/karademirmustafa/blood-boot/issues/50) |
+| Tools for agents | Routes, types, errors and source locations as stable JSON. `boot.describe` prints the first three, and the compiler's `map` and `show` give the locations. | [50](https://github.com/karademirmustafa/blood-boot/issues/50) |
 
 Generators come after the modules settle, because generated code is hard to change later. Web pages are a separate project.
 
