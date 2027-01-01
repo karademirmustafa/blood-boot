@@ -8,7 +8,7 @@ Do not put vulnerability details in a public issue or pull request.
 
 Open the repository's [Security tab](https://github.com/karademirmustafa/blood-boot/security) and choose **Report a vulnerability**. Only you and the maintainer can see the report.
 
-If that button is missing, open an issue that only asks for a private contact channel. Leave out the details.
+If that button is missing, open a proposal that only asks for a private contact channel. Write `n/a` in the other fields and leave out the details.
 
 ## What to include
 

@@ -2,6 +2,7 @@
 
 <!-- What changed, and the problem it solves. -->
 
+<!-- Delete this line if there is no issue. -->
 Closes #
 
 ## Evidence
@@ -16,7 +17,7 @@ Closes #
 - [ ] Baseline, candidate and measured change or reason not applicable
 - [ ] Updated example or migration notes if applicable
 - [ ] No secrets, local paths or generated files in the diff
-- [ ] Independent review of the latest head
+- [ ] Maintainer: independent review of the latest head
 
 ## Risk and rollback
 

@@ -10,7 +10,7 @@ Blood Boot is at the feasibility stage. Bug reports, reproducible measurements, 
 |---|---|
 | Report something broken | [Open a bug report](https://github.com/karademirmustafa/blood-boot/issues/new?template=bug_report.yml) |
 | Suggest a change | [Open a proposal](https://github.com/karademirmustafa/blood-boot/issues/new?template=proposal.yml) before writing code |
-| Work on an existing task | Pick an [open issue](https://github.com/karademirmustafa/blood-boot/issues) without an assignee and comment that you are taking it |
+| Work on an existing task | Pick an [open issue](https://github.com/karademirmustafa/blood-boot/issues) without an assignee, comment that you want it and wait for the maintainer to assign it |
 | Fix a typo or broken link | Open a pull request directly |
 | Report a vulnerability | Follow the [security policy](SECURITY.md), not a public issue |
 
@@ -18,10 +18,12 @@ Titles such as `[BB-002]` come from the [task catalog](tools/backlog.json). Keep
 
 ## Set up a clean checkout
 
-You need Git and Python 3.9 or newer. There are no packages to install. Fork the repository, clone your fork and create a branch:
+You need Git and Python 3.9 or newer. There are no packages to install. Fork the repository and clone your fork. From its root run:
 
 ```sh
-git switch -c fix/short-description
+git remote add upstream https://github.com/karademirmustafa/blood-boot.git
+git fetch upstream
+git switch -c fix/short-description upstream/main
 ```
 
 ## Verify the change
@@ -37,7 +39,7 @@ python3 tools/test_cloud.py
 To compare performance, measure against a separate checkout of the baseline:
 
 ```sh
-git worktree add --detach ../blood-boot-base origin/main
+git worktree add --detach ../blood-boot-base upstream/main
 python3 tools/measure.py --base ../blood-boot-base --suite smoke
 git worktree remove ../blood-boot-base
 ```
@@ -57,10 +59,10 @@ Use a [Conventional Commits](https://www.conventionalcommits.org/) title:
 | `perf` | A measured performance change |
 | `chore` | Maintenance and tooling |
 
-Leave out `Co-authored-by` lines and tool signatures. CI rejects them in commit messages and pull request text. Check your commits first:
+Leave out `Co-authored-by` lines and tool signatures. CI catches common forms in commit messages and pull request text, but read your own text too. Check your commits first:
 
 ```sh
-git log --format=%B origin/main..HEAD | python3 tools/check.py --message
+git log --format=%B upstream/main..HEAD | python3 tools/check.py --message
 ```
 
 ## Open the pull request
@@ -78,7 +80,9 @@ git log --format=%B origin/main..HEAD | python3 tools/check.py --message
 
 - The `check` and `measure` checks pass.
 - Every review conversation is resolved.
-- Pull requests are squashed into one commit. Use the Conventional Commits format for the pull request title too.
+- Pull requests are squashed into one commit.
+
+Use the Conventional Commits format for the pull request title too. Editing the title or description does not rerun a failed `check`, so push a commit afterwards.
 
 The maintainer reviews the latest commit before merging. After a review starts, add new commits instead of force-pushing. If a pull request goes quiet, leave a comment on it.
 
