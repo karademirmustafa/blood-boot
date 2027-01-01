@@ -40,6 +40,8 @@ curl http://127.0.0.1:8080/healthz
 curl -H 'Authorization: Bearer secret' -H 'Content-Type: application/json' -d '{"text":"milk"}' http://127.0.0.1:8080/notes
 ```
 
+For several instances, or a database on another machine, copy [template-postgres](template-postgres) instead. It is the same API on PostgreSQL and serves on `THREADS` threads, 4 by default. Set `DATABASE_URL` in place of `DATABASE_PATH`, and `TEST_DATABASE_URL` for `blood test`. Each test replaces a schema named `test_<name>` in that database, so never point it at real data and run only one `blood test` on it at a time.
+
 Commit `package.lock`. Settings are environment variables: `HOST`, `PORT`, `DATABASE_PATH` and `API_TOKENS` (`user=token,user=token`).
 
 ## Add a resource
@@ -54,7 +56,7 @@ blood check && blood lint && blood test
 
 It writes `app/tasks.blood` with list, create, read, update and delete for the caller's own rows, a migration, and `app/tasks_tests.blood`. It also connects them in `app/main.blood` and the other files in `app/`. A link such as `task:tasks` becomes `task_id`. It must name a row of the same caller, otherwise the answer is 404. The first link also filters the list, as in `/steps?task_id=1`. A row that others link to cannot be deleted and answers 409.
 
-It refuses names and projects that it can see do not fit, and then changes nothing. Commit first, so that you can undo the rest. Text is trimmed and holds 1 to 200 characters. The result is ordinary code: read it, then change the rules to what the user asked for. The migration and the test are for SQLite. On PostgreSQL, change `id` to `BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY` and run the test against a PostgreSQL database. If `Api.Live` needs a service of yours whose layer is not called `<service>.Live`, correct that name in the new test. If a linked table has rules of its own, such as a `CHECK`, correct its rows there too.
+It refuses names and projects that it can see do not fit, and then changes nothing. Commit first, so that you can undo the rest. Text is trimmed and holds 1 to 200 characters. The result is ordinary code: read it, then change the rules to what the user asked for. The migration and the test fit the database of the template you started from. If `Api.Live` needs a service of yours whose layer is not called `<service>.Live`, correct that name in the new test. If a linked table has rules of its own, such as a `CHECK`, correct its rows there too.
 
 ## Add an endpoint by hand
 
@@ -80,7 +82,7 @@ Work in this order in `app/main.blood`. The compiler names each step you miss.
 The result is one binary. Run `server migrate` once per release, before the new version starts. Set `HOST=0.0.0.0` only in a container or behind a proxy, because the server has no TLS. SQLite ties the service to one machine.
 
 - Container: adapt this [Dockerfile](https://github.com/karademirmustafa/blood-boot/blob/main/experiments/addresses/Dockerfile).
-- Several instances: use PostgreSQL as in this [example](https://github.com/karademirmustafa/blood-boot/tree/main/experiments/postgres). It also uses `boot.web.serve_threads`, because `serve` handles one request at a time and would wait for the database.
+- Several instances: start from `template-postgres`. It uses `boot.web.serve_threads`, because `serve` handles one request at a time and would wait for the database. Read the [limits](https://github.com/karademirmustafa/blood-boot/tree/main/experiments/postgres#limits) first. Use `sslmode=verify-full` in `DATABASE_URL` unless the database is on the same machine.
 
 ## Finish
 

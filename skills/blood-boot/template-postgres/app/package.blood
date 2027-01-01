@@ -1,0 +1,19 @@
+// `package.lock` keeps the exact commit of each `boot` module until you run `blood pkg update`.
+Package {
+    name: "app"
+    entry: "app.main"
+    deps: [
+        Dep { name: "boot.auth", source: .Git { url: "https://github.com/karademirmustafa/blood-boot.git", branch: "main", path: "packages/auth" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "boot.data", source: .Git { url: "https://github.com/karademirmustafa/blood-boot.git", branch: "main", path: "packages/data" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "boot.web", source: .Git { url: "https://github.com/karademirmustafa/blood-boot.git", branch: "main", path: "packages/web" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "config", source: .Blood, caps: [.Env, .Fs] }
+        Dep { name: "crypto", source: .Blood }
+        Dep { name: "crypto.awslc", source: .Blood, allow_ffi: true, caps: [.Random] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "pg", source: .Blood, caps: [.Clock, .Fs, .Net, .Random] }
+        Dep { name: "sql", source: .Blood, caps: [.Clock] }
+        Dep { name: "sql.pg", source: .Blood, caps: [.Clock, .Fs, .Net, .Random] }
+        Dep { name: "tls", source: .Blood, caps: [.Fs] }
+        Dep { name: "tls.awslc", source: .Blood, allow_ffi: true, caps: [.Fs, .Random] }
+    ]
+}
