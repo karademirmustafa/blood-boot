@@ -2,7 +2,7 @@
 
 Blood Boot is at the feasibility stage. Bug reports, reproducible measurements, documentation fixes and work on open issues are all useful now.
 
-**License** · No license has been chosen yet. Until one is added, please agree on any code contribution in an issue before you write it. [Issue #22](https://github.com/karademirmustafa/blood-boot/issues/22) tracks the license review.
+**License** · Blood Boot uses the [Apache License 2.0](LICENSE). Contributions are accepted under the same license.
 
 ## Choose where to start
 
