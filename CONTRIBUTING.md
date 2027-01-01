@@ -74,7 +74,15 @@ git log --format=%B origin/main..HEAD | python3 tools/check.py --message
 
 ## Review and merge
 
-Changes need passing checks and a review of the latest commit before merge. After a review starts, add new commits instead of force-pushing, so reviewers can see what changed. New commits need another review. If a pull request goes quiet, leave a comment on it.
+`main` only accepts pull requests. GitHub enforces these rules for everyone, including the maintainer:
+
+- The `check` and `measure` checks pass.
+- Every review conversation is resolved.
+- Pull requests are squashed into one commit. Use the Conventional Commits format for the pull request title too.
+
+The maintainer reviews the latest commit before merging. After a review starts, add new commits instead of force-pushing. If a pull request goes quiet, leave a comment on it.
+
+Release tags (`v*`) cannot be moved or deleted.
 
 The [engineering workflow](docs/OPERATIONS.md) has the full process.
 
