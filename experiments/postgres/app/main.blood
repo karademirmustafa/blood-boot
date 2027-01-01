@@ -5,6 +5,7 @@ namespace app
 struct Settings {
     @config.Config(env: "HOST") host: str = "127.0.0.1",
     @config.Config(env: "PORT") port: u16 = 8080,
+    @config.Config(env: "THREADS") threads: u64 = 4,
 }
 
 @derive(config.Config)
@@ -64,6 +65,10 @@ fn move_money(t: Transfer) -> bool needs { sql.Db } fails { sql.Error } {
     }
 }
 
+fn worker(pool: sql.pg.Pool, run: boot.web.Run) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, crypto.Crypto, tls.Tls } {
+    provide { sql.pg.Pooled(pool), Api.Live, Api.Http.App, boot.web.Health } { boot.web.serve_thread(run) }
+}
+
 fn migrations() -> Vec<sql.Migration> {
     [
         sql.Migration {
@@ -78,20 +83,20 @@ fn migrations() -> Vec<sql.Migration> {
 struct UnknownCommand {}
 
 /// `app migrate` updates the database once per release. `app` serves.
-pub fn main() fails { UnknownCommand, config.Error, std.Malformed, std.sys.IoError, http.RouteConflict, sql.Error, pg.Error } {
-    provide { std.sys.Host, crypto.awslc.Sys, crypto.awslc.Live, tls.awslc.Sys, tls.awslc.Live } {
+pub fn main() fails { UnknownCommand, boot.web.ThreadFailed, config.Error, std.Malformed, std.sys.IoError, sql.Error } {
+    provide { std.sys.Host, std.tasks.PoolTasks, crypto.awslc.Sys, crypto.awslc.Live, tls.awslc.Sys, tls.awslc.Live } {
         let args = std.os.args()
         if args.len() > 0 && args != ["migrate"] { fail UnknownCommand {} }
         let storage = config.Loader.new().with_env_keys(["DATABASE_URL"]).decode<Storage>()?
-        provide { sql.pg.Open(sql.pg.PoolConfig.from_pg(pg.Config.from_url(storage.url.expose())?)) } {
-            if args.len() > 0 {
-                let _ = sql.migrate(migrations())?
-                return
-            }
-            let settings = config.Loader.new().with_env_keys(["HOST", "PORT"]).decode<Settings>()?
-            provide { Api.Live, Api.Http.App, boot.web.Health } {
-                boot.web.serve(settings.host, settings.port)?
-            }
+        let pool = sql.pg.Pool.open_url(storage.url.expose())?
+        defer pool.close()
+        if args.len() > 0 {
+            provide { sql.pg.Pooled(pool) } { let _ = sql.migrate(migrations())? }
+            return
         }
+        let settings = config.Loader.new().with_env_keys(["HOST", "PORT", "THREADS"]).decode<Settings>()?
+        boot.web.serve_threads(settings.host, settings.port, settings.threads, |run| {
+            worker(pool, run)
+        })?
     }
 }

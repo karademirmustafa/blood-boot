@@ -29,7 +29,7 @@ What limits these numbers:
 - Moskito uses an older compiler and older official packages. The table compares whole stacks and does not show which part causes a difference.
 - Plain Blood uses `http.serve_on_signals`, the documented way to stop cleanly. The prototype uses `http.serve_on` with `io_uring`. That choice explains its lead, and a plain app can make it too. [Decision 1](../../docs/decisions/0001-independent-framework.md) has the details.
 - The load generator shares the CPU with the server, and medians on this machine differ by up to 30% between runs. Single runs differ more.
-- Line counts leave out tests and the framework, which is 142 lines for the prototype and 3,349 for Moskito. One author wrote all three solutions in one sitting, so they are examples and not a study of developer time.
+- Line counts leave out tests and the framework, which was 142 lines for the prototype at the time and 3,349 for Moskito. One author wrote all three solutions in one sitting, so they are examples and not a study of developer time.
 
 ## Against the project goals
 

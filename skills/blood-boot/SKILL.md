@@ -9,13 +9,13 @@ Blood Boot is a set of small, independent modules on top of Blood's own `http` a
 
 | Module | Use it for |
 |---|---|
-| `boot.web` | `serve` with a clean stop, and `Health`, which answers `/healthz` |
+| `boot.web` | `serve` with a clean stop, `serve_threads` for several requests at once, and `Health`, which answers `/healthz` |
 | `boot.auth` | `Tokens` and `Guard`: bearer tokens, checked before a handler runs |
 | `boot.data` | `stored`, `found` and `text`: database results and input as 404, 409, 422, 500 or 503 |
 
 ## Before you write code
 
-1. `blood -V` must work. If it does not, ask the user to install [Blood](https://github.com/anomalyco/blood). Do not pipe an installer into a shell yourself. If it prints another version than 0.0.30, run `blood toolchain install 0.0.30` once. Building needs Clang 16 or newer, or 18 or newer on Linux arm64.
+1. `blood -V` must work. If it does not, ask the user to install [Blood](https://github.com/anomalyco/blood). Do not pipe an installer into a shell yourself. If it prints another version than 0.0.30, run `blood toolchain install 0.0.30` once. Building needs Clang 16 or newer, or 18 or newer on arm64 (Apple Clang 17 or newer).
 2. Do not guess Blood syntax. Run `blood guide` once, and `blood guide http` for routes. Search them instead of reading them whole.
 3. Read signatures from the version the project uses, not from memory: `blood map --sig 'boot.*'` or `blood show boot.web.serve`.
 
@@ -66,7 +66,7 @@ Work in this order in `app/main.blood`. The compiler names each step you miss.
 The result is one binary. Run `server migrate` once per release, before the new version starts. Set `HOST=0.0.0.0` only in a container or behind a proxy, because the server has no TLS. SQLite ties the service to one machine.
 
 - Container: adapt this [Dockerfile](https://github.com/karademirmustafa/blood-boot/blob/main/experiments/addresses/Dockerfile).
-- Several instances: use PostgreSQL as in this [example](https://github.com/karademirmustafa/blood-boot/tree/main/experiments/postgres).
+- Several instances: use PostgreSQL as in this [example](https://github.com/karademirmustafa/blood-boot/tree/main/experiments/postgres). It also uses `boot.web.serve_threads`, because `serve` handles one request at a time and would wait for the database.
 
 ## Finish
 
