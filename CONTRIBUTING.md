@@ -72,6 +72,12 @@ git log --format=%B origin/main..HEAD | python3 tools/check.py --message
 - Write code, documentation and GitHub records in English. Use the [writing guide](docs/EXPERIENCE.md).
 - Keep secrets, private paths and personal data out of patches and logs.
 
-Changes need passing checks and a review of the latest commit before merge. New commits need another review. The [engineering workflow](docs/OPERATIONS.md) has the full process.
+## Review and merge
 
-If you use a coding agent, point it to [AGENTS.md](AGENTS.md). You remain responsible for checking its output.
+Changes need passing checks and a review of the latest commit before merge. After a review starts, add new commits instead of force-pushing, so reviewers can see what changed. New commits need another review. If a pull request goes quiet, leave a comment on it.
+
+The [engineering workflow](docs/OPERATIONS.md) has the full process.
+
+## Use coding agents responsibly
+
+Agent-assisted changes are welcome. Point the agent to [AGENTS.md](AGENTS.md), then read, run and understand the result before you submit it. Answer review questions yourself. Pull requests nobody has checked may be closed without a full review.
