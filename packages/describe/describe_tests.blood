@@ -10,7 +10,7 @@ impl http.Status for Full {
 @derive(std.Json)
 struct Note { text: str }
 
-@derive(http.Query)
+@derive(Copy, http.Query)
 struct Page { limit: i64 }
 
 @derive(http.Api)
