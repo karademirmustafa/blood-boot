@@ -27,6 +27,7 @@ test "only pages on a listed origin reach the app" {
         assert answer.status == 401
         assert answer.header("Access-Control-Allow-Origin") == .Some("http://localhost:3000")
         assert answer.header("Vary") == .Some("Origin")
+        assert answer.header("Access-Control-Expose-Headers") == .Some("X-Request-Id")
 
         // Other programs and plain links send no origin. The header keeps a cache from giving this answer to a page.
         let direct = http.call(.Get, "/")
@@ -111,5 +112,5 @@ test "a request is logged with its outcome and the caller's trace" {
     }
     provide { Recorder(lines), Broken, Logged } { let _ = http.call(.Post, "/", headers, "secret") }
     let all = lines.with_mutex { mut all => all.clone() }
-    assert all == ["$trace SpanStatus.Ok method=GET route=/ status=401", "$trace SpanStatus.Error method=POST route= status=500"]
+    assert all == ["$trace SpanStatus.Ok method=GET route=/ http_status=401", "$trace SpanStatus.Error method=POST route= http_status=500"]
 }
