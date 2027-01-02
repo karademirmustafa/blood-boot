@@ -27,7 +27,7 @@ Reviewed on 2027-01-02. [Moskito](https://github.com/DarthBenro008/moskito/tree/
 | SQLite and PostgreSQL | Yes | Yes |
 | Show pending migrations and their risk first | No, BB-059 | Yes, and destructive ones need approval |
 | Stop the start while migrations are pending | No, BB-059 | Yes |
-| Several instances migrate at once | Safe, but all except one can stop with an error, BB-066 | Yes, the others wait |
+| Several instances migrate at once | Tested, the others [wait](../packages/README.md) | Yes, the others wait |
 | A failed migration leaves nothing behind | Tested, also with a [killed process](../experiments/postgres/README.md) | Yes |
 | Find manual changes to the schema | No | Yes, `db diff` |
 | Database for tests | An empty schema per test, with the migrations | A transaction per test that is rolled back, and generated rows |

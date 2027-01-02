@@ -260,7 +260,8 @@ def main(compiler, template):
                 refused = subprocess.run([compiler, "test"], cwd=project, env=changed, capture_output=True, text=True, timeout=300)
                 assert refused.returncode != 0 and error in refused.stdout + refused.stderr
         check_log(project)
-        run(project / "server", "migrate", cwd=project)
+        rivals = [subprocess.Popen([project / "server", "migrate"], cwd=project) for _ in range(4)]
+        assert [rival.wait(timeout=60) for rival in rivals] == [0] * 4, "migrations at the same time must wait for each other"
         check_server(project)
         check_limits(project)
         if "postgres" in template.name:

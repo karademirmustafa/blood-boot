@@ -31,6 +31,37 @@ pub fn found<T>(move result: Result<Option<T>, sql.Error>) -> T needs { std.Log 
     }
 }
 
+/// Any number works, as long as everything that migrates one database uses the same.
+const MIGRATION_LOCK: i64 = 4776211806351
+
+/// `sql.migrate` for several processes at once: one applies a migration while the others wait, and
+/// then they find nothing to do. Each migration keeps a transaction of its own.
+pub fn migrate(migrations: [sql.Migration]) -> u64 needs { sql.Db } fails { sql.Error } {
+    let sqlite = sql.Db.dialect() is .Sqlite
+    let count: u64 = 0
+    for i in 0..migrations.len() {
+        count += match try migrate_alone(migrations[0..i + 1]) {
+            .Ok(applied) => applied
+            // SQLite cannot turn off foreign keys inside a transaction, so such a migration runs without the lock.
+            .Err(.Transaction) if sqlite => sql.migrate(migrations[0..i + 1])?
+            .Err(e) => fail e
+        }
+    }
+    count
+}
+
+/// The lock ends with the transaction, also after a crash. SQLite locks the whole file by itself.
+priv fn migrate_alone(migrations: [sql.Migration]) -> u64 needs { sql.Db } fails { sql.Error } {
+    sql.tx_write({ mut tx =>
+        provide { sql.InTx(tx.id()) } {
+            if sql.Db.dialect() is .Postgres {
+                let _ = sql"SELECT 1::bigint FROM (SELECT pg_advisory_xact_lock($MIGRATION_LOCK)) waited".scalar<i64>()?
+            }
+            sql.migrate(migrations)?
+        }
+    })?
+}
+
 /// Writes failed statements to `std.Log`, because the caller learns only the status.
 /// Conflicts are left out: they are answers, not faults. Put it directly around the database.
 /// Parameters are not written, but everything inside the SQL text is. Passes `Decode` on as `Internal`.

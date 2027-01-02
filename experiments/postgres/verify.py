@@ -146,12 +146,10 @@ def break_migrations(server):
     subprocess.run([server, "migrate"], check=True, timeout=30)
 
     for _ in range(5):
-        query(undo)
+        query("DROP TABLE accounts, schema_migrations")
         rivals = [subprocess.Popen([server, "migrate"], stderr=subprocess.DEVNULL) for _ in range(3)]
-        codes = {rival.wait(timeout=30) for rival in rivals}
-        assert 0 in codes and codes <= {0, 1}, f"exit codes {codes}"
+        expect("exit codes", [rival.wait(timeout=30) for rival in rivals], [0, 0, 0])
         expect("schema after three migrations at once", query(schema), "t|1")
-        subprocess.run([server, "migrate"], check=True, timeout=30)
 
 
 def expect(label, seen, wanted):
