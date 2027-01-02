@@ -26,6 +26,41 @@ pub fn found<T>(move result: Result<Option<T>, sql.Error>) -> T fails { std.NotF
     }
 }
 
+/// Writes failed statements to `std.Log`, because the caller learns only the status.
+/// Conflicts are left out: they are answers, not faults. Values are not written, only the SQL with its placeholders.
+pub layer Logged: sql.Db needs { sql.Db, std.Log } {
+    fn dialect() -> sql.Dialect { sql.Db.dialect() }
+
+    fn run(tx: sql.TxScope, kind: sql.BatchKind, s: str, params: [sql.Val], stmt_id: u64) -> sql.BatchOut fails { sql.Error } {
+        logged(try sql.Db.run(tx, kind, s, params, stmt_id), s)?
+    }
+
+    fn run_batch(tx: sql.TxScope, ops: [sql.BatchOp]) -> Vec<sql.BatchOut> fails { sql.Error } {
+        logged(try sql.Db.run_batch(tx, ops), "BATCH")?
+    }
+
+    fn exec_script(s: str) fails { sql.Error } { logged(try sql.Db.exec_script(s), s)? }
+    fn begin(mode: sql.TxMode) -> u64 fails { sql.Error } { logged(try sql.Db.begin(mode), "BEGIN")? }
+    fn commit(tx_id: u64) fails { sql.Error } { logged(try sql.Db.commit(tx_id), "COMMIT")? }
+    fn rollback(tx_id: u64) fails { sql.Error } { logged(try sql.Db.rollback(tx_id), "ROLLBACK")? }
+
+    fn run_savepoint(tx_id: u64, op: sql.SavepointOp, seq: u64) fails { sql.Error } {
+        logged(try sql.Db.run_savepoint(tx_id, op, seq), "SAVEPOINT")?
+    }
+
+    fn begin_with_foreign_keys(mode: sql.ForeignKeysMode) -> (u64, sql.ForeignKeysMode) fails { sql.Error } {
+        logged(try sql.Db.begin_with_foreign_keys(mode), "BEGIN")?
+    }
+}
+
+priv fn logged<T>(move result: Result<T, sql.Error>, statement: str) -> T needs { std.Log } fails { sql.Error } {
+    if result is .Err(error) && !(error is .UniqueViolation | .ForeignKeyViolation | .Constraint) {
+        let name = "$error"
+        std.Log.error("database failure", [.Str("error", name), .Str("sql", statement)])
+    }
+    (move result)?
+}
+
 @derive(Copy, Eq, Show)
 pub enum Invalid { Text }
 

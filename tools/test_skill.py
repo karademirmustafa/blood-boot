@@ -2,6 +2,7 @@
 
 With --postgres, DATABASE_URL and TEST_DATABASE_URL name an empty database, which may be the same one.
 It also starts a PostgreSQL of its own to check encrypted connections, so it needs its programs and openssl."""
+import contextlib
 import json
 import os
 import re
@@ -98,12 +99,14 @@ def add_resources(compiler, project):
         tests.write_text(before[tests.name])
 
 
-def check_server(project):
+@contextlib.contextmanager
+def serving(project, **options):
+    """The server and its address, once it answers."""
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
-    server = subprocess.Popen([project / "server"], cwd=project, env={**os.environ, "PORT": str(port), "API_TOKENS": "ada=secret",
-                                                                        "WEB_ORIGINS": "https://app.example"})
+    settings = {"PORT": str(port), "API_TOKENS": "ada=secret", "WEB_ORIGINS": "https://app.example"}
+    server = subprocess.Popen([project / "server"], cwd=project, env={**os.environ, **settings}, **options)
     try:
         base = f"http://127.0.0.1:{port}"
         for _ in range(50):
@@ -112,6 +115,23 @@ def check_server(project):
                 break
             except urllib.error.URLError:
                 time.sleep(0.1)
+        yield server, base
+    finally:
+        server.kill()
+
+
+def check_log(project):
+    """Without tables a request fails. The log must name the statement, but not what the user sent."""
+    with serving(project, stderr=subprocess.PIPE, text=True) as (server, base):
+        headers = {"Authorization": "Bearer secret", "Content-Type": "application/json"}
+        assert status(urllib.request.Request(f"{base}/notes", b'{"text":"milk"}', headers)) == 500
+        server.send_signal(signal.SIGTERM)
+        log = server.communicate(timeout=10)[1]
+        assert "database failure" in log and "INSERT INTO notes" in log and "milk" not in log, log
+
+
+def check_server(project):
+    with serving(project) as (server, base):
         headers = {"Authorization": "Bearer secret", "Content-Type": "application/json"}
         assert status(urllib.request.Request(f"{base}/notes", b'{"text":"milk"}', headers)) == 201
         assert status(urllib.request.Request(f"{base}/notes/1", headers=headers)) == 200
@@ -135,8 +155,6 @@ def check_server(project):
         assert status(urllib.request.Request(f"{base}/tasks/1", headers=headers, method="DELETE")) == 204
         server.send_signal(signal.SIGTERM)
         assert server.wait(timeout=10) == 0
-    finally:
-        server.kill()
 
 
 def main(compiler, template):
@@ -160,6 +178,7 @@ def main(compiler, template):
                 changed = {**os.environ, "BLOOD_PKG_ALLOW_LOCAL": "1", "TEST_DATABASE_URL": wrong}
                 refused = subprocess.run([compiler, "test"], cwd=project, env=changed, capture_output=True, text=True, timeout=300)
                 assert refused.returncode != 0 and error in refused.stdout + refused.stderr
+        check_log(project)
         run(project / "server", "migrate", cwd=project)
         check_server(project)
         if "postgres" in template.name:
