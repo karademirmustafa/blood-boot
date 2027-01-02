@@ -24,12 +24,13 @@ Blood Boot is a set of small, independent modules on top of Blood's own `http` a
 2. Do not guess Blood syntax. Run `blood guide` once, and `blood guide http` for routes. Search them instead of reading them whole.
 3. Read signatures from the version the project uses, not from memory: `blood map --sig 'boot.*'` or `blood show boot.web.serve`. Before you change a definition, list what depends on it with `blood show --callers --all app.Note`.
 
-4. `boot --help` must work too. It is one program without dependencies that starts projects and writes the usual code. If it is missing, build it next to `blood`:
+4. `boot --help` must work too. It is one program without dependencies that starts projects and writes the usual code. If it is missing, download it next to `blood`:
 
    ```sh
-   source=$(mktemp -d)
-   git clone --depth 1 https://github.com/karademirmustafa/blood-boot.git "$source"
-   (cd "$source/cli" && blood build -o ~/.blood/bin/boot)
+   file="boot-$(uname -s)-$(uname -m).tar.gz"
+   from=https://github.com/karademirmustafa/blood-boot/releases/download/v0.1.0-alpha.1
+   curl -fsSLO "$from/$file" && curl -fsSLO "$from/SHA256SUMS"
+   grep "$file" SHA256SUMS | shasum -a 256 -c && tar -xzf "$file" -C ~/.blood/bin boot
    ```
 
 ## Start a project

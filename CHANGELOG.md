@@ -1,1 +1,48 @@
 # Changelog
+
+## 0.1.0-alpha.1
+
+The first version to build your own projects on. It is a preview: names and the layer order in `main` may still change before 0.1.0.
+
+### Install
+
+You need Git, curl, and Clang 16 or newer (18 or newer on Linux arm64, Apple Clang 17 or newer on a Mac).
+
+```sh
+curl -fsSL https://blood-lang.org/install.sh | sh
+export PATH="$HOME/.blood/bin:$PATH"
+blood toolchain install 0.0.30
+
+file="boot-$(uname -s)-$(uname -m).tar.gz"
+from=https://github.com/karademirmustafa/blood-boot/releases/download/v0.1.0-alpha.1
+curl -fsSLO "$from/$file" && curl -fsSLO "$from/SHA256SUMS"
+grep "$file" SHA256SUMS | shasum -a 256 -c && tar -xzf "$file" -C ~/.blood/bin boot
+
+boot new my-api
+```
+
+Then follow [Build your first API](https://github.com/karademirmustafa/blood-boot/blob/v0.1.0-alpha.1/docs/guide/first-api.md).
+
+### What works
+
+- `boot new` starts an API on SQLite or PostgreSQL. `boot add` and `boot remove` write or remove a table with its routes, rules, migration and tests. Fields can be optional, unique, limited in length or range, filtered and sorted.
+- Sign-in with fixed tokens or an identity provider, roles, public operations, CORS, security headers and a request limit per user.
+- Input checks, error answers in one format, transactions, migrations for several instances at once, and SQL conditions that the compiler checks.
+- Request logs, `/healthz`, `/readyz` with PostgreSQL, metrics, and traces, logs and metrics over OTLP.
+- Scheduled jobs in one of several instances, an OpenAPI document, and examples for containers and Kubernetes.
+
+Tested on Linux x86-64, Linux arm64 and macOS on Apple silicon. Needs macOS 15, or a Linux with glibc 2.34 such as Ubuntu 22.04 or Debian 12, or newer.
+
+### Missing until 0.1.0
+
+- Rules declared on fields and shown in OpenAPI, and adding a field to an existing resource
+- A cache, a time limit per request, 503 when overloaded, and the caller's address behind a proxy
+- Settings from files, and sign-in for browsers
+- Measurements of the complete core
+
+### Good to know
+
+- Projects need Blood 0.0.30. A later move to Blood 2027.1.1 changes `main` and every layer of your own.
+- Blood's TLS and JWT packages say themselves that nobody has audited them. Put a proxy in front of a public service.
+- `boot add` and `boot remove` expect the files as the template writes them. Windows is not tested.
+- To move to a newer release, change `tag` in `app/package.blood` and run `blood pkg update`.
