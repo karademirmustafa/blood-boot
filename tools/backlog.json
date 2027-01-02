@@ -61,8 +61,10 @@
 ["BB-060","Check roles of the caller","Start with fixed tokens, then take roles from an identity provider. Answer 403 for a missing role."],
 ["BB-061","Send security headers by default","Add the headers that suit a JSON API and measure what they cost per request."],
 ["BB-062","Run background work that survives a restart","Queue work in the same transaction as the change that causes it, retry with a limit, and test a killed instance."],
+["BB-067","Call and serve gRPC","Add an optional module with sign-in, request logs and a clean stop like for HTTP, and call one service from another with a generated client."],
 ["BB-063","Stream server-sent events","Keep many open streams without blocking other requests, and close them cleanly at a release."],
+["BB-068","Talk over WebSockets","Add an optional module for live messages in both directions with sign-in, and test a lost connection, a slow reader and a clean stop."],
+["BB-069","Read and write XML","Map XML to structs and back in an optional module, and refuse deep nesting, oversized input and external entities."],
 ["BB-064","Shorten clean builds in CI and containers","Measure where a clean build spends its time, cache what is safe to cache, and record the time before and after."],
-["BB-065","Diagnose a broken setup","Check the toolchain, settings, database and port in one command, and name a fix for each problem."],
-["BB-066","Let parallel migrations wait","Start several migrate commands at once on SQLite and PostgreSQL and make each of them succeed."]
+["BB-065","Diagnose a broken setup","Check the toolchain, settings, database and port in one command, and name a fix for each problem."]
 ]
