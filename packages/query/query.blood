@@ -34,23 +34,23 @@ pub struct Sortable { name: str, part: sql.Query }
 
 pub fn sortable<T>(column: sql.Col<T>) -> Sortable { Sortable { name: column.name(), part: full(column) } }
 
-/// A part of a list: which rows, and in which order.
-pub struct Page { pub rows: sql.Query, pub order: sql.Query }
+/// A part of a list: which rows, and in which order. If the row `after` is gone, `rows` finds nothing. It is `.None` if that cannot happen.
+pub struct Page { pub rows: sql.Query, pub order: sql.Query, pub after: Option<i64> }
 
 /// Lets a request name the order of a list, such as `minutes`, or `-minutes` for the largest first. `id` always works.
 /// `after` is the id of the last row that the caller has. `mine` must hold for every row, and for that one too.
-/// `.None` if `sort` is not one of `columns`, which must not hold NULL. No rows follow if `after` is gone, except by `id`.
+/// `.None` if `sort` is not one of `columns`, which must not hold NULL.
 pub fn page(table: sql.Query, mine: sql.Query, sort: str, after: Option<i64>, id: sql.Col<i64>, columns: [Sortable]) -> Option<Page> {
     let (sign, order) = if sort.starts_with("-") { (sql"<", sql"DESC") } else { (sql">", sql"ASC") }
     let name = if sort.starts_with("-") { sort[1..sort.len()].clone() } else { sort.clone() }
     let key = full(id)
     if name == id.name() {
-        return .Some(Page { rows: sql.and_all([mine.clone(), sql.opt(after, |a| sql"$key $sign $a")]), order: sql"$key $order" })
+        return .Some(Page { rows: sql.and_all([mine.clone(), sql.opt(after, |a| sql"$key $sign $a")]), order: sql"$key $order", after: .None })
     }
     for column in columns {
         if column.name != name { continue }
         let rest = sql.opt(after, |a| sql"(${column.part}, $key) $sign (SELECT ${column.part}, $key FROM $table WHERE $key = $a AND $mine)")
-        return .Some(Page { rows: sql.and_all([mine.clone(), rest]), order: sql"${column.part} $order, $key $order" })
+        return .Some(Page { rows: sql.and_all([mine.clone(), rest]), order: sql"${column.part} $order, $key $order", after })
     }
     .None
 }

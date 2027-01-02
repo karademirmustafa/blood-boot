@@ -5,6 +5,9 @@
 
 const USAGE: str = "usage: blood run add_resource.blood -- Task tasks title:text done:bool minutes:int"
 
+/// Names that the list uses itself.
+const IN_LIST: str = "after auth last mine rows value"
+
 /// Names that Blood, SQLite, PostgreSQL or the generated code already use.
 const RESERVED: str = "add all alter analyse analyze and any array as asc assert asymmetric authorization autoincrement begin between binary boot both break by case cast catch check clone cmax cmin collate collation column commit concurrently const constraint continue copy create cross ctid current_catalog current_date current_role current_schema current_time current_timestamp current_user default defer deferrable delete desc distinct do drop else end ensures enum errdefer escape except exists fail fails false fetch fn for foreign fork freeze from full grant group having id if ilike impl in index initially inner input insert intersect into is isnull join key lateral layer leading left let like limit linear localtime localtimestamp loop main match migrations move mut namespace natural needs not nothing notnull null of offset on only or order outer overlaps owner placing primary priv problems provide pub raise recur references region requires return returning right schema_migrations scope select self service session_user set similar some sort sql struct symmetric system_user table tableoid tablesample test then to to_owned trailing trait transaction true try union unique update use user using values variadic verbose view when where while window with xmax xmin"
 
@@ -147,7 +150,7 @@ const LIST_OF_CHOICE: str = r#"        let table = @Service@.Row.c()
 @conditions@        ])
         let rows = boot.data.stored(try sql"SELECT id, @columns@ FROM @table@ WHERE $only ORDER BY ${order.order} LIMIT 100".query_as<@Type@>())?
         // Nothing follows a row that is gone. Answer 404 then, so that it does not look like the end.
-        if rows.is_empty() && sort is .Some(_) && after is .Some(last) {
+        if rows.is_empty() && order.after is .Some(last) {
             let _ = boot.data.found(try sql"SELECT id FROM @table@ WHERE id = $last AND owner = $owner".scalar_opt<i64>())?
         }
         rows
@@ -157,8 +160,8 @@ const CHOICE_TESTS: str = r##"            for order in ["@first@", "-@first@", "
                 assert http.call(.Get, "/@table@?sort=$order", ada).body.as_bytes().to_str()? == "[$row]"
                 assert http.call(.Get, "/@table@?sort=$order&after=1", ada).body.as_bytes().to_str()? == "[]"
             }
-            assert http.call(.Get, "/@table@?sort=@first@&after=2", ada).status == 404
-            assert http.call(.Get, "/@table@?sort=owner", ada).status == 422
+            assert http.call(.Get, "/@table@?sort=id&after=2", ada).status == 200
+@gone_test@            assert http.call(.Get, "/@table@?sort=owner", ada).status == 422
 "##
 
 const CREATE: str = r#"boot.data.stored(try sql"INSERT INTO @table@(owner, @columns@) VALUES($owner, @values@) RETURNING id, @columns@".returning_one<@Type@>())?"#
@@ -181,6 +184,7 @@ fn parse_field(arg: str) -> Field fails { Refused } {
     for i in 2..parts.len() {
         match parts[i] { "filter" => { filter = true }, "sort" => { sort = true }, _ => fail Refused { reason: "`${parts[i]}` in `$arg` must be filter or sort" } }
     }
+    if filter && IN_LIST.split(" ").any(|word| word == name) { fail Refused { reason: "The list uses `$name` itself. Choose another name, or leave out filter" } }
     if kind != .Link { return Field { name, kind, table: "", filter, sort } }
     Field { name: if name.ends_with("_id") { name } else { "${name}_id" }, kind, table: snake(parts[1])?, filter, sort }
 }
@@ -418,7 +422,7 @@ fn add(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { Refused, std.
 
     let linked = links.len() > 0
     let chosen = fields.any(|f| f.filter || f.sort)
-    if chosen && !files.any(|f| f.path == "app/package.blood" && f.text.contains("\"boot.query\"")) { fail Refused { reason: "Add boot.query to app/package.blood first, like boot.data but with the path packages/query and caps: [.Clock]. Then run blood pkg lock" } }
+    if chosen && !files.any(|f| f.path == "app/package.blood" && f.text.contains("\"boot.query\"")) { fail Refused { reason: "Add boot.query to app/package.blood first, like boot.data but with the path packages/query and caps: [.Clock]. Then run blood pkg update" } }
     let filters = [f.clone() for f in fields if f.filter || chosen && f.kind == .Link]
     let sorted = [f.clone() for f in fields if f.sort]
     let postgres = files.any(|f| f.path == "app/main.blood" && f.text.contains("sql.pg."))
@@ -432,6 +436,7 @@ fn add(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { Refused, std.
         ("sortable", list(sorted, ", ", |f| "boot.query.sortable(table.${f.name})")),
         ("conditions", list(filters, "", condition)),
         ("choice_tests", if chosen { "${list(filters, "", |f| filter_test(table, f))}$CHOICE_TESTS" } else { "" }),
+        ("gone_test", if sorted.is_empty() { "" } else { "            assert http.call(.Get, \"/$table?sort=${sorted[0].name}&after=2\", ada).status == 404\n" }),
         ("first", if sorted.is_empty() { "id" } else { sorted[0].name.clone() }),
         ("create", (if linked { CREATE_LINKED } else { CREATE }).clone()),
         ("link_tests", (if linked { LINK_TESTS } else { "" }).clone()),

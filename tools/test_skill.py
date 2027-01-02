@@ -70,6 +70,7 @@ def add_resources(compiler, project):
         ["Order", "orders", "total:float"],
         ["Order", "orders", "total:int:sorted"],
         ["Order", "orders", "sort:text"],
+        ["Order", "orders", "after:int:filter"],
         ["Order", "orders", "line:order_lines", "line_id:int"],
         ["Order", "orders", "total:int", "total:int"],
         ["Order", "../orders", "total:int"],

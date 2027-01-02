@@ -55,7 +55,7 @@ Blood prepares most queries once and keeps them. It prepares a query with `one_o
 | By `minutes`, half way | 14,423 | 342 | 72 | 72 |
 | By `minutes`, filtered by `done` | 12,351 | 487 | 86 | 86 |
 
-On SQLite the last two read all rows of the user and then sort them, 11 to 14 ms of work for 100,000 rows. Blood's SQLite engine stops early only if the index covers every condition. With a few thousand rows per user that hardly matters. With many more, use PostgreSQL.
+One value of `minutes` has about 69 rows, the other lists return 100. On SQLite the last two read all rows of the user and then sort them, 11 to 14 ms of work for 100,000 rows. Blood's SQLite engine stops early only if the index covers every condition. With a few thousand rows per user that hardly matters. With many more, use PostgreSQL.
 
 ```sh
 python3 experiments/queries/lists.py .blood-toolchain/blood
@@ -66,7 +66,6 @@ It needs Linux and `wrk`. With `--postgres` and an empty database in `DATABASE_U
 ## Limits
 
 - `page` needs columns without NULL. If a row changes its place between two requests, the caller can miss it or see it twice.
-
 - Conditions name the table, so they do not work with an alias. Write a self-join with Blood's `Col.of`, or in plain SQL.
 - `same` refuses a link that can be missing, such as an `Option<i64>` to an `i64`. Write that join in plain SQL.
 - `.None` looks for NULL in `eq` and `ne` only. In `one_of` and `gt` it matches nothing, as in SQL.
