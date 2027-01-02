@@ -17,7 +17,7 @@ One run with 200,000 rows and 4 clients per version on Linux.
    1. `ADD CONSTRAINT ... CHECK (priority IS NOT NULL) NOT VALID`, which checks only new rows.
    2. `UPDATE` the old rows.
    3. `VALIDATE CONSTRAINT`, which reads the table while others write.
-   4. `ALTER COLUMN priority SET NOT NULL`. It relies on the valid check and does not read the table again.
+   4. `ALTER COLUMN priority SET NOT NULL`. From PostgreSQL 12 on, it relies on the valid check and does not read the table again.
    5. `DROP CONSTRAINT`.
 4. **Release:** a version that reads the column without a default.
 
