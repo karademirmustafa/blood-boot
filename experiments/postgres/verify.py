@@ -33,11 +33,11 @@ def build(compiler, work):
     return Path(work, "server")
 
 
-def start(server, running):
+def start(server, running, **settings):
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
-    process = subprocess.Popen([server], env={**os.environ, "PORT": str(port)})
+    process = subprocess.Popen([server], env={**os.environ, "PORT": str(port), **settings})
     running.append(process)
     deadline = time.monotonic() + 10
     while True:
@@ -233,6 +233,26 @@ def main():
             lock.wait()
             expect("a read after the jam", call(a, "GET", "/accounts/1")[0], 200)
             expect("transfer back after the jam", transfer(a, 2, 1, 10), 204)
+
+            # A request that takes too long ends, undoes its work and leaves its thread to others.
+            limited, c = start(server, running, THREADS="1", REQUEST_MS="300")
+            for _ in range(2):
+                before, lock = balances(a), lock_account(3)
+                for _ in range(3):
+                    started = time.monotonic()
+                    expect("a transfer without an end", transfer(c, 2, 1, 1), 503)
+                    assert time.monotonic() - started < 1, "the limit came too late"
+                assert lock.poll() is None, "the transfers waited for the lock"
+                lock.wait()
+                expect("balances after that", balances(c), before)
+                expect("transfers after that", [transfer(c, 2, 1, 1), transfer(c, 1, 2, 1)], [204, 204])
+            # This route has a longer limit.
+            lock = subprocess.Popen(["psql", os.environ["DATABASE_URL"], "-q", "-c", "BEGIN; LOCK accounts; SELECT pg_sleep(1.5); ROLLBACK"], stdout=subprocess.DEVNULL)
+            time.sleep(0.5)
+            expect("a route with its own limit", healthy(c) and call(c, "GET", "/accounts/1")[0], 200)
+            lock.wait()
+            limited.send_signal(signal.SIGTERM)
+            expect("exit code with a limit", limited.wait(timeout=10), 0)
 
             taken = subprocess.run([server], env={**os.environ, "PORT": str(a)}, timeout=10, stderr=subprocess.DEVNULL)
             assert taken.returncode != 0, "a second server shared the port"

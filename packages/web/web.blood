@@ -227,7 +227,7 @@ pub struct Run {
     priv work: std.sync.Channel<Work>,
     /// When a request last came while no other was waiting.
     priv free_at: std.sync.Atomic<u64>,
-    /// Requests that got no thread since `watch` last looked.
+    /// Requests that got no thread since `keep_checking` last looked.
     priv refused: std.sync.Atomic<u64>,
     priv serving: std.sync.Atomic<bool>,
     priv answers: std.sync.Mutex<Option<http.OffloadQueue<http.Outcome>>>,
@@ -276,7 +276,7 @@ pub fn serve_checked(host: str, port: u16, threads: u64, stop_delay: u64, check:
     scope {
         let jobs: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new()
         // First, because Blood 0.0.30 cannot build it after the loop, which also captures values.
-        jobs.push(fork { watch(run, check) })
+        jobs.push(fork { keep_checking(run, check) })
         for _ in 0..threads + 1 { jobs.push(fork { worker(run) }) }
         wait(run, signals)
         run.leaving.store(true, .Release)
@@ -289,7 +289,7 @@ pub fn serve_checked(host: str, port: u16, threads: u64, stop_delay: u64, check:
     ended(move run)?
 }
 
-priv fn watch(run: Run, check: || -> bool from {}) needs { std.Log, std.sys.Clock, std.tasks.Tasks } {
+priv fn keep_checking(run: Run, check: || -> bool from {}) needs { std.Log, std.sys.Clock, std.tasks.Tasks } {
     let known = false
     while !run.stop.load(.Acquire) {
         let works = check()
@@ -347,22 +347,100 @@ priv fn cancel(move work: Work) {
 
 /// Handles requests with the provided app until the run ends. The first thread that calls it holds the connections instead. A failure stops all of them.
 pub fn serve_thread(run: Run) needs { http.App, std.sys.Net, std.sys.Poll, std.sys.Clock } {
-    if run.serving.swap(true, .AcqRel) {
-        loop {
-            let Work { job, req, since } = run.work.recv() catch { std.sync.ChannelClosed { .. } => return }
-            let now = std.sys.Clock.now()
-            let late = waited_too_long(now, since, run.free_at.load(.Acquire))
-            if late { let _ = run.refused.fetch_add(1, .Relaxed) }
-            let _ = job.complete(.Reply(if late { busy() } else { http.App.handle(mut req) }))
+    if !run.serving.swap(true, .AcqRel) { return hold_connections(run, []) }
+    loop {
+        let .Some(work) = next_work(run) else { return }
+        answer(move work)
+    }
+}
+
+/// Like `serve_thread`, but ends what a request waits for, such as a database or another service, `millis` after a thread began with it.
+/// The operation then fails as if the connection had broken, so it usually answers 503. An open transaction is undone.
+/// `routes` has other limits for some routes, each with its whole path, such as `("/reports/{id}", 30_000)`.
+/// But if the time ends during its commit, the work may be saved, and so may a single statement without a transaction, even later. Nothing ends a calculation.
+/// Each thread gets a second one that watches the time. If the system allows the process too few threads, some requests have no limit.
+pub fn serve_thread_within(run: Run, millis: u64, routes: Vec<(str, u64)>) needs { http.App, std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks } {
+    if !run.serving.swap(true, .AcqRel) { return hold_connections(run, routes) }
+    let shortest = millis
+    for (_, other) in routes { shortest = std.num.min(shortest, other) }
+    let open = std.sync.Atomic.new<bool>(true)
+    while open.load(.Acquire) {
+        let end = std.sync.Atomic.new<u64>(NO_REQUEST)
+        let done = std.sync.WaitFlag.new()
+        // When the watch ends first, this interrupts what the other one waits for. Only a new pair can go on after that.
+        race {
+            watch(end, done, nanos(shortest)),
+            serve_until_ended(run, millis, routes, end, done, open),
+        }
+        done.close()
+    }
+}
+
+/// When the current request must end, or one of these.
+const NO_REQUEST: u64 = std.u64.MAX
+const ENDED: u64 = 0
+
+/// At least 1 ms, so that `watch` always sleeps.
+priv fn nanos(millis: u64) -> u64 { std.u64.saturating_mul(std.num.max(millis, 1), 1_000_000) }
+
+/// Returns as soon as a request has run out of time. Sleeps for as long as none can.
+priv fn watch(end: std.sync.Atomic<u64>, done: std.sync.WaitFlag, shortest: u64) needs { std.sys.Clock } {
+    let wait = shortest
+    while !done.wait_timeout(wait) {
+        let seen = end.load(.Acquire)
+        let now = std.sys.Clock.now()
+        if seen <= now {
+            let (_, still_runs) = end.compare_exchange(seen, ENDED, .AcqRel, .Acquire)
+            if still_runs { return }
+            wait = shortest
+        } else {
+            wait = std.num.min(seen - now, shortest)
         }
     }
+}
+
+priv fn serve_until_ended(run: Run, millis: u64, routes: Vec<(str, u64)>, end: std.sync.Atomic<u64>, done: std.sync.WaitFlag, open: std.sync.Atomic<bool>) needs { http.App, std.sys.Clock } {
+    defer done.notify_all()
+    loop {
+        let .Some(work) = next_work(run) else {
+            open.store(false, .Release)
+            return
+        }
+        let limit = millis
+        for (route, other) in routes { if work.req.pattern == route { limit = other } }
+        let until = std.u64.saturating_add(std.sys.Clock.now(), nanos(limit))
+        end.store(until, .Release)
+        answer(move work)
+        let (_, in_time) = end.compare_exchange(until, NO_REQUEST, .AcqRel, .Acquire)
+        if !in_time { return }
+    }
+}
+
+/// The next request that did not wait too long, or `None` when the run ends.
+priv fn next_work(run: Run) -> Option<Work> needs { std.sys.Clock } {
+    loop {
+        let work = run.work.recv() catch { std.sync.ChannelClosed { .. } => return .None }
+        if !waited_too_long(std.sys.Clock.now(), work.since, run.free_at.load(.Acquire)) { return .Some(move work) }
+        let _ = run.refused.fetch_add(1, .Relaxed)
+        let Work { job, .. } = move work
+        let _ = job.complete(.Reply(busy()))
+    }
+}
+
+priv fn answer(move work: Work) needs { http.App } {
+    let Work { job, req, .. } = move work
+    let _ = job.complete(.Reply(http.App.handle(mut req)))
+}
+
+/// `named` are routes with a setting of their own.
+priv fn hold_connections(run: Run, named: Vec<(str, u64)>) needs { http.App, std.sys.Net, std.sys.Poll, std.sys.Clock } {
     // Ends the other threads. What still waits here after the drain has no caller any more.
     defer {
         run.work.close()
         loop { match run.work.try_recv() { .Ok(left) => cancel(move left), .Err(_) => break } }
     }
     let failure: Option<str> = try {
-        serve_connections(run)?
+        serve_connections(run, named)?
         .None
     } catch {
         ThreadFailed { reason } => .Some(reason),
@@ -377,7 +455,7 @@ pub fn serve_thread(run: Run) needs { http.App, std.sys.Net, std.sys.Poll, std.s
     run.stop.store(true, .Release)
 }
 
-priv fn serve_connections(run: Run) needs { http.App, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { ThreadFailed, std.Malformed, std.sys.IoError, http.RouteConflict } {
+priv fn serve_connections(run: Run, named: Vec<(str, u64)>) needs { http.App, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { ThreadFailed, std.Malformed, std.sys.IoError, http.RouteConflict } {
     let routes = http.RouterBuilder.new()
     http.App.routes(mut routes)?
     let router = routes.compile()?
@@ -386,6 +464,11 @@ priv fn serve_connections(run: Run) needs { http.App, std.sys.Net, std.sys.Poll,
         if router.policy(id.to_u32()) is .Some(policy) && !(policy.body_plan is .Worker { .. }) {
             fail ThreadFailed { reason: "the route ${router.route_pattern(id.to_u32()) ?? ""} needs body_plan: .Worker" }
         }
+    }
+    for (name, _) in named {
+        let known = false
+        for id in 0..router.len() { known = known || router.route_pattern(id.to_u32()) == .Some(name) }
+        if !known { fail ThreadFailed { reason: "there is no route $name" } }
     }
     let listener = http.listen_on(std.sys.Ipv4Addr.parse(run.host)?.bits(), run.port)?
     defer { std.sys.Net.close(move listener) ?? () }

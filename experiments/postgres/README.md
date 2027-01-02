@@ -9,6 +9,7 @@ Several copies of one app serve the same data, and a failed transfer leaves no t
 - 400 transfers in both directions, sent by 16 clients, all succeed and add up.
 - A transfer with an `Idempotency-Key` moves the money once, even if it arrives eight times at both instances at the same moment. The same key with another amount answers 422.
 - While one transfer waits for a locked row, the same instance answers all other requests. While 20 wait, more than it has threads, it still answers every health check. After more than 5 seconds of that, the requests in line answer 503.
+- A request that takes longer than its limit answers 503, its transaction is undone, and its thread goes on with the next one.
 - One instance keeps working after the other is killed.
 - An instance that receives SIGTERM finishes a transfer that waits for the database, then exits with code 0.
 - Replacing an instance under load loses no request, if the old one has nothing left to read when it stops.
@@ -56,6 +57,10 @@ Median and range of three runs on a 4 vCPU Linux machine, which also ran Postgre
 
 Three runs of 3,000 requests each, one at a time over one connection, on the machine above. Each new key also removes up to 100 that are older than a day. With 200,000 of them to remove, the median was 4.9 ms until they were gone.
 
+## Time limit
+
+`REQUEST_MS` ends a request that takes longer, 30 seconds by default, also while it waits for the database. Each thread then needs a second one, which mostly sleeps. In three runs in turn, `wrk -t1 -c32 -d3s` with 4 threads read 53,588 to 56,443 accounts per second without the limit and 48,090 to 53,220 with it. We also ended 1,781 of 7,952 requests to the [greeting service](../service-call/README.md) close to the moment of their answer. None of the others was ended by mistake.
+
 ## For agents
 
 The app's `describe` command prints the API as JSON and needs no database:
@@ -81,7 +86,7 @@ python3 experiments/postgres/verify.py .blood-toolchain/blood
 
 - Passwords and TLS go through AWS-LC, which the compiler downloads and checks against a fixed hash. Blood describes its bindings to it as unaudited.
 - `sslmode=disable` is for a local database only. Use `sslmode=verify-full` elsewhere. [tools/trials](../../tools/trials/postgres.blood) tests TLS with the template of the [skill](../../skills/blood-boot/SKILL.md), not with this app.
-- A query may wait forever here. Add `&options=-c%20statement_timeout%3D5000` to the database address to end queries after 5 seconds with a 503. The template of the skill has a limit of 10 seconds. After SIGTERM, requests have 15 seconds to answer. The process then still waits for queries that run.
+- PostgreSQL may go on with a query whose request has ended. Add `&options=-c%20client_connection_check_interval%3D1000` to the database address to end it within about a second. The template of the skill has a limit of 10 seconds. After SIGTERM, requests have 15 seconds to answer. The process then still waits for queries that run.
 - The driver keeps up to 10 connections per instance, so more than 10 threads wait for each other.
 - A connection lost during commit returns 503 although the transfer may be saved, so send an `Idempotency-Key` and repeat the request with the same one. This app has no login, so all callers share the keys: use random ones.
 - The app has no login. Keep it on a private address.

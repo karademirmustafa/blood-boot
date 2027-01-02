@@ -152,6 +152,17 @@ test "a route that would hold up all connections stops the start" {
     assert reason(move run) == "the route /slow/{id} needs body_plan: .Worker"
 }
 
+test "a time limit for an unknown route stops the start" {
+    let run = state()
+    provide { std.sys.Host, std.tasks.PoolTasks, OnThreads } { serve_thread_within(run, 1_000, [("/quick", 1), ("/quick/", 1)]) }
+    assert reason(move run) == "there is no route /quick/"
+}
+
+layer OnThreads: http.App {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { b.add_with_plan(.Get, "/quick", 0, .Worker {})? }
+    fn handle(mut _req: http.Request) -> http.Response { http.Response.status(204) }
+}
+
 layer OwnId: http.App {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { b.add(.Get, "/report", 7)? }
     fn handle(mut _req: http.Request) -> http.Response { http.Response.status(204) }

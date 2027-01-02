@@ -6,6 +6,8 @@ struct Settings {
     @config.Config(env: "HOST") host: str = "127.0.0.1",
     @config.Config(env: "PORT") port: u16 = 8080,
     @config.Config(env: "THREADS") threads: u64 = 10,
+    /// How long a request may take.
+    @config.Config(env: "REQUEST_MS") request_ms: u64 = 30_000,
 }
 
 @derive(config.Config)
@@ -72,8 +74,8 @@ fn move_money(once: boot.data.Once, t: Transfer) -> bool needs { sql.Db, std.sys
     }
 }
 
-fn worker(pool: sql.pg.Pool, run: boot.web.Run) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, crypto.Crypto, tls.Tls } {
-    provide { std.Log.Null, sql.pg.Pooled(pool), Api.Live, Api.Http.App, boot.web.Health } { boot.web.serve_thread(run) }
+fn worker(pool: sql.pg.Pool, request_ms: u64, run: boot.web.Run) needs { std.tasks.Tasks, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, crypto.Crypto, tls.Tls } {
+    provide { std.Log.Null, sql.pg.Pooled(pool), Api.Live, Api.Http.App, boot.web.Health } { boot.web.serve_thread_within(run, request_ms, [("/accounts/{id}", 10_000)]) }
 }
 
 fn migrations() -> Vec<sql.Migration> {
@@ -106,9 +108,9 @@ pub fn main() fails { UnknownCommand, boot.web.ThreadFailed, config.Error, std.M
             provide { sql.pg.Pooled(pool) } { let _ = boot.data.migrate(migrations())? }
             return
         }
-        let settings = config.Loader.new().with_env_keys(["HOST", "PORT", "THREADS"]).decode<Settings>()?
+        let settings = config.Loader.new().with_env_keys(["HOST", "PORT", "THREADS", "REQUEST_MS"]).decode<Settings>()?
         boot.web.serve_threads(settings.host, settings.port, settings.threads, |run| {
-            worker(pool, run)
+            worker(pool, settings.request_ms, run)
         })?
     }
 }
