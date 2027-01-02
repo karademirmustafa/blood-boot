@@ -20,7 +20,7 @@ python3 tools/toolchain.py verify .blood-toolchain/blood
 | Platform | Linux x86-64, glibc 2.39, Clang 18.1.3, `BLOOD_CPU=generic` |
 | Clean builds | 2 of 2 passed, binaries identical |
 
-The macOS and Linux arm64 checksums are copied from the release's `SHA256SUMS.txt`. The CI workflow runs the macOS archive. The Linux arm64 archive has not been run. How the compiler's own `#b47e811c` identifier relates to the tag commit is not confirmed. Identical output across different machines or Clang versions is not claimed.
+The macOS and Linux arm64 checksums are copied from the release's `SHA256SUMS.txt`. CI runs both. On Linux arm64 (Ubuntu 24.04, Clang 18.1.3), everything that CI checked on x86-64 on 2027-01-02 passed too: the modules, both templates, PostgreSQL 16, PgBouncer, TLS and the container image. Speed on arm64 is not measured. How the compiler's own `#b47e811c` identifier relates to the tag commit is not confirmed. Identical output across different machines or Clang versions is not claimed.
 
 ## Upgrade or roll back
 
