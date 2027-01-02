@@ -1,0 +1,64 @@
+/// Greets people whose names belong to another service.
+namespace app
+
+@derive(config.Config)
+struct Settings {
+    @config.Config(env: "PORT") port: u16 = 8080,
+    @config.Config(env: "THREADS") threads: u64 = 2,
+    /// Where the other service answers, such as `http://people:8080`.
+    @config.Config(env: "PEOPLE_URL") people: str,
+}
+
+@derive(std.Json)
+struct Person { name: str }
+
+@derive(std.Json)
+struct Greeting { text: str }
+
+@derive(http.Api)
+service Api {
+    @http.get(path: "/greetings/{id}")
+    fn greet(id: u64) -> Greeting fails { std.NotFound, http.Answered }
+
+    @http.post(path: "/visits/{id}", status: 201)
+    fn visit(id: u64) -> Greeting fails { std.NotFound, http.Answered }
+}
+
+layer Api.Live(people: str): Api needs { http.Client } {
+    fn greet(id: u64) -> Greeting fails { std.NotFound, http.Answered } {
+        Greeting { text: "Hello, ${asked(http.ClientRequest.get("$people/people/$id"))?.name}" }
+    }
+
+    fn visit(id: u64) -> Greeting fails { std.NotFound, http.Answered } {
+        Greeting { text: "Welcome back, ${asked(http.ClientRequest.post("$people/people/$id/visits"))?.name}" }
+    }
+}
+
+/// The thread serves nobody else while it waits, so one attempt ends after 300 ms, and `worker` allows a second for all of them.
+fn asked(move request: http.ClientRequest) -> Person needs { http.Client } fails { std.NotFound, http.Answered } {
+    let limited = request.with_timeout(http.ClientTimeout { total_ms: 300 }).with_max_response_bytes(64 * 1024)
+    try {
+        http.Client.execute(limited)?.filter_status_ok()?.json<Person>()?
+    } catch {
+        error => {
+            if error.status() == .Some(404) { fail std.NotFound {} }
+            fail http.Answered { answer: http.problem(503u16, "the people service does not answer") }
+        }
+    }
+}
+
+fn worker(people: str, run: boot.web.Run) needs { http.Client, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    // Repeats only what is safe to repeat, such as a GET. A POST could have worked although its answer was lost.
+    // Without a seed of their own, all instances would wait equally long and come back at the same moment.
+    let retries = http.RetryConfig.backoff(http.BackoffOptions { attempts: 3, base_ms: 50, deadline_ms: .Some(1_000), seed: std.sys.Clock.now() })
+    provide { boot.web.Traced, http.Client.Retry(retries), Api.Live(people), Api.Http.App, boot.web.Logged, boot.web.Health } {
+        boot.web.serve_thread(run)
+    }
+}
+
+pub fn main() fails { boot.web.ThreadFailed, config.Error, std.Malformed, std.sys.IoError } {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, log.Stderr(.{ format: .Json }), tls.awslc.Sys, tls.awslc.Live, http.DnsLookup, http.Client.Reactor(.{ allow_http: true, allow_private_ips: true }) } {
+        let settings = config.Loader.new().with_env_keys(["PORT", "THREADS", "PEOPLE_URL"]).decode<Settings>()?
+        boot.web.serve_threads("127.0.0.1", settings.port, settings.threads, |run| { worker(settings.people, run) })?
+    }
+}
