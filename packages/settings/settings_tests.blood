@@ -1,0 +1,52 @@
+namespace boot.settings
+
+const NAMES: [str; 4] = ["HOST", "PORT", "TOKENS", "QUIET"]
+
+@derive(config.Config)
+struct App {
+    @config.Config(key: "HOST") host: str = "127.0.0.1",
+    @config.Config(key: "PORT") port: u16 = 8080,
+    @config.Config(key: "TOKENS") tokens: std.Redacted<str>,
+    @config.Config(key: "QUIET") quiet: bool = false,
+}
+
+test "a variable wins over the file of the environment, and that one over the common file" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture } {
+        std.sys.Env.Test.set("TOKENS", "ada=secret")
+        // No file is needed.
+        assert decode<App>(read(NAMES)?)?.port == 8080
+        std.sys.write_text("settings.toml", "# Common\nPORT = 1\nQUIET = true\n")?
+        std.sys.write_text("settings.production.toml", "PORT = 2\nHOST = \"0.0.0.0\"\n")?
+        assert decode<App>(read(NAMES)?)?.port == 1
+
+        std.sys.Env.Test.set("APP_ENV", "production")
+        let found = read(NAMES)?
+        let app = decode<App>(found)?
+        assert app.port == 2 && app.host == "0.0.0.0" && app.quiet
+        std.sys.Env.Test.set("PORT", "3")
+        let settings = read(NAMES)?
+        assert decode<App>(settings)?.port == 3
+        assert sources(settings, ["PORT", "HOST", "QUIET", "TOKENS", "OTHER"]) == "PORT: environment\nHOST: settings.production.toml, line 2\nQUIET: settings.toml, line 3\nTOKENS: environment\nOTHER: not set\n"
+    }
+}
+
+test "a mistake stops the start, and the message names it without a value" {
+    for (stage, text, problem) in [
+        ("", "PROT = 1\nTOKENS = \"secret\"", "PROT: unknown key"),
+        ("", "PORT = [1]", "PORT: invalid value"),
+        ("", "[PORT]\nsecret = 1", "PORT: invalid value"),
+        ("", "PORT = secret", "invalid syntax"),
+        ("", "PORT = \"secret\"\nTOKENS = \"ada=secret\"", "PORT: invalid value"),
+        ("", "PORT = 1", "TOKENS: missing"),
+        ("prodcution", "TOKENS = \"ada=secret\"", "settings.prodcution.toml"),
+        ("prodcution", "PROT = 1", "PROT: unknown key"),
+    ] {
+        provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture } {
+            std.sys.Env.Test.set("APP_ENV", stage)
+            std.sys.write_text("settings.toml", text)?
+            let started = match try read(NAMES) { .Ok(found) => (try decode<App>(found)) is .Ok(_), .Err(_) => false }
+            let shown = std.sys.Stdio.Capture.stderr_text()?
+            assert !started && shown.contains(problem) && !shown.contains("secret")
+        }
+    }
+}

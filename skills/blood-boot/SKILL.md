@@ -14,6 +14,7 @@ Blood Boot is a set of small, independent modules on top of Blood's own `http` a
 | `boot.describe` | The API as an [OpenAPI document](#describe-the-api-as-openapi) for other languages and tools, or as short JSON |
 | `boot.query` | SQL conditions whose column and value must fit together, for filters that vary, and lists that a request can sort. See this [example](https://github.com/karademirmustafa/blood-boot/tree/main/experiments/queries) |
 | `boot.cache` | [Keep results](#keep-results-in-memory) of queries or calls that are read often and change seldom |
+| `boot.settings` | [Settings from files](#settings-from-files) beside environment variables, and messages that name a wrong one |
 | `boot.jobs` | [Scheduled work](#run-work-at-fixed-times) that runs once across instances, on PostgreSQL |
 | `boot.otel` | Traces, logs and metrics for OpenTelemetry. See [Send traces](#send-traces-logs-and-metrics) |
 | `boot.metrics` | Requests, errors and times by route for Prometheus. See [Deploy](#deploy) |
@@ -68,6 +69,25 @@ Commit `package.lock`. Settings are environment variables: `HOST`, `PORT`, `DATA
 A web page can call the API only if its origin is in `WEB_ORIGINS`, such as `https://app.example.com,http://localhost:3000`. A request with any other `Origin` answers 403 and does not run, except for `/healthz`. That includes pages served from the address of the API itself, so list that too if you have any. `Cors` does not replace a login: browsers send no `Origin` with links and images, so never change data in a GET. Cookies are not supported, so send the token in the `Authorization` header.
 
 Every answer carries `Cache-Control: no-store`, `X-Content-Type-Options: nosniff` and a `Content-Security-Policy` that allows nothing, except `/healthz`, `/readyz` and what the server itself refuses, such as a 413. A handler that sets one of them itself wins. Do that for an answer that a cache may keep, and for an HTML page, which the policy would leave without styles and scripts. Let the proxy that ends TLS send `Strict-Transport-Security`. In a project from before, add `boot.web.Secured` between `Cors` and `Logged`.
+
+### Settings from files
+
+Not part of the templates. With `boot.settings`, a setting can also stand in `settings.toml`, under the same name as the environment variable, such as `PORT = 8080`. `APP_ENV=production` adds `settings.production.toml`, which wins over the first file. An environment variable wins over both, also an empty one. Keep tokens and passwords in environment variables, because the files belong into Git.
+
+1. In `app/package.blood`, copy the line of `boot.data`, name it `boot.settings` with `path: "packages/settings"` and `caps: [.Env, .Fs, .Stdio]`. Run `blood pkg lock`.
+2. In `app/main.blood`, list every name from the calls of `with_env_keys` once. On SQLite that is `const NAMES: [str; 6] = ["DATABASE_PATH", "HOST", "PORT", "API_TOKENS", "API_ROLES", "WEB_ORIGINS"]`. On PostgreSQL, `"DATABASE_URL", "DATABASE_CA_FILE", "THREADS", "STOP_DELAY"` take the place of `"DATABASE_PATH"`, which makes 9. A variable that is not in the list is ignored without a message, so add each new setting here too.
+3. Change `env:` to `key:` in front of each field, so that messages have the right name. On PostgreSQL, some of the fields are in `app/database.blood`.
+4. Start `main` with `let found = boot.settings.read(NAMES)?`. Replace each `config.Loader.new().with_env_keys([...]).decode<T>()?` with `boot.settings.decode<T>(found)?`.
+5. For a list of where each setting comes from, accept `settings` like `pending` and answer it before the database opens:
+
+```blood
+if args == ["settings"] {
+    std.sys.Stdio.write_out(boot.settings.sources(found, NAMES))?
+    return
+}
+```
+
+`./server settings` then prints lines such as `PORT: settings.toml, line 1` and never a value. The app reads the files in the folder where it starts, so copy them into a container too. A name that the app does not know stops the start, because it is usually a typing mistake. So does a missing `settings.production.toml` when `APP_ENV` asks for it.
 
 ## Add a resource
 

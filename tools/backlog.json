@@ -65,7 +65,6 @@
 ["BB-077","Compress large answers","Negotiate gzip or zstd above a size limit, never for answers that mix secrets with input of others, and weigh CPU time against bytes sent."],
 ["BB-078","Accept file uploads","Parse multipart forms as a stream with limits for size and count, and show that memory stays flat with a large file."],
 ["BB-081","Sign in users of a browser","Use the code flow of an identity provider with a session cookie, protect against forged requests, end a session on every instance, and measure the cost of a session per request."],
-["BB-088","Load settings from files","Merge a file per environment with environment variables, show where each value comes from without secrets, and measure the effect on the start time."],
 ["BB-091","Change log levels at runtime","Change the level of one part of a running service, allow it only to an operator, and measure the cost of a message that is filtered out."],
 ["BB-064","Shorten clean builds in CI and containers","Measure where a clean build spends its time, cache what is safe to cache, and record the time before and after."],
 ["BB-065","Diagnose a broken setup","Check the toolchain, settings, database and port in one command, name a fix for each problem, and measure how long it takes."],
