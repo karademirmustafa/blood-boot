@@ -3,13 +3,13 @@ namespace boot.cache
 
 /// Where values are kept, as JSON.
 pub service Store {
-    /// The value of `key`. A missing one comes from `load`, once for all that ask at the same time. `.None` is neither kept nor shared:
-    /// each caller that waited for it gets `.None` and has to load itself.
+    /// The value of `key`. A missing one comes from `load`. A store may call it once for all that ask at the same time, as `Memory` does.
+    /// `.None` is neither kept nor shared: each caller that waited for it gets `.None` and has to load itself.
     fn through(key: str, load: || -> Option<str>) -> Option<str>
     fn forget(key: str)
 }
 
-/// The value of `key`, or what `load` returns. Callers that ask at the same time share one `load`, unless it fails or finds `.None`:
+/// The value of `key`, or what `load` returns. With `Memory`, callers that ask at the same time share one `load`, unless it fails or finds `.None`:
 /// that is not kept, and each of them asks again. `load` must not call `cached`, or it can wait for itself.
 /// The key must name everything that the result depends on, such as the user who may see it. The result must be the same after
 /// it became JSON and back. `std.Redacted` is not.
@@ -82,27 +82,31 @@ pub fn Memory.measured(memory: Memory, registry: metrics.Registry) fails { metri
     registry.register("cache_misses_total", "Lookups that had to load the value.", memory.misses)?
 }
 
-pub layer Memory.Live(memory: Memory): Store needs { std.sys.Clock } {
-    fn through(key: str, load: || -> Option<str>) -> Option<str> {
-        let loaded = false
-        let found = try memory.entries.get_weighted(key.clone(), std.sys.Clock.now(), |key| {
-            loaded = true
-            match load() {
-                .Some(value) => { let size = key.len() + value.len() + ENTRY; .Ok((move value, size)) },
-                .None => .Err(NotKept {}),
-            }
-        })
-        if !loaded && found is .Ok(.Ok(_)) { memory.hits.inc() } else { memory.misses.inc() }
-        match found {
-            .Ok(.Ok(shared)) => {
-                let text = shared.with(|text| text.clone())
-                shared.release()
-                .Some(text)
-            },
-            .Ok(.Err(_)) => .None,
-            .Err(_) => .None,
+/// What `Memory.Live` does, for a layer that asks another store in `load`.
+pub fn Memory.through(memory: Memory, key: str, load: || -> Option<str>) -> Option<str> needs { std.sys.Clock } {
+    let loaded = false
+    let found = try memory.entries.get_weighted(key.clone(), std.sys.Clock.now(), |key| {
+        loaded = true
+        match load() {
+            .Some(value) => { let size = key.len() + value.len() + ENTRY; .Ok((move value, size)) },
+            .None => .Err(NotKept {}),
         }
+    })
+    if !loaded && found is .Ok(.Ok(_)) { memory.hits.inc() } else { memory.misses.inc() }
+    match found {
+        .Ok(.Ok(shared)) => {
+            let text = shared.with(|text| text.clone())
+            shared.release()
+            .Some(text)
+        },
+        .Ok(.Err(_)) => .None,
+        .Err(_) => .None,
     }
+}
 
-    fn forget(key: str) { memory.entries.invalidate(key) }
+pub fn Memory.forget(memory: Memory, key: str) { memory.entries.invalidate(key) }
+
+pub layer Memory.Live(memory: Memory): Store needs { std.sys.Clock } {
+    fn through(key: str, load: || -> Option<str>) -> Option<str> { memory.through(key, load) }
+    fn forget(key: str) { memory.forget(key) }
 }

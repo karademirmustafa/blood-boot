@@ -32,6 +32,7 @@ These checks never qualify as product validation alone. Also run the product tes
 | Path | Contents |
 |---|---|
 | `packages/` | The framework: one Blood package per module, with its tests |
+| `providers/` | Optional packages that bring a dependency of their own, such as a client for Redis |
 | `cli/` | `boot`, the command line tool: starts a project, adds and removes resources |
 | `experiments/` | Feasibility trials in Blood, each with a README and a verifier |
 | `skills/blood-boot` | Skill and project template for people who build with Blood Boot. Not rules for this repository. |
