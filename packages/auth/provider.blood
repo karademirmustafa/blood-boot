@@ -104,13 +104,13 @@ priv fn lists(claims: str, place: Vec<str>, role: str) -> bool needs { std.Log }
         for key in place { value = value.get(key)? }
         value
     } catch {
-        std.NotFound {} => {
-            std.Log.info("the token has no roles at the configured place", [])
-            return false
-        }
-        std.json.Bad { .. } => return false,
+        std.NotFound {} => std.json.Value.Null,
+        std.json.Bad { .. } => std.json.Value.Null,
     }
-    let .List { items } = found else { return false }
+    let .List { items } = found else {
+        std.Log.info("the token has no list of roles at the configured place", [])
+        return false
+    }
     for i in 0..items.len() { if items.get(i) is .Str { value } && value == role { return true } }
     false
 }
