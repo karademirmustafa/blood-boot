@@ -6,7 +6,7 @@ Accepted on 2027-01-01 by the maintainer. Evidence: [existing options](../../res
 
 Blood Boot is its own framework and does not depend on Moskito. We borrow ideas that worked there: generated resources, `explain`, JSON output for tools, and a guard that runs before the handler. Code copied from it would need its MIT notice, so we write our own.
 
-We build on the official Blood packages (`http`, `sql`, `config`, `otel`, `metrics`) and do not write an HTTP engine or a database driver.
+We build on the official Blood packages (`http`, `sql`, `config`, `otel`, `metrics`) and do not write an HTTP engine or a database driver. [Proposal 2](0002-providers.md) would allow a driver where no usable one exists.
 
 ## Why this can work
 

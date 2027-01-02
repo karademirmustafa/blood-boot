@@ -90,10 +90,11 @@
 ["BB-090","Answer GraphQL queries","Check demand first. Limit depth and cost of a query, load linked rows in batches, and compare the speed with the same REST API."],
 ["BB-091","Change log levels at runtime","Change the level of one part of a running service, allow it only to an operator, and measure the cost of a message that is filtered out."],
 ["BB-092","Share cached values through Redis","After the cache in memory and the shared limits, drop a value on every instance after a write, keep serving while Redis is down, and compare its latency with the database."],
-["BB-093","Use MySQL and MariaDB","As a provider for sql.Db in a package of its own. Evaluate SohaibKhaliq/bloody-mysql before writing a driver, run migrations without transactional DDL, pass the template's tests, and compare the speed with PostgreSQL."],
+["BB-099","Split sign-in by provider","Move the tokens of an identity provider out of boot.auth into a package of its own, so that fixed tokens bring no JWT library, and measure build time and binary size."],
+["BB-093","Use MySQL and MariaDB","As a provider for sql.Db in a package of its own. Evaluate SohaibKhaliq/bloody-mysql before writing a driver. Find out which queries have to change, run migrations without transactional DDL, pass the template's tests with those changes, and compare the speed with PostgreSQL."],
 ["BB-094","Search with Elasticsearch and OpenSearch","One search interface with two providers over HTTP. Evaluate JellyPork/blood-elasticsearch first, test against both servers, and measure queries and bulk writes per second."],
 ["BB-095","Analyze data with ClickHouse","As a package of its own over HTTP. Evaluate SuperMohit/clickhouse-blood and oorestisime/slaughterhouse first, and measure rows per second for batches and streamed results."],
 ["BB-096","Store documents in MongoDB","As a package of its own. Evaluate infinitytmbots/mongo.blood first, test a replica set that loses its primary, and compare reads and writes with PostgreSQL."],
-["BB-097","Use SQL Server","As a provider for sql.Db in a package of its own. Evaluate culpritsql/blood-mssql first, pass the template's tests, and compare the speed with PostgreSQL."],
+["BB-097","Use SQL Server","As a provider for sql.Db in a package of its own. Evaluate culpritsql/blood-mssql first. Find out whether Blood accepts a new dialect and which queries have to change, pass the template's tests with those changes, and compare the speed with PostgreSQL."],
 ["BB-098","Check whether Oracle is possible","Find out what a connection needs, such as Oracle's own client library and its license, and decide with evidence. No module yet."]
 ]
