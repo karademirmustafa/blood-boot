@@ -1,4 +1,4 @@
-/// A million reads by primary key without HTTP. run.py builds it with the packages of each app.
+/// A million reads by primary key without HTTP. The trial `addresses-cost` builds it with the packages of each app.
 namespace app
 
 @derive(sql.Row)

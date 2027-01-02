@@ -17,6 +17,15 @@ fn publish(folder: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sy
     for words in ["init -q -b main", "add -A", "-c user.name=test -c user.email=test@localhost commit -qm test"] { let _ = must(folder, "git", words.split(" "))? }
 }
 
+/// The PostgreSQL template as `project`, with the modules of this checkout.
+fn template_of_checkout(folder: str, project: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Refused, std.sys.IoError, std.Malformed } {
+    publish("$folder/source")?
+    copy_tree("skills/blood-boot/template-postgres", project)?
+    let manifest = "$project/app/package.blood"
+    std.sys.write_text(manifest, std.sys.Fs.read_text(manifest)?.replace(URL, "file://$folder/source"))?
+    blood(project, "pkg lock")?
+}
+
 /// The programs and folders of one run.
 struct Trial { folder: str, tool: str, postgres: bool }
 
@@ -70,7 +79,14 @@ fn Trial.dev(t: Trial, project: str) needs { std.sys.Clock, std.sys.Env, std.sys
     }
     let (port, log) = (free_port()?, "$project/dev.log")
     let dev = start(project, t.tool, ["dev"], [("PORT", "$port")], .File { path: log.clone() })?
-    defer { (move dev).abort() }
+    defer {
+        // `boot dev` stops the server, which would stay otherwise. That takes it up to 5 s.
+        if (try dev.try_wait()) is .Ok(.None) {
+            signal(dev)
+            let _ = dev.wait_within(10_000_000_000) ?? .None
+        }
+        (move dev).abort()
+    }
     let (notes, main) = ("$project/app/notes.blood", "$project/app/main.blood")
     let limited = "{\"text\":\"milk\"}"
     // Saves while the first version builds. The known token must stay on this computer, and 127.0.0.2 stands for the others.

@@ -4,15 +4,15 @@ Two instances of a small service call each other and send what happened to an [O
 
 ## Check it
 
-Take the collector out of its official image, then run the script from the repository root with the [pinned toolchain](../toolchain/README.md):
+Take the collector out of its official image, then run the [trial](../../tools/trials/telemetry.blood) from the repository root with the [pinned toolchain](../toolchain/README.md):
 
 ```sh
 docker create --name otelcol otel/opentelemetry-collector:0.167.0
 docker cp otelcol:/otelcol . && docker rm otelcol
-python3 experiments/telemetry/verify.py .blood-toolchain/blood ./otelcol
+(cd tools/trials && OTELCOL=$PWD/../../otelcol PATH=$PWD/../../.blood-toolchain:$PATH blood run -- telemetry)
 ```
 
-The script reads what the collector received:
+The trial reads what the collector received:
 
 - One request is one trace through both instances, and its log line carries the same IDs. `X-Request-Id` in the answer is the ID of the span.
 - Names and attributes follow the [HTTP conventions](https://opentelemetry.io/docs/specs/semconv/http/) of OpenTelemetry, such as `GET /greetings/{id}` and `http.response.status_code`. An unknown path is never sent, because it can hold personal data.
@@ -37,7 +37,7 @@ The [standard variables](https://opentelemetry.io/docs/specs/otel/protocol/expor
 So a span cost 1 to 3 µs of CPU time, sending included. The request writes no log line of its own, and 3 seconds are too short for the metrics, so neither is part of the cost. Every run also wrote its JSON log to a file. Repeat it on Linux with [wrk](https://github.com/wg/wrk):
 
 ```sh
-python3 experiments/telemetry/measure.py .blood-toolchain/blood ./otelcol
+(cd tools/trials && OTELCOL=$PWD/../../otelcol PATH=$PWD/../../.blood-toolchain:$PATH blood run -- telemetry-cost)
 ```
 
 ## Limits

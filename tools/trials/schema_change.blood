@@ -1,0 +1,185 @@
+/// Adds a required column to the PostgreSQL template while the old and the new version serve.
+namespace boot.trials
+
+const ROWS: u64 = 200_000
+
+// An ALTER TABLE waits for open transactions, and every later request waits behind it. So give up early and try again.
+const PATIENCE: str = "SET LOCAL lock_timeout = '500ms'; "
+
+fn adding() -> Vec<str> { ["${PATIENCE}ALTER TABLE notes ADD COLUMN priority BIGINT"] }
+
+fn requiring() -> Vec<str> {
+    [
+        // Before the check, which also refuses an update of an old row that is still empty.
+        "UPDATE notes SET priority = 0 WHERE priority IS NULL",
+        // Without NOT VALID, the check would read the whole table while nobody can use it.
+        "${PATIENCE}ALTER TABLE notes ADD CONSTRAINT priority_set CHECK (priority IS NOT NULL) NOT VALID",
+        "ALTER TABLE notes VALIDATE CONSTRAINT priority_set",
+        "${PATIENCE}ALTER TABLE notes ALTER COLUMN priority SET NOT NULL",
+        "${PATIENCE}ALTER TABLE notes DROP CONSTRAINT priority_set",
+    ]
+}
+
+/// `project` with more migrations, and with the new column in its API.
+fn variant(project: str, copy: str, steps: Vec<str>, reads: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Refused, std.sys.IoError, std.Malformed } {
+    let _ = must(".", "cp", ["-R", project.clone(), copy.clone()])?
+    let (notes, api) = ("$copy/app/notes.blood", "$copy/app/api.blood")
+    change(notes, "struct Note { id: i64, text: str }", "struct Note { id: i64, text: str, priority: i64 }")?
+    change(notes, "INSERT INTO notes(owner, text) VALUES($$owner, $$text) RETURNING id, text", "INSERT INTO notes(owner, text, priority) VALUES($$owner, $$text, 1) RETURNING id, text, priority")?
+    change(notes, "AND owner = $$owner RETURNING id, text", "AND owner = $$owner RETURNING id, text, $reads")?
+    let (text, query) = (std.sys.Fs.read_text(notes)?, "SELECT id, text FROM notes")
+    expect("two queries read notes", text.split(query).len() == 3)?
+    std.sys.write_text(notes, text.replace(query, "SELECT id, text, $reads FROM notes"))?
+    let first = "Notes.migration(1),\n"
+    let all = first.clone()
+    for at in 0..steps.len() { all.push("        sql.Migration { version: ${at + 2}, name: \"step_${at + 2}\", up: \"${steps[at]}\" },\n") }
+    change(api, first, all)?
+}
+
+/// The exit code.
+fn migrates(project: str) -> i32 needs { std.sys.Env, std.sys.Process } fails { Refused } { code_of(output(project, "$project/server", ["migrate"])?) }
+
+/// An open transaction that only read the table is enough to hold up the change. It gives up, and works later.
+fn migrates_later(project: str) needs { std.sys.Env, std.sys.Process } fails { Refused, std.sys.IoError } {
+    {
+        let reader = hold("SELECT id FROM notes LIMIT 1")?
+        defer { (move reader).abort() }
+        expect("the change gives up", migrates(project)? == 1)?
+        release(mut reader)?
+    }
+    expect("the change works later", migrates(project)? == 0)?
+}
+
+/// A table as the old version made it.
+fn fresh(old: str) needs { std.sys.Env, std.sys.Process } fails { Refused } {
+    let _ = query("DROP TABLE IF EXISTS notes, schema_migrations")?
+    expect("the old version migrates", migrates(old)? == 0)?
+    let _ = query("INSERT INTO notes(owner, text) SELECT 'ada', 'old' FROM generate_series(1, $ROWS)")?
+    // PostgreSQL cleans up after such changes by itself. That also holds up an ALTER TABLE, here at random.
+    let _ = query("ALTER TABLE notes SET (autovacuum_enabled = false)")?
+}
+
+/// What 4 clients of one version saw while they wrote a note and read an old and the new one.
+struct Load { port: u16, over: std.sync.Atomic<bool>, written: std.sync.Atomic<u64>, read: std.sync.Atomic<u64>, conflicts: std.sync.Atomic<u64>, failed: std.sync.Atomic<u64>, slowest_ms: std.sync.Atomic<u64> }
+
+fn Load.new(port: u16) -> Load {
+    Load { port, over: std.sync.Atomic.new(false), written: std.sync.Atomic.new(0u64), read: std.sync.Atomic.new(0u64), conflicts: std.sync.Atomic.new(0u64), failed: std.sync.Atomic.new(0u64), slowest_ms: std.sync.Atomic.new(0u64) }
+}
+
+fn Load.run(l: Load) needs { std.sys.Clock, std.sys.Net, std.tasks.Tasks } {
+    std.tasks.parallel_for(4) { _ => while !l.over.load(.SeqCst) && !std.tasks.scope_cancelled() {
+        let made = l.ask("POST /notes", "{\"text\":\"milk\"}")
+        l.count(made.status, 201)
+        l.look("1")
+        if made.status == 201 { l.look((made.json().get("id") ?? .Null).encode()) }
+    } }
+}
+
+fn Load.look(l: Load, id: str) needs { std.sys.Clock, std.sys.Net, std.tasks.Tasks } { l.count(l.ask("GET /notes/$id", "").status, 200) }
+
+fn Load.ask(l: Load, line: str, body: str) -> Reply needs { std.sys.Clock, std.sys.Net, std.tasks.Tasks } {
+    let took = std.time.Timer.start()
+    let reply = ask(l.port, line, ADA, body)
+    let (ms, slowest) = (took.elapsed_ms(), l.slowest_ms.load(.SeqCst))
+    while ms > slowest {
+        let (seen, done) = l.slowest_ms.compare_exchange(slowest, ms, .SeqCst, .SeqCst)
+        if done { break }
+        slowest = seen
+    }
+    reply
+}
+
+fn Load.count(l: Load, status: u64, wanted: u64) {
+    let _ = match (status, wanted) { (201, 201) => l.written.fetch_add(1, .SeqCst), (200, 200) => l.read.fetch_add(1, .SeqCst), (409, 201) => l.conflicts.fetch_add(1, .SeqCst), _ => l.failed.fetch_add(1, .SeqCst) }
+}
+
+fn Load.seen(l: Load, name: str) needs { std.sys.Stdio } {
+    say("$name: ${l.written.load(.SeqCst)} written, ${l.read.load(.SeqCst)} read, ${l.conflicts.load(.SeqCst)} writes answered 409, ${l.failed.load(.SeqCst)} failed, slowest request ${l.slowest_ms.load(.SeqCst)} ms")
+}
+
+/// Everything was answered, and nobody waited much longer than the lock timeout.
+fn Load.worked(l: Load, name: str) needs { std.sys.Stdio } fails { Refused } {
+    l.seen(name)
+    expect("$name: every request works within 3 seconds", l.written.load(.SeqCst) > 0 && l.read.load(.SeqCst) > 0 && l.conflicts.load(.SeqCst) == 0 && l.failed.load(.SeqCst) == 0 && l.slowest_ms.load(.SeqCst) < 3_000)?
+}
+
+/// Ends the clients first, and then the server.
+fn Load.ends(l: Load, clients: std.tasks.Task<(), std.tasks.NoError>, mut server: Server) needs { std.sys.Process, std.tasks.Tasks } fails { Refused } {
+    l.over.store(true, .SeqCst)
+    while !clients.is_finished() { pause(10)? }
+    server.ends()?
+}
+
+fn try_schema_change(folder: str) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { Refused, std.sys.IoError, std.Malformed } {
+    let (old, at_once, add, require) = ("$folder/old", "$folder/at-once", "$folder/add", "$folder/require")
+    template_of_checkout(folder, old)?
+    variant(old, at_once, ["ALTER TABLE notes ADD COLUMN priority BIGINT; UPDATE notes SET priority = 0; ALTER TABLE notes ALTER COLUMN priority SET NOT NULL"], "priority")?
+    variant(old, add, adding(), "COALESCE(priority, 0) AS priority")?
+    let all = adding()
+    for step in requiring() { all.push(step.clone()) }
+    variant(old, require, all, "priority")?
+    for name in ["old", "at-once", "add", "require"] { blood("$folder/$name", "build --dev app.main -o server")? }
+
+    fresh(old)?
+    {
+        let server = serve(old, [], .Null)?
+        defer { server.stop() }
+        let load = Load.new(server.port)
+        scope {
+            let clients = fork { load.run() }
+            defer { clients.cancel() }
+            pause(500)?
+            expect("the change at once works", migrates(at_once)? == 0)?
+            pause(500)?
+            load.ends(clients, mut server)?
+        }
+        load.seen("All at once, old version")
+        expect("the old version can read but not write", load.conflicts.load(.SeqCst) > 0 && load.read.load(.SeqCst) > 0)?
+    }
+
+    fresh(old)?
+    let first = serve(old, [], .Null)?
+    defer { first.stop() }
+    let before = Load.new(first.port)
+    scope {
+        let writers = fork { before.run() }
+        defer { writers.cancel() }
+        migrates_later(add)?
+        let second = serve(add, [], .Null)?
+        defer { second.stop() }
+        let between = Load.new(second.port)
+        let (edited, edits, refused) = (std.sync.Atomic.new(false), std.sync.Atomic.new(0u64), std.sync.Atomic.new(0u64))
+        scope {
+            let clients = fork { between.run() }
+            defer { clients.cancel() }
+            pause(500)?
+            before.ends(writers, mut first)?
+            before.worked("Column added, old version")?
+            // Changes an old row again and again without naming the new column.
+            let editor = fork { while !edited.load(.SeqCst) && !std.tasks.scope_cancelled() {
+                let _ = query("UPDATE notes SET text = 'edited' WHERE id = $ROWS") catch { Refused { reason } => { say(reason); let _ = refused.fetch_add(1, .SeqCst); "" } }
+                let _ = edits.fetch_add(1, .SeqCst)
+            } }
+            defer { editor.cancel() }
+            migrates_later(require)?
+            edited.store(true, .SeqCst)
+            while !editor.is_finished() { pause(10)? }
+            expect("an old row can be changed all the time, but ${refused.load(.SeqCst)} of ${edits.load(.SeqCst)} changes failed", refused.load(.SeqCst) == 0 && edits.load(.SeqCst) > 0)?
+            expect("the change of the old row stays", query("SELECT text FROM notes WHERE id = $ROWS")? == "edited")?
+            let third = serve(require, [], .Null)?
+            defer { third.stop() }
+            let after = Load.new(third.port)
+            scope {
+                let others = fork { after.run() }
+                defer { others.cancel() }
+                pause(500)?
+                between.ends(clients, mut second)?
+                after.ends(others, mut third)?
+            }
+            between.worked("Column required, version in between")?
+            after.worked("Column required, new version")?
+        }
+    }
+    expect("the column is required", query("SELECT is_nullable FROM information_schema.columns WHERE table_name = 'notes' AND column_name = 'priority'")? == "NO")?
+    expect("no row is without a priority", query("SELECT count(*) FROM notes WHERE priority IS NULL")? == "0")?
+}

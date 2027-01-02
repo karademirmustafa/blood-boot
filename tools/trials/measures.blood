@@ -1,0 +1,98 @@
+/// Measurements of the experiments queries and build-latency, for a machine that does nothing else.
+namespace boot.trials
+
+/// Requests per second of generated lists with 100,000 rows of one user, with and without their indexes. Needs wrk.
+fn time_lists(folder: str, postgres: bool) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { Refused, std.sys.IoError, std.Malformed } {
+    let t = Trial { folder: folder.clone(), tool: "$folder/boot", postgres }
+    publish("$folder/source")?
+    blood("$ROOT/cli", "build -o ${t.tool}")?
+    let project = t.project("project")?
+    t.boot(project, "add Task tasks title:text done:bool:filter minutes:int:filter:sort")?
+    blood(project, "build app.main -o server")?
+    let _ = must(project, "$project/server", ["migrate"])?
+    t.fill(project, "INSERT INTO tasks(owner, title, done, minutes) WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 100000) SELECT 'ada', 'x', i % 3 = 0, (i * 7919) % 1440 FROM n")?
+    if postgres { t.fill(project, "ANALYZE tasks")? }
+    say("With the generated indexes, requests per second:")
+    time_each_list(project)?
+    t.fill(project, "DROP INDEX tasks_by_minutes")?
+    say("Without them:")
+    time_each_list(project)?
+}
+
+fn Trial.fill(t: Trial, project: str, statement: str) needs { std.sys.Env, std.sys.Process, std.sys.Stdio } fails { Refused } {
+    let _ = if t.postgres { query(statement)? } else { must(project, "sqlite3", ["app.db", statement.clone()])? }
+}
+
+fn time_each_list(project: str) needs { std.sys.Clock, std.sys.Env, std.sys.Net, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { Refused, std.sys.IoError } {
+    let server = serve(project, [], .Null)?
+    defer { server.stop() }
+    for (name, search) in [
+        ("by id", ""),
+        ("by id, half way", "?after=50000"),
+        ("one value of 1,440", "?minutes=720"),
+        ("by minutes, largest first", "?sort=-minutes"),
+        ("by minutes, half way", "?sort=minutes&after=720"),
+        ("done ones by id", "?done=true"),
+        ("done ones by minutes", "?sort=minutes&done=true"),
+    ] {
+        let rates: Vec<f64> = []
+        for _ in 0..3 {
+            let done = output(project, "wrk", ["-t2", "-c8", "-d2s", "-H", "Authorization: Bearer $ADA", "http://127.0.0.1:${server.port}/tasks$search"])?
+            expect("only good answers:\n${done.stdout}${done.stderr}", code_of(done) == 0 && !done.stdout.contains("Non-2xx"))?
+            rates.push(decimal(word_after(done.stdout, "Requests/sec:")))
+        }
+        say("  $name: ${spread(rates, 0)}")
+    }
+    server.ends()?
+}
+
+/// Seconds for a clean build, a build without changes and one after a one-line edit of the template.
+fn time_builds(folder: str) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Refused, std.sys.IoError, std.Malformed } {
+    // Downloads are not part of a build, so every round starts with the packages and nothing else.
+    let (seed, packages) = ("$folder/seed", "$folder/packages")
+    copy_tree("skills/blood-boot/template", seed)?
+    let _ = must(seed, "blood", ["pkg", "lock"], [("XDG_CACHE_HOME", packages.clone())])?
+    say("| First | Clean | No change | After the edit | One line changed |\n|---|---|---|---|---|")
+    // What runs on a new project and again without changes, and what runs after the edit.
+    for (first, after) in [
+        ("blood check", "blood check"),
+        ("blood test", "blood test"),
+        ("blood test", "blood check && blood test"),
+        ("blood check && blood test", "blood test"),
+        ("blood check && blood test", "blood check && blood test"),
+        ("blood build --dev", "blood build --dev"),
+        ("blood build", "blood build"),
+    ] {
+        let (clean, same, edited): (Vec<f64>, Vec<f64>, Vec<f64>) = ([], [], [])
+        for _ in 0..number("ROUNDS", 3) {
+            let (project, cache) = ("$folder/work/project", "$folder/work/cache")
+            std.sys.Fs.make_dir_all("$cache/blood/v1")?
+            for (from, to) in [(seed.clone(), project.clone()), ("$packages/blood/v1/pkgs", "$cache/blood/v1/pkgs")] { let _ = quietly(".", "cp", ["-R", from.clone(), to.clone()], "")? }
+            clean.push(seconds_for(project, cache, first)?)
+            same.push(seconds_for(project, cache, first)?)
+            // An edit in two handlers that changes no answer, so the tests of the template still pass.
+            let notes = "$project/app/notes.blood"
+            let text = std.sys.Fs.read_text(notes)?
+            expect("two handlers trim the text", text.split("input.text.trim()").len() == 3)?
+            std.sys.write_text(notes, text.replace("input.text.trim()", "input.text.trim().clone()"))?
+            edited.push(seconds_for(project, cache, after)?)
+            std.sys.Fs.remove_tree("$folder/work")?
+        }
+        say("| `$first` | ${spread(clean, 2)} | ${spread(same, 2)} | `$after` | ${spread(edited, 2)} |")
+    }
+}
+
+fn quietly(folder: str, program: str, args: Vec<str>, cache: str) -> str needs { std.sys.Env, std.sys.Process } fails { Refused } {
+    let done = output(folder, program, args, if cache.is_empty() { [] } else { [("XDG_CACHE_HOME", cache.clone())] }, 600)?
+    expect("$program $args works:\n${done.stdout}${done.stderr}", code_of(done) == 0)?
+    done.stdout
+}
+
+fn seconds_for(project: str, cache: str, commands: str) -> f64 needs { std.sys.Clock, std.sys.Env, std.sys.Process } fails { Refused } {
+    let took = std.time.Timer.start()
+    for command in commands.split(" && ") {
+        let words = if command.contains("build") { "$command app.main -o server" } else { command.clone() }
+        let _ = quietly(project, "blood", words.split(" ")[1..].to_vec(), cache)?
+    }
+    took.elapsed_ms().to_f64() / 1e3
+}

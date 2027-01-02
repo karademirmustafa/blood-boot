@@ -39,7 +39,17 @@ fn run(name: str) -> str needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys
             "layers" => try_layers(folder)?,
             "service-call" => try_service_call(folder)?,
             "identity-provider" => try_identity_provider(folder)?,
-            _ => fail Refused { reason: "Name a trial: sqlite, postgres, image, guide, http, queries, query-cost, layers, service-call or identity-provider" },
+            "schema-change" => try_schema_change(folder)?,
+            "telemetry" => try_telemetry(folder)?,
+            "telemetry-cost" => time_telemetry(folder)?,
+            "addresses" => try_addresses(folder)?,
+            "addresses-postgres" => solution("boot-postgres").passes(folder, 2)?,
+            "container" => try_container(folder)?,
+            "addresses-cost" => time_addresses(folder)?,
+            "lists-cost" => time_lists(folder, false)?,
+            "lists-cost-postgres" => time_lists(folder, true)?,
+            "build-latency" => time_builds(folder)?,
+            _ => fail Refused { reason: "Name a trial: sqlite, postgres, image, guide, http, queries, query-cost, layers, service-call, identity-provider, schema-change, telemetry, telemetry-cost, addresses, addresses-postgres, addresses-cost, container, lists-cost, lists-cost-postgres or build-latency" },
         }
         if std.tasks.scope_cancelled() { "Interrupted" } else { "" }
     } catch {

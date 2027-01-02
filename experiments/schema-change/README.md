@@ -21,15 +21,15 @@ One run with 200,000 rows and 4 clients per version on Linux.
    5. `DROP CONSTRAINT`.
 4. **Release:** a version that reads the column without a default.
 
-[verify.py](verify.py) has the exact statements.
+[schema_change.blood](../../tools/trials/schema_change.blood) has the exact statements.
 
 If every old row can have the same value, `ADD COLUMN ... NOT NULL DEFAULT 0` does it in one step: the old version gets the default, and PostgreSQL 11 and newer do not rewrite the table for a constant.
 
 ## Waiting for a lock
 
-`ALTER TABLE` waits for every open transaction that used the table, and all later requests wait behind it. So each of them, except `VALIDATE`, starts with `SET LOCAL lock_timeout = '500ms'`. If one gives up, it changes nothing, and `migrate` ends with exit code 1. The migrations before it stay, and the next `migrate` continues there. The script holds a transaction open to check that.
+`ALTER TABLE` waits for every open transaction that used the table, and all later requests wait behind it. So each of them, except `VALIDATE`, starts with `SET LOCAL lock_timeout = '500ms'`. If one gives up, it changes nothing, and `migrate` ends with exit code 1. The migrations before it stay, and the next `migrate` continues there. The trial holds a transaction open to check that.
 
-PostgreSQL's own cleanup, autovacuum, can hold a change up in the same way. Then try again later. The script turns it off for its table, to give the same result each time.
+PostgreSQL's own cleanup, autovacuum, can hold a change up in the same way. Then try again later. The trial turns it off for its table, to give the same result each time.
 
 ## Limits
 
@@ -41,9 +41,9 @@ PostgreSQL's own cleanup, autovacuum, can hold a change up in the same way. Then
 
 ## Run it
 
-Needs `psql` and a database that it may empty: the script drops the tables `notes` and `schema_migrations`.
+Needs `psql` and a database that it may empty: the trial drops the tables `notes` and `schema_migrations`.
 
 ```sh
 export DATABASE_URL='postgres://user:password@127.0.0.1:5432/demo?sslmode=disable'
-python3 experiments/schema-change/verify.py .blood-toolchain/blood
+(cd tools/trials && PATH=$PWD/../../.blood-toolchain:$PATH blood run -- schema-change)
 ```
