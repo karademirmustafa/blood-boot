@@ -3,7 +3,7 @@ namespace boot.data
 test "text is trimmed and measured in characters" {
     assert text("  Ankara ", 6)? == "Ankara"
     assert text("şşş", 3)? == "şşş"
-    for wrong in ["", "   ", "şşşş"] {
+    for wrong in ["", "   ", "şşşş", "a\0b"] {
         let seen: Option<str> = try text(wrong, 3)
         assert seen is .None
     }
