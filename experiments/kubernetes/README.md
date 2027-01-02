@@ -8,7 +8,7 @@ Two instances of [template-postgres](../../skills/blood-boot/template-postgres) 
 |---|---|
 | New version under load from 16 clients | 10,210 requests, each on a new connection, were all answered. Of 10,810 on kept connections, 8 found theirs closed. |
 | A version that crashes at the start | The two old pods kept serving and no request was lost |
-| The database is away for 15 seconds | The first request waited 3 seconds, then 503 until it was back. The pods stayed ready and none restarted. |
+| The database is away for 15 seconds, with one client | The first request waited 3 seconds, then 503 until it was back. The pods stayed ready and none restarted. |
 
 Without the `preStop` wait, the same release lost 371 of 6,194 requests on new connections. That is one run. With the wait, three other runs gave the same picture.
 

@@ -189,8 +189,8 @@ def main(compiler):
     with tempfile.TemporaryDirectory() as temporary:
         work = Path(temporary)
         os.environ["KUBECONFIG"] = str(work / "kubeconfig")
-        build(compiler, work)
         try:
+            build(compiler, work)
             run("kind", "create", "cluster", "--name", NAME, "--config", HERE / "kind.yaml", "--wait", "120s")
             run("kind", "load", "docker-image", "--name", NAME, *IMAGES)
             address = run("docker", "port", f"{NAME}-control-plane", "30080")
