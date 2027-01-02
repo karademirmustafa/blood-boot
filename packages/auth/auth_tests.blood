@@ -223,6 +223,20 @@ test "callers without a token are limited by address" {
     }
 }
 
+/// A login that must not be asked.
+layer Never: Auth {
+    fn user(_header: Option<str>) -> str fails { Denied } { assert false; fail Denied.Unknown }
+    fn user_with_role(_header: Option<str>, _role: str) -> str fails { Denied, Forbidden } { assert false; fail Denied.Unknown }
+}
+
+test "a path that does not exist counts without asking who it is" {
+    let limits = Limits.new(6, 2)?
+    defer limits.close()
+    provide { std.sys.Clock.Test, Open, Never, Guard, LimitedByAddress(limits, 1) } {
+        for status in [404u16, 404, 429] { assert http.call(.Get, "/missing", "X-Forwarded-For: 1.1.1.1\r\nAuthorization: Bearer one\r\n").status == status }
+    }
+}
+
 test "when too many are counted, new ones share a limit" {
     let limits = Limits.sized(6, 2, 2)?
     defer limits.close()
