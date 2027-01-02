@@ -80,7 +80,7 @@ When you have a resource of your own, commit, then remove the sample of the temp
 blood run <this skill>/remove_resource.blood -- notes
 ```
 
-It removes any resource as the script writes it, with its file and its tests, also if you changed them since. It changes nothing if another table links to it, if other code uses it, or if it is the only one. A database that already ran its migration keeps the table. Leave the numbers of the other migrations as they are.
+It removes any resource as the script writes it, with its file and its tests, also if you changed them since. It changes nothing if another table links to it, if another file uses a name from its file, or if it is the only one, and then says where. A project from before the template had `app/api.blood` may have the notes in `app/main.blood`. Remove them there by hand. A database that already ran the migration keeps the table. Leave the numbers of the other migrations as they are.
 
 `add_resource.blood` refuses names and projects that it can see do not fit, and then changes nothing. If `blood check` then does not know a part of `boot.data` or `boot.query`, your modules are older than this skill: run `blood pkg update`. Commit first, so that you can undo the rest. Text is trimmed and holds 1 to 200 characters. The result is ordinary code: read it, then change the rules to what the user asked for. The migration and the test fit the database of the template you started from. If `Api.Live` needs a service of yours whose layer is not called `<service>.Live`, correct that name in the new test. If a linked table has rules of its own, such as a `CHECK`, correct its rows there too.
 

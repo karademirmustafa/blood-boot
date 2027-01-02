@@ -5,11 +5,10 @@ struct Refused { reason: str }
 
 struct File { path: str, text: str }
 
-/// The name of the service of `table`, such as `OrderLines` for `order_lines`.
+/// `order_lines` as `OrderLines`, like add_resource.blood.
 fn pascal(name: str) -> str {
-    let text = ""
-    for part in name.split("_") { if part != "" { text.push("${part[0..1].upper()}${part[1..part.len()]}") } }
-    text
+    let parts = [if part.is_empty() { "" } else { "${part[0..1].upper()}${part[1..part.len()]}" } for part in name.split("_")]
+    std.text.join(parts, "")
 }
 
 /// `text` without `part` and the empty line that separates it from the next or the last one.
@@ -21,30 +20,58 @@ fn without(text: str, part: str) -> str fails { Refused } {
 fn disconnect(api: str, service: str, table: str) -> str fails { Refused } {
     let text = without(api, "    @http.mount(path: \"/$table\")\n    fn $table(mut r: http.At<$service.Http.Routes>) -> http.Response\n")?
     text = without(text, "    fn $table(mut r: http.At<$service.Http.Routes>) -> http.Response { $service.Http.handle(mut r) }\n")?
+    let start = text.find("service Api {\n") ?? 0
+    let end = text.find_from("\n}", start) ?? text.len()
+    if !text[start..end].contains("@http.") { fail Refused { reason: "`$table` is the only resource. Add yours first, then remove this one. Nothing was changed" } }
+
     let mark = "layer Api.Live: Api needs { "
-    let start = (text.find(mark) ?? fail Refused { reason: "The app has no `$mark`. Nothing was changed" }) + mark.len()
-    let end = text.find_from(" }", start) ?? start
-    let needs = ""
-    let old = text[start..end].clone()
-    for name in old.split(",") { if name.trim() != service { needs.push("${if needs == "" { "" } else { ", " }}${name.trim()}") } }
-    if needs == "" { fail Refused { reason: "`$table` is the only resource. Add yours first, then remove this one. Nothing was changed" } }
-    text = "${text[0..start]}$needs${text[end..text.len()]}"
+    let open = (text.find(mark) ?? fail Refused { reason: "The app has no `$mark`. Nothing was changed" }) + mark.len()
+    let close = text.find_from(" }", open) ?? text.len()
+    let old = text[open..close].clone()
+    let needs = [name.trim().clone() for name in old.split(",") if name.trim() != service]
+    text = "${text[0..open]}${std.text.join(needs, ", ")}${text[close..text.len()]}"
+
     let migration = "        $service.migration("
     let from = text.find(migration) ?? fail Refused { reason: "The app has no `${migration.trim()}`. Nothing was changed" }
-    let to = text.find_from("\n", from) ?? text.len() - 1
-    "${text[0..from]}${text[to + 1..text.len()]}"
+    let number = text[from + migration.len()..text.find_from(")", from) ?? text.len()].clone()
+    let line = "$migration$number),\n"
+    if !text[from..text.len()].starts_with(line) { fail Refused { reason: "`${migration.trim()}$number)` is not alone on its line. Nothing was changed" } }
+    let rest = text[from + line.len()..text.len()].clone()
+    // add_resource.blood counts on from the highest number that it finds here.
+    let kept = if rest.starts_with("    ]") { "        // version: $number was removed. Databases may have it, so do not use it again.\n" } else { "" }
+    "${text[0..from]}$kept$rest"
 }
 
-/// Whether `text` has `word` with no letter, digit or `_` around it.
-fn mentions(text: str, word: str) -> bool {
-    let parts = text.split(word)
-    for i in 1..parts.len() {
-        let before = parts[i - 1]
-        let after = parts[i]
-        let joined = before.len() > 0 && part_of_name(before.byte(before.len() - 1)) || after.len() > 0 && part_of_name(after.byte(0))
-        if !joined { return true }
+/// The names that `text` declares for the rest of the app, such as `Note` and `Notes`.
+fn declared(text: str) -> Vec<str> {
+    let names: Vec<str> = []
+    for line in text.split("\n") {
+        let words = line.split(" ")
+        for i in 0..words.len() {
+            if words[i] == "pub" || words[i] == "priv" { continue }
+            if i + 1 < words.len() && ["struct", "enum", "fn", "const", "service", "layer", "type", "trait"].any(|kind| kind == words[i]) {
+                let end = 0
+                while end < words[i + 1].len() && part_of_name(words[i + 1].byte(end)) { end += 1 }
+                names.push(words[i + 1][0..end].clone())
+            }
+            break
+        }
     }
-    false
+    names
+}
+
+/// The line of `text` that has `word` with no letter, digit or `_` around it.
+fn use_of(text: str, word: str) -> Option<str> {
+    for line in text.split("\n") {
+        let parts = line.split(word)
+        for i in 1..parts.len() {
+            let before = parts[i - 1]
+            let after = parts[i]
+            let joined = before.len() > 0 && part_of_name(before.byte(before.len() - 1)) || after.len() > 0 && part_of_name(after.byte(0))
+            if !joined { return .Some(line.trim().clone()) }
+        }
+    }
+    .None
 }
 
 fn part_of_name(b: u8) -> bool { b == '_' || b >= '0' && b <= '9' || std.text.is_ascii_lower(std.text.ascii_lower(b)) }
@@ -54,18 +81,21 @@ fn remove(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { Refused, s
     let table = args[0]
     let service = pascal(table)
     let own: Vec<str> = ["app/$table.blood", "app/${table}_tests.blood"]
-    for path in own { if !std.sys.Fs.exists(path)? { fail Refused { reason: "There is no $path here. Run this in the project folder" } } }
+    for path in own { if !std.sys.Fs.exists(path)? { fail Refused { reason: "There is no $path here. Run this in the project folder. In older projects the notes are part of app/main.blood, where you have to remove them by hand" } } }
+    let names: Vec<str> = [table.clone()]
+    for path in own { for name in declared(std.sys.Fs.read_text(path)?) { names.push(name.clone()) } }
     let files: Vec<File> = []
-    for entry in std.sys.Fs.list("app")? {
-        let path = "app/${entry.name}"
-        if path.ends_with(".blood") && !own.contains(path) { files.push(File { path, text: std.sys.Fs.read_text(path)? }) }
+    for entry in std.fs_ops.walk_dir("app")? {
+        if !entry.is_dir && entry.path.ends_with(".blood") && !own.contains(entry.path) { files.push(File { path: entry.path.clone(), text: std.sys.Fs.read_text(entry.path)? }) }
     }
     for file in files { if file.text.contains("REFERENCES $table(") { fail Refused { reason: "${file.path} links to `$table`. Remove that link or that resource first. Nothing was changed" } } }
     let edits: Vec<(str, str)> = []
     for file in files {
         let text = file.text.replace(" $service.Live,", "")
         if text.contains("service Api {") { text = disconnect(text, service, table)? }
-        if mentions(text, service) || mentions(text, table) { fail Refused { reason: "${file.path} also uses `$table` in a way this script did not write. Nothing was changed" } }
+        for name in names {
+            if use_of(text, name) is .Some(line) { fail Refused { reason: "${file.path} has `$name` in `$line`. Change that first, because app/$table.blood goes. Nothing was changed" } }
+        }
         if text != file.text { edits.push((file.path.clone(), text)) }
     }
     for (path, text) in edits {
@@ -76,7 +106,7 @@ fn remove(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { Refused, s
         std.sys.Fs.remove(path)?
         std.sys.Stdio.eprintln("removed $path")
     }
-    std.sys.Stdio.eprintln("A database that already ran the migration keeps the table `$table`. Add a migration with DROP TABLE if it should go, and never reuse the removed number.")
+    std.sys.Stdio.eprintln("A database that already ran the migration keeps the table `$table`. Add a migration with DROP TABLE if it should go.")
 }
 
 pub fn main() fails { std.sys.IoError, std.Malformed } {
