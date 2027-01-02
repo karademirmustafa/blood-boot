@@ -16,7 +16,7 @@ Blood Boot is a set of small, independent modules on top of Blood's own `http` a
 | `boot.query` | SQL conditions whose column and value must fit together, for filters that vary, and lists that a request can sort. See this [example](https://github.com/karademirmustafa/blood-boot/tree/main/experiments/queries) |
 | `boot.cache` | [Keep results](#keep-results-in-memory) of queries or calls that are read often and change seldom |
 | `boot.settings` | [Settings from files](#settings-from-files) beside environment variables, and messages that name a wrong one |
-| `boot.jobs` | [Scheduled work](#run-work-at-fixed-times) that runs once across instances, on PostgreSQL |
+| `boot.jobs` | [Scheduled work](#run-work-at-fixed-times) that runs once across instances, and [work after a request](#do-work-after-a-request), on PostgreSQL |
 | `boot.otel` | Traces, logs and metrics for OpenTelemetry. See [Send traces](#send-traces-logs-and-metrics) |
 | `boot.metrics` | Requests, errors and times by route for Prometheus. See [Deploy](#deploy) |
 | `boot.data` | `stored`, `found` and `text`: database results and input as 404, 409, 422, 500 or 503. `checked`: the rules on the fields of a type, every wrong field in one 422. `Problems`: the same for rules in code. `Logged`: failed SQL in the log. `pending`, `plan` and `migrated`: what a migration would do, and no start without it |
@@ -320,6 +320,16 @@ When another instance may not show the old value for that long, put Redis 6 or n
    ```
 
 Times are in UTC. Run `server jobs` as processes of their own, two or more, next to those that serve. A job that fails is logged and tried again after 60 seconds. Read the [limits](https://github.com/karademirmustafa/blood-boot/tree/main/experiments/scheduled-jobs#limits) before a job runs for more than a few minutes.
+
+## Do work after a request
+
+A mail or a call to another service should not hold up the answer, and must not get lost. Add `boot.jobs` as above, and a migration with `up: boot.jobs.QUEUE`:
+
+- Note the work in the transaction that causes it, in `sql.tx(|mut tx| { ... })`: `boot.jobs.put(tx, "mail", text)?`. `text` is often JSON from `std.json.encode`. A fourth argument is the number of seconds to wait.
+- In the process for `jobs`, call `boot.jobs.until_stopped_while(|| boot.jobs.work_next(|tx, work| ...))?`. The inner function looks at `work.kind` and `work.input` and returns a `Result<(), E>`. Everything through `tx` is saved exactly once. Anything else can happen twice, so pass `work.id` on as the key of a repeat.
+- For fixed times in the same process, also call `run_due` in the function for `until_stopped_while`.
+
+Failed work is tried 8 times within about 9 hours, then `boot.jobs.given_up()` lists it and `again(id)` starts it over. This [example](https://github.com/karademirmustafa/blood-boot/tree/main/experiments/scheduled-jobs#work-that-waits-in-a-queue) has all of it.
 
 ## Accept tokens of an identity provider
 

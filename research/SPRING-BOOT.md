@@ -35,6 +35,7 @@ Reviewed on 2027-01-02. The goal is to offer what comparable frameworks offer, e
 | Public routes beside protected ones (Spring Security, ASP.NET Core) | `public: true` in the declaration, with `boot.auth.GuardUnlessPublic` |
 | Readiness that checks the database (`health`, ASP.NET Core), and a stop that waits for the load balancer | `boot.web.serve_checked` and `Ready`, in the PostgreSQL template |
 | Caller's address behind a proxy (ASP.NET Core), and a limit without a login | `boot.auth.address` and `LimitedByAddress`, by the number of proxies. Blood 0.0.30 does not show who opened the connection. |
+| Background work that survives a restart (Laravel queues, NestJS, Django tasks) | `boot.jobs.put` in the transaction that causes it, `work_next` in any instance |
 | Settings from a file per environment (Spring profiles, ASP.NET Core) | `boot.settings`, below environment variables, with a list of where each one comes from |
 | CORS, security headers, request log | `boot.web.Cors`, `boot.web.Secured` and `boot.web.Logged` |
 | Roles (Spring Security, Django) | `boot.auth.user_with_role`, from a setting or the token of an identity provider. The generator writes tables that all read and one role changes. |
@@ -55,7 +56,6 @@ Reviewed on 2027-01-02. The goal is to offer what comparable frameworks offer, e
 | Generator for existing resources | Laravel, Django | `boot add` writes new ones, with optional, unique and limited fields | BB-056 |
 | Changes that break clients | [Moskito](MOSKITO.md) | Nothing | BB-054 |
 | Requests without a running server | [Moskito](MOSKITO.md) | Tests that call the app | BB-058 |
-| Durable background work | Laravel queues, NestJS, Django tasks | `schedule` for retries | BB-062 |
 | Fixed tokens without the package for an identity provider | Our addition | `jwt`, which both share today | BB-099 |
 | Stop calling a failing service | Quarkus, NestJS, Spring Cloud | Parts only, no circuit breaker | BB-074 |
 | Compressed answers | Spring Boot, ASP.NET Core | The algorithms, not for answers | BB-077 |
@@ -120,7 +120,7 @@ BB-115 then measures the complete core next to Spring Boot.
 |---|---|
 | Dependency injection, AspectJ, auto-configuration | Blood's layers do this, and the compiler checks them |
 | Reactive types, virtual threads | Blood has its own tasks and threads, so an app needs no second model |
-| Events inside one process, CQRS | A function call is checked by the compiler. Work after a commit belongs to BB-062, messages to BB-080. |
+| Events inside one process, CQRS | A function call is checked by the compiler. Work after a commit belongs to `boot.jobs`, messages to BB-080. |
 | HTML templates, forms, static pages, sitemaps, feeds | Pages are a project of their own, [Veinlet](https://github.com/karademirmustafa/veinlet), so that frontend and backend are deployed apart |
 | Packages for one company's service, such as Laravel Cashier for payments | The service's HTTP API and webhooks (BB-130, BB-155) cover them without code of ours to maintain |
 | Rule engines and connector collections (Drools, Apache Camel) | Products of their own, which Quarkus only includes |

@@ -48,7 +48,7 @@ Reviewed on 2027-01-02. [Moskito](https://github.com/DarthBenro008/moskito/tree/
 | Traces, logs and metrics over OTLP | Yes, [tested](../experiments/telemetry/README.md) with an OpenTelemetry collector | Not found |
 | Calls to other services with time limits, retries and one trace | Yes, [tested](../experiments/service-call/README.md) | Not found |
 | Scheduled work that runs once across instances | Yes | Planned |
-| Background work | No, BB-062 | In memory, lost at a restart |
+| Background work | `boot.jobs`, in PostgreSQL | In memory, lost at a restart |
 | Streams and server-sent events | Not tried, BB-063 | Yes |
 | Systems | Linux x86-64, Linux arm64 and macOS, tested | Linux x86-64 and macOS, tested in its CI. Windows compiles. |
 | Cloudflare Workers | No, not planned | Yes, with SQLite |

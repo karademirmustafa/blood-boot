@@ -27,6 +27,7 @@ Blood Boot has no annotations that act at runtime, no reflection and no containe
 | Roles, `@PreAuthorize`, `@Secured` | `boot.auth.user_with_role` | [Below](#roles) |
 | `RestClient`, `@HttpExchange` | `http.Client`, or the client that `@derive(http.Api)` writes | [Service call](../../experiments/service-call/README.md) |
 | `@Scheduled`, Quartz | `boot.jobs`, on PostgreSQL | [Scheduled jobs](../../experiments/scheduled-jobs/README.md) |
+| `@Async`, Spring Modulith events, a queue | `boot.jobs.put` and `work_next`, on PostgreSQL | [Queue](../../experiments/scheduled-jobs/README.md#work-that-waits-in-a-queue) |
 | Tracing with Micrometer | `boot.web.Logged` and `Traced`. They continue a `traceparent` and write to the log. | [Service call](../../experiments/service-call/README.md) |
 | Actuator `health` and `prometheus` | `boot.web.Health` and `Ready`, `boot.metrics` | [Modules](../../packages/README.md) |
 | OpenTelemetry export (OTLP) | `boot.otel` | [Telemetry](../../experiments/telemetry/README.md) |

@@ -1,4 +1,4 @@
-/// Counts the orders once an hour, in one of several instances.
+/// Counts the orders once an hour, and sends a mail for each new one, in one of several instances.
 namespace app
 
 @derive(config.Config)
@@ -13,6 +13,8 @@ fn migrations() -> Vec<sql.Migration> {
     [
         sql.Migration { version: 1, name: "create_orders", up: "CREATE TABLE orders(id BIGINT PRIMARY KEY); CREATE TABLE counts(instance TEXT NOT NULL, orders BIGINT NOT NULL CHECK (orders >= 0))" },
         sql.Migration { version: 2, name: "create_jobs", up: boot.jobs.TABLE },
+        sql.Migration { version: 3, name: "create_queue", up: boot.jobs.QUEUE },
+        sql.Migration { version: 4, name: "create_mails", up: "CREATE TABLE mails(instance TEXT NOT NULL, order_id BIGINT NOT NULL, tries BIGINT NOT NULL)" },
     ]
 }
 
@@ -23,14 +25,33 @@ fn count_orders(tx: sql.Tx, settings: Settings) needs { sql.Db } fails { sql.Err
     let _ = tx.exec(sql"SELECT pg_sleep(CAST($seconds AS BIGINT))")?
 }
 
-@derive(Copy)
+/// The order and the work it causes are saved together, or neither is.
+fn order(id: i64, failing: bool) needs { sql.Db } fails { sql.Error, UnknownCommand } {
+    sql.tx(|mut tx| {
+        let _ = tx.exec(sql"INSERT INTO orders(id) VALUES($id)")?
+        boot.jobs.put(tx, "mail", "$id")?
+        if failing { fail UnknownCommand {} }
+    })?
+}
+
+/// Stands for a call to a mail service.
+fn send(tx: sql.Tx, work: boot.jobs.Work, settings: Settings) needs { sql.Db } fails { sql.Error, UnknownCommand } {
+    if work.kind != "mail" { fail UnknownCommand {} }
+    let seconds = settings.seconds.to_i64()
+    let _ = tx.exec(sql"INSERT INTO mails(instance, order_id, tries) VALUES(${settings.instance}, CAST(${work.input} AS BIGINT), ${work.tries})")?
+    if seconds > 0 { let _ = tx.exec(sql"SELECT pg_sleep(CAST($seconds AS BIGINT))")? }
+    if work.input == "9999" && work.tries == 1 { fail UnknownCommand {} }
+}
+
+@derive(Copy, Show)
 struct UnknownCommand {}
 
-/// `app migrate` updates the database once per release. `app jobs` runs the jobs. Start as many of these as you like.
+/// `app migrate` updates the database once per release. `app jobs` runs the jobs and `app mails` the queue. Start as many of these as you like.
+/// `app order 7` and `app fail 7` take an order, the second one without saving it. `app stuck` lists work that was given up, and `app again 3` starts it over.
 pub fn main() fails { UnknownCommand, config.Error, schedule.CronError, std.sys.IoError, sql.Error } {
     provide { std.sys.Host, std.Log.Null, log.Stderr(.{}), crypto.awslc.Sys, crypto.awslc.Live, tls.awslc.Sys, tls.awslc.Live } {
         let args = std.os.args()
-        if args != ["migrate"] && args != ["jobs"] { fail UnknownCommand {} }
+        if args.is_empty() || !["migrate", "jobs", "mails", "order", "fail", "again", "stuck"].any(|known| known == args[0]) { fail UnknownCommand {} }
         let settings = config.Loader.new().with_env_keys(["DATABASE_URL", "COUNT_SECONDS", "INSTANCE"]).decode<Settings>()?
         let hourly = schedule.CronSchedule.parse("0 * * * *")?
         let pool = sql.pg.Pool.open_url(settings.url.expose())?
@@ -38,6 +59,24 @@ pub fn main() fails { UnknownCommand, config.Error, schedule.CronError, std.sys.
         provide { sql.pg.Pooled(pool), boot.data.Logged } {
             if args == ["migrate"] {
                 let _ = sql.migrate(migrations())?
+                return
+            }
+            if args.len() == 2 {
+                let id = std.text.parse_i64(args[1]) ?? fail UnknownCommand {}
+                if args[0] == "again" { let _ = boot.jobs.again(id)? } else { order(id, args[0] == "fail")? }
+                return
+            }
+            if args == ["stuck"] {
+                for work in boot.jobs.given_up()? { std.sys.Stdio.write_out("${work.id} ${work.kind} ${work.error ?? "no error"}\n")? }
+                return
+            }
+            if args == ["mails"] {
+                boot.jobs.until_stopped_while(|| boot.jobs.work_next(|tx, work| {
+                    try { send(tx, work, settings)?; .Ok(()) } catch {
+                        UnknownCommand { .. } => .Err("refused"),
+                        error => .Err("$error"),
+                    }
+                }))?
                 return
             }
             boot.jobs.until_stopped(|| {
