@@ -24,8 +24,15 @@ The macOS and Linux arm64 checksums are copied from the release's `SHA256SUMS.tx
 
 ## Upgrade or roll back
 
-1. In `tools/toolchain.json`, update `version`, `source`, `tag_commit` and every `sha256`. Checksums come from the release's `SHA256SUMS.txt`. The tag's commit comes from `git ls-remote https://github.com/anomalyco/blood 'refs/tags/vX.Y.Z*'`. If a `^{}` line is listed, use that one.
-2. Set the same version in every `package.blood` under `experiments/`. Where there is a `package.lock`, run `blood pkg update` next to it.
-3. Run `python3 tools/toolchain.py --self-test`, then `install` into a new directory and `verify`.
+```sh
+python3 tools/toolchain.py pin 0.0.29 .blood-toolchain-0.0.29
+git grep -n '0\.0\.30'   # documentation and results that still name the old version
+```
 
-To roll back, revert that commit and install into a new directory.
+This moves from 0.0.30 to 0.0.29. `pin` needs a clean work tree. It reads the release's tag and `SHA256SUMS.txt`, installs the compiler into the new directory, and changes every project that had the old version, its `package.lock` files included. [Moskito's example](../addresses/README.md) keeps its own version. If it stops halfway, run `git restore .` and delete the new directory.
+
+Then run what CI runs: the commands in [`toolchain.yml`](../../.github/workflows/toolchain.yml), with the new compiler. Recorded results keep the version they were measured with. Blood lists what to change in the code in the `UPGRADE.md` of each release.
+
+To roll back, revert that commit and install into a new directory. To go to a version that was never pinned, run `pin` with it.
+
+Rehearsed on 2027-01-02 on Linux x86-64, from 0.0.30 to 0.0.29 and back. On 0.0.29 everything that CI runs passed, PostgreSQL 16 included, except the container build, which was not run. The code needed no edit. Back on 0.0.30 every file was as before. That says nothing about other versions.

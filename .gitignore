@@ -11,4 +11,4 @@ __pycache__/
 
 /results/
 /dist/
-/.blood-toolchain/
+/.blood-toolchain*/
