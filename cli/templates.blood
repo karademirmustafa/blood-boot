@@ -174,7 +174,7 @@ test "only the owner can work with notes" {
     }
 }
 "###),
-        ("app/package.blood", r###"// `package.lock` keeps the exact commit of each `boot` module until you run `blood pkg update`.
+        ("app/package.blood", r###"// `package.lock` keeps the exact commit of each `boot` module. For newer ones, change `tag` if there is one, then run `blood pkg update`.
 Package {
     name: "app"
     entry: "app.main"
@@ -461,7 +461,7 @@ test "only the owner can work with notes" {
     }
 }
 "###),
-        ("app/package.blood", r###"// `package.lock` keeps the exact commit of each `boot` module until you run `blood pkg update`.
+        ("app/package.blood", r###"// `package.lock` keeps the exact commit of each `boot` module. For newer ones, change `tag` if there is one, then run `blood pkg update`.
 Package {
     name: "app"
     entry: "app.main"

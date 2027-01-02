@@ -5,7 +5,7 @@ description: Build, change, test or deploy an HTTP API in the Blood language wit
 
 # Blood Boot
 
-Blood Boot is a set of small, independent modules on top of Blood's own `http` and `sql` packages. It is at the feasibility stage: names can change, and only Blood 0.0.30 is supported.
+Blood Boot is a set of small, independent modules on top of Blood's own `http` and `sql` packages. It is a preview: names can change, and only Blood 0.0.30 is supported.
 
 | Module | Use it for |
 |---|---|
@@ -24,12 +24,18 @@ Blood Boot is a set of small, independent modules on top of Blood's own `http` a
 2. Do not guess Blood syntax. Run `blood guide` once, and `blood guide http` for routes. Search them instead of reading them whole.
 3. Read signatures from the version the project uses, not from memory: `blood map --sig 'boot.*'` or `blood show boot.web.serve`. Before you change a definition, list what depends on it with `blood show --callers --all app.Note`.
 
-4. `boot --help` must work too. It is one program without dependencies that starts projects and writes the usual code. If it is missing, build it next to `blood`:
+4. `boot --help` must work too. It is one program without dependencies that starts projects and writes the usual code. If it is missing, download it next to `blood`:
 
    ```sh
-   source=$(mktemp -d)
-   git clone --depth 1 https://github.com/karademirmustafa/blood-boot.git "$source"
-   (cd "$source/cli" && blood build -o ~/.blood/bin/boot)
+   (
+     set -e
+     file="boot-$(uname -s)-$(uname -m).tar.gz"
+     from=https://github.com/karademirmustafa/blood-boot/releases/download/v0.1.0-alpha.1
+     cd "$(mktemp -d)"
+     curl -fsSLO "$from/$file" -O "$from/SHA256SUMS"
+     grep "$file" SHA256SUMS | shasum -a 256 -c
+     tar -xzf "$file" -C ~/.blood/bin boot
+   )
    ```
 
 ## Start a project
@@ -106,7 +112,7 @@ boot remove notes
 
 It removes any resource as `boot add` writes it, with its file and its tests, also if you changed them since. It changes nothing if another table links to it, if another file uses a name from its file, or if it is the only one, and then says where. A project from before the template had `app/api.blood` may have the notes in `app/main.blood`. Remove them there by hand. A database that already ran the migration keeps the table. Leave the numbers of the other migrations as they are.
 
-`boot add` refuses names and projects that it can see do not fit, and then changes nothing. If `blood check` then does not know a part of `boot.data` or `boot.query`, your modules are older than your `boot`: run `blood pkg update`. Commit first, so that you can undo the rest. Text is trimmed and must not be empty. The result is ordinary code: read it, then change the rules to what the user asked for. The migration and the test fit the database of the template you started from. If `Api.Live` needs a service of yours whose layer is not called `<service>.Live`, correct that name in the new test. If a linked table has rules of its own, such as a `CHECK`, correct its rows there too.
+`boot add` refuses names and projects that it can see do not fit, and then changes nothing. If `blood check` then does not know a part of `boot.data` or `boot.query`, your modules are older than your `boot`: change `tag` in `app/package.blood` if there is one, then run `blood pkg update`. Commit first, so that you can undo the rest. Text is trimmed and must not be empty. The result is ordinary code: read it, then change the rules to what the user asked for. The migration and the test fit the database of the template you started from. If `Api.Live` needs a service of yours whose layer is not called `<service>.Live`, correct that name in the new test. If a linked table has rules of its own, such as a `CHECK`, correct its rows there too.
 
 ## Add an endpoint by hand
 
@@ -243,9 +249,10 @@ Other languages can generate a client from an OpenAPI document, and API tools ca
 
 ## Deploy
 
-The result is one binary. Run `server migrate` once per release, before the new version starts. `server pending` first shows what it would run, with the SQL and a warning for words such as `DROP` or `UPDATE` that can lose data. The warning reads words only, so read the SQL too. The server does not start while the database lacks a migration, and its log names the version. Its user needs to read the table `schema_migrations`. In a project from before, copy both parts of `main` from the template. If `migrate` was interrupted or stopped with an error, fix the cause and run it again: each migration is saved completely or not at all. So it cannot contain statements that PostgreSQL refuses inside a transaction, such as `CREATE INDEX CONCURRENTLY`. If several `migrate` commands start at once, one works and the others wait. A project that still calls `sql.migrate` in `main` should call `boot.data.migrate` instead, after `blood pkg update`. Set `HOST=0.0.0.0` only in a container or behind a proxy, because the server has no TLS. SQLite ties the service to one machine.
+The result is one binary. Run `server migrate` once per release, before the new version starts. `server pending` first shows what it would run, with the SQL and a warning for words such as `DROP` or `UPDATE` that can lose data. The warning reads words only, so read the SQL too. The server does not start while the database lacks a migration, and its log names the version. Its user needs to read the table `schema_migrations`. In a project from before, copy both parts of `main` from the template. If `migrate` was interrupted or stopped with an error, fix the cause and run it again: each migration is saved completely or not at all. So it cannot contain statements that PostgreSQL refuses inside a transaction, such as `CREATE INDEX CONCURRENTLY`. If several `migrate` commands start at once, one works and the others wait. A project that still calls `sql.migrate` in `main` should call `boot.data.migrate` instead, after moving to newer modules. Set `HOST=0.0.0.0` only in a container or behind a proxy, because the server has no TLS. SQLite ties the service to one machine.
 
 - Container: adapt this [Dockerfile](https://github.com/karademirmustafa/blood-boot/blob/main/experiments/addresses/Dockerfile).
+- Licenses: the binary contains code of others, whose license texts have to go with it. Pass on `LICENSE`, `THIRD-PARTY-NOTICES.md` and `UNICODE-LICENSE.txt`, which are next to the real `blood` program, and the `LICENSE` of Blood Boot. With PostgreSQL, add the texts of AWS-LC from `pkgs/native/*/licenses` in Blood's cache, such as `~/.cache/blood/v1` on Linux.
 - Several instances: start from `template-postgres`. It uses `boot.web.serve_checked`, because `serve` handles one request at a time and would wait for the database. Read the [limits](https://github.com/karademirmustafa/blood-boot/tree/main/experiments/postgres#limits) first. End `DATABASE_URL` with `?sslmode=verify-full`, which encrypts the connection and checks the certificate and the host name. The address needs a host name instead of an IP address, and the server TLS 1.3. If the provider signs with an authority of its own, save its certificate as a PEM file and name it in `DATABASE_CA_FILE` (`TEST_DATABASE_CA_FILE` for the tests). Use `?sslmode=disable` only for a database on the same machine. The app does not start without a choice.
 - Connection pooler: `open_database` in `template-postgres` notices one such as PgBouncer and then stops preparing statements. Keep that check. Without it, a pooler in transaction mode can silently run the statement of another client and return the wrong rows. In session mode, allow at least 10 server connections per instance, and count the old and the new ones during a release, or they wait for each other. Only PgBouncer is tested. For another pooler in transaction mode, set `pool.stmt_cache = .Off` yourself. The app connects once at the start, so it stops if it can't reach the database.
 - Ready or only alive: with `--postgres`, `/readyz` answers 200 while the instance can work. It answers 503 about 1 second after the database refuses connections, and 3 seconds after it stops answering. Both paths send no query, but wait when their thread waits for the database, so treat no answer like a 503 and limit slow queries with `statement_timeout`. Point a load balancer at `/readyz`, and set `STOP_DELAY` to the seconds that the balancer needs to notice. After SIGTERM, `/readyz` answers 503 at once and the instance goes on serving for that long, then stops. A second SIGTERM ends the wait. `/healthz` only says that the process answers, so restart on that one: a restart does not bring a database back. If all instances use one database, its outage makes all of them not ready, and clients then see the error of the load balancer instead of your 503. So the files for Kubernetes below ask `/healthz`.
@@ -264,4 +271,4 @@ The result is one binary. Run `server migrate` once per release, before the new 
 
 ## Finish
 
-Run `blood check`, `blood lint` and `blood test`, then build, start the server and request what you changed. `blood pkg update` moves to the newest modules: read what changed first.
+Run `blood check`, `blood lint` and `blood test`, then build, start the server and request what you changed. `blood pkg update` moves to the newest modules, or to the release that you name as `tag` in `app/package.blood`: read what changed first.

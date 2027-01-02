@@ -12,10 +12,12 @@ on:
       - skills/**
       - tools/embed.blood
       - tools/migrate_tests.blood
+      - tools/release.sh
       - tools/test_skill.py
       - tools/test_guide.py
       - tools/test_pooler.py
       - tools/test_tls.py
+      - version.txt
       - workspace.blood
       - package.lock
       - tools/toolchain.*

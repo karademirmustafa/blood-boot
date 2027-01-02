@@ -177,3 +177,14 @@ test "new does not touch a directory that exists" {
         refuses("new ", "Name a new directory")?
     }
 }
+
+test "a released program pins the modules of its version" {
+    for files in [template(), template_postgres()] {
+        for (path, text) in files {
+            let pinned = pin(text, "1.2.3")
+            assert pin(text, "main") == text
+            assert !pinned.contains("branch:")
+            if path == "app/package.blood" { assert pinned.split("blood-boot.git\", tag: \"v1.2.3\", path: \"packages/").len() == 5 }
+        }
+    }
+}

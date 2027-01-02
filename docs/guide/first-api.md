@@ -14,13 +14,18 @@ export PATH="$HOME/.blood/bin:$PATH"
 blood toolchain install 0.0.30
 ```
 
-The `export` lasts until you close the terminal. Then build `boot`, the command line tool of Blood Boot. It is one file and takes a few seconds:
+The `export` lasts until you close the terminal. Then download `boot`, the command line tool of Blood Boot. It is one file, and projects that it starts use the modules of the same version:
 
 ```sh
-git clone https://github.com/karademirmustafa/blood-boot.git
-cd blood-boot/cli
-blood build -o ~/.blood/bin/boot
-cd ../..
+(
+  set -e
+  file="boot-$(uname -s)-$(uname -m).tar.gz"
+  from=https://github.com/karademirmustafa/blood-boot/releases/download/v0.1.0-alpha.1
+  cd "$(mktemp -d)"
+  curl -fsSLO "$from/$file" -O "$from/SHA256SUMS"
+  grep "$file" SHA256SUMS | shasum -a 256 -c
+  tar -xzf "$file" -C ~/.blood/bin boot
+)
 ```
 
 ## 2. Start a service
@@ -62,7 +67,7 @@ $ curl http://127.0.0.1:8080/healthz
 ok
 ```
 
-The first terminal now shows when each request began and ended, with its route, status and duration. The `span` is the same as `X-Request-Id` in the answer.
+The first terminal now shows when each request began and ended, with its route, status and duration, except those to `/healthz`. The `span` is the same as `X-Request-Id` in the answer.
 
 Press Ctrl-C to stop the server.
 

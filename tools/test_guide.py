@@ -2,7 +2,6 @@
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -15,6 +14,8 @@ import test_skill
 
 ROOT = Path(__file__).resolve().parents[1]
 GUIDE = ROOT / "docs/guide/first-api.md"
+VERSION = (ROOT / "version.txt").read_text().strip()
+RELEASE = f"https://github.com/karademirmustafa/blood-boot/releases/download/v{VERSION}"
 SERVE = "API_TOKENS=ada=secret ./server"
 # The test uses the compiler that it was given, so the block that installs one is compared instead of run.
 INSTALL = f"""curl -fsSL https://blood-lang.org/install.sh | sh
@@ -38,6 +39,7 @@ class Reader:
         self.project = folder / "my-api"
         self.source = folder / "source"
         test_skill.publish(self.source)
+        test_skill.run("git", "tag", f"v{VERSION}", cwd=self.source)
         tools = folder / ".blood/bin"
         tools.mkdir(parents=True)
         (tools / "blood").symlink_to(compiler)
@@ -51,13 +53,21 @@ class Reader:
         assert expected is None or done.returncode == expected, f"{command}\n{done.stdout}"
         return done.stdout
 
+    def install(self, block):
+        """The program of this checkout in place of the released one."""
+        assert RELEASE in block, "the guide installs another version than version.txt"
+        for copy in ("CHANGELOG.md", "skills/blood-boot/SKILL.md"):
+            lines = [line.strip() for line in (ROOT / copy).read_text().splitlines()]
+            assert "\n".join(line.strip() for line in block.splitlines()) in "\n".join(lines), f"{copy} installs in another way than the guide"
+        compiler = (self.folder / ".blood/bin/blood").resolve()
+        test_skill.run(ROOT / "tools/release.sh", compiler.parent, cwd=ROOT)
+        self.run(f"cd {ROOT}/dist && shasum -a 256 boot-*.tar.gz > SHA256SUMS")
+        self.run(block.replace(RELEASE, (ROOT / "dist").as_uri()))
+
     def shell(self, block):
         for command in block.splitlines():
             if command.startswith("cd "):
                 self.folder = self.folder / command[3:]
-            elif command.startswith("git clone "):
-                # This checkout, not what is already on main.
-                shutil.copytree(ROOT / "cli", self.folder / "blood-boot/cli")
             elif command == "boot new my-api":
                 self.run(f"{command} --modules {self.source.as_uri()}")
             elif command == SERVE:
@@ -120,6 +130,8 @@ def main(compiler):
             for kind, block in blocks[1:]:
                 if kind == "blood":
                     edits.pop(0)(block)
+                elif "/releases/download/" in block:
+                    reader.install(block)
                 elif kind == "sh":
                     reader.shell(block)
                 elif "input.minuts" in block:
