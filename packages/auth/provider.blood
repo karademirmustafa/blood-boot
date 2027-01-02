@@ -42,9 +42,8 @@ priv fn ask(url: str) -> Vec<(str, crypto.rsa.PublicKey)> needs { http.Client, s
         let key = try {
             crypto.rsa.PublicKey.from_components(std.enc.base64_decode_vec(entry.n ?? "", .UrlNoPad)?, std.enc.base64_decode_vec(entry.e ?? "", .UrlNoPad)?)?
         } catch {
-            error => {
-                let reason = "$error"
-                std.Log.warn("ignored a key of the identity provider", [.Str("id", id), .Str("error", reason)])
+            _ => {
+                std.Log.warn("ignored a key of the identity provider", [.Str("id", id)])
                 continue
             }
         }
