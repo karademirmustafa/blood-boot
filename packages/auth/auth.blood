@@ -108,6 +108,8 @@ pub layer Guard: http.App needs { http.App, Auth } fails { http.RouteConflict } 
 
 /// Like `Guard`, but anyone may call an operation that says so, such as `@http.get(path: "/", public: true)`.
 /// Pass `Api.Http.contract()`. A route that the contract does not have stays closed.
+/// A layer inside it that answers a path of its own must register a route for it, as `boot.metrics.Page` does.
+/// Otherwise a public route such as `/{name}` opens that path too.
 pub layer GuardUnlessPublic(contract: http.ApiContract): http.App needs { http.App, Auth } fails { http.RouteConflict } {
     let open: Vec<(http.Method, str)> = public_routes(contract)
 
