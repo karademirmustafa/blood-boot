@@ -1,5 +1,28 @@
 # Changelog
 
+## Unreleased
+
+### Move a project from 0.1.0-alpha.1
+
+Commit your project first. Then:
+
+1. Install the new `boot`. The old one writes resources that step 3 would have to change again.
+2. In `app/package.blood`, set `tag` to the new version for every `boot` module and run `blood pkg update`.
+3. Only with PostgreSQL: add `body_plan: .Worker` to every route, such as `@http.get(path: "/{id}", body_plan: .Worker)`. This does it for routes that stand on one line:
+
+   ```sh
+   perl -pi -e 's/\)$/, body_plan: .Worker)/ if /\@http\.(get|head|post|put|patch|delete)\(/ && !/body_plan/' app/*.blood
+   ```
+
+   Without it, `blood check` and `blood test` pass, but the server ends at the start and its log names the route.
+4. Run `blood check` and `blood test`, then build and start the server.
+
+What behaves differently afterwards:
+
+- A path that does not exist answers 404, and a wrong method 405, also without a token. Before, both answered 401.
+- `boot add` and `boot extend` ask you to add the package `rules` once, and print the line for it.
+- A project keeps its own `main` and `database.blood`. So the limit of 10 seconds per SQL statement and the messages of PostgreSQL in the log come only with new projects. To have them, copy those parts from the [template](https://github.com/karademirmustafa/blood-boot/tree/main/skills/blood-boot/template-postgres/app).
+
 ## 0.1.0-alpha.1
 
 The first version to build your own projects on. It is a preview: names and the layer order in `main` may still change before 0.1.0.
