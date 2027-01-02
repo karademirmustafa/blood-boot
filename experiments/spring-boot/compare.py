@@ -1,12 +1,13 @@
 """Check that template-postgres and its Spring Boot twin behave the same, and measure both with --measure.
 
 Needs Blood, Maven, Java 21, psql and an empty PostgreSQL database in DATABASE_URL.
-Measuring takes about ten minutes and needs Linux, Java 25 for the AOT cache, and wrk."""
+Measuring takes about 15 minutes and needs Linux, Java 25 for the AOT cache, and wrk."""
 import argparse
 import http.client
 import json
 import os
 import re
+import resource
 import shutil
 import socket
 import statistics
@@ -31,36 +32,46 @@ def build(compiler, work, measuring):
         file.write_text(re.sub(old, new, file.read_text()))
     subprocess.run([compiler, "pkg", "lock"], cwd=blood, check=True, timeout=300)
     shutil.copytree(HERE, spring, ignore=shutil.ignore_patterns("target", "__pycache__"))
-    if not measuring:
-        subprocess.run([compiler, "build", "app.main", "-o", "server"], cwd=blood, check=True, timeout=300)
-        subprocess.run(["mvn", "-q", "-B", "package"], cwd=spring, check=True, timeout=600)
-        return blood / "server", spring
-    timed("Blood Boot", [compiler, "build", "app.main", "-o", "server"], blood, blood / "app/main.blood")
-    subprocess.run(["mvn", "-q", "-B", "package"], cwd=spring, check=True, timeout=600)  # Downloads what it needs.
-    subprocess.run(["mvn", "-q", "-B", "clean"], cwd=spring, check=True, timeout=600)
-    timed("Spring Boot", ["mvn", "-q", "-B", "package"], spring, spring / "src/main/java/app/Application.java")
-    # As its documentation recommends: start once to record the classes, then start from that.
-    for command in (["-Djarmode=tools", "-jar", "target/notes.jar", "extract", "--destination", "app"],
-                    ["-XX:AOTCacheOutput=app.aot", "-Dspring.context.exit=onRefresh", "-jar", "app/notes.jar"]):
-        subprocess.run(["java", *command], cwd=spring, check=True, timeout=120, capture_output=True,
-                       env={**os.environ, "API_TOKENS": "ada=x", "SPRING_DATASOURCE_URL": "jdbc:postgresql:none"})
+    blood_build, spring_build = [compiler, "build", "app.main", "-o", "server"], ["mvn", "-q", "-B", "package"]
+    seconds(blood_build, blood)  # Both also download what they need.
+    seconds(spring_build, spring)
+    if measuring:
+        # A cache with the downloads and nothing else, or the first build would use what earlier ones left.
+        packages = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"), "blood/v1/pkgs")
+        shutil.copytree(packages, work / "cache/blood/v1/pkgs")
+        shutil.rmtree(blood / ".blood", ignore_errors=True)
+        builds("Blood Boot", blood_build, blood, blood / "app/main.blood", XDG_CACHE_HOME=str(work / "cache"))
+        subprocess.run(["mvn", "-q", "-B", "clean"], cwd=spring, check=True, timeout=600)
+        builds("Spring Boot", spring_build, spring, spring / "src/main/java/app/Application.java")
     return blood / "server", spring
 
 
-def timed(name, command, project, source):
-    """A first build, then the middle of three builds after an edit that changes an answer."""
-    def seconds():
-        started = time.monotonic()
-        subprocess.run(command, cwd=project, check=True, timeout=600, stdout=subprocess.DEVNULL)
-        return time.monotonic() - started
+def seconds(command, project, **environment):
+    started = time.monotonic()
+    subprocess.run(command, cwd=project, env={**os.environ, **environment}, check=True, timeout=600, stdout=subprocess.DEVNULL)
+    return time.monotonic() - started
 
-    first, edits, text = seconds(), [], source.read_text()
+
+def builds(name, command, project, source, **environment):
+    """A first build, then the middle of three builds after an edit that changes an answer."""
+    first, edits, text = seconds(command, project, **environment), [], source.read_text()
     for number in range(3):
         source.write_text(text.replace("RETURNING id, text", f"RETURNING id, text || '{number}' AS text"))
-        edits.append(seconds())
+        edits.append(seconds(command, project, **environment))
     source.write_text(text)
-    seconds()
+    seconds(command, project, **environment)
     print(f"{name}: first build {first:.1f} s, build after an edit {statistics.median(edits):.1f} s", flush=True)
+
+
+def record(spring, work, log):
+    """Java's AOT cache, recorded while the app answers requests, so that it knows the busy code too."""
+    subprocess.run(["java", "-Djarmode=tools", "-jar", "target/notes.jar", "extract", "--destination", "app"],
+                   cwd=spring, check=True, timeout=120, stdout=subprocess.DEVNULL)
+    with Server(["java", f"-XX:AOTCacheOutput={spring / 'app.aot'}", "-jar", spring / "app/notes.jar"], log) as server:
+        server.call("POST", "/notes", {"text": "milk"})
+        load(server, 10)
+        load(server, 10, writes(work))
+    assert (spring / "app.aot").exists(), "no AOT cache was written"
 
 
 class Server:
@@ -85,11 +96,11 @@ class Server:
 
     def __exit__(self, *_):
         self.process.terminate()
-        self.process.wait(timeout=30)
+        self.process.wait(timeout=120)
 
-    def call(self, method, path, body=None, token="ada-token"):
+    def call(self, method, path, body=None, token="ada-token", scheme="Bearer", **more):
         client = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
-        headers = {"Content-Type": "application/json", **({"Authorization": f"Bearer {token}"} if token else {})}
+        headers = {"Content-Type": "application/json", **({"Authorization": f"{scheme} {token}"} if token else {}), **more}
         try:
             client.request(method, path, body if isinstance(body, (bytes, type(None))) else json.dumps(body), headers)
             response = client.getresponse()
@@ -104,8 +115,8 @@ class Server:
             return None
 
     def memory_mb(self):
-        """Proportional set size: what the process adds to the machine."""
-        return int(re.search(r"^Pss:\s+(\d+)", Path(f"/proc/{self.process.pid}/smaps_rollup").read_text(), re.M)[1]) * 1024 / 1e6
+        """Resident set size. It counts libraries in full that other processes use too."""
+        return int(re.search(r"VmRSS:\s+(\d+)", Path(f"/proc/{self.process.pid}/status").read_text())[1]) * 1024 / 1e6
 
     def cpu_seconds(self):
         fields = Path(f"/proc/{self.process.pid}/stat").read_text().rsplit(")", 1)[1].split()
@@ -118,7 +129,7 @@ def behavior(server):
 
     def note(what, *arguments, **options):
         status, body = server.call(*arguments, **options)
-        seen[what] = [status, json.loads(body)] if status < 300 and body.startswith(b"{") else status
+        seen[what] = [status, body.decode()] if status < 300 else status
 
     note("create", "POST", "/notes", {"text": "  milk "})
     note("read", "GET", "/notes/1")
@@ -130,9 +141,11 @@ def behavior(server):
     for what, token in (("no", None), ("a wrong", "wrong")):
         note(f"read with {what} token", "GET", "/notes/1", token=token)
         note(f"malformed body with {what} token", "POST", "/notes", b"{", token=token)
+    note("lower case bearer", "GET", "/notes/1", scheme="bearer")
+    note("a page on another origin", "GET", "/notes/1", Origin="https://other.example")
     note("malformed body", "POST", "/notes", b"{")
     note("longest text", "POST", "/notes", {"text": "ş" * 200})
-    for text in ("", "   ", "x" * 201, None, 5):
+    for text in ("", "   ", "x" * 201, "a\0b", None, 5):
         note(f"text {str(text)[:8]!r}", "POST", "/notes", {"text": text})
     note("no text", "POST", "/notes", {})
     return seen
@@ -142,22 +155,36 @@ def sql(statement):
     subprocess.run(["psql", os.environ["DATABASE_URL"], "-qAt", "-v", "ON_ERROR_STOP=1", "-c", statement], check=True, timeout=60)
 
 
+def writes(work):
+    script = work / "write.lua"
+    script.write_text("wrk.method = 'POST'\nwrk.body = '{\"text\":\"milk\"}'\nwrk.headers['Content-Type'] = 'application/json'\n")
+    return script
+
+
+def machine():
+    """Seconds that all cores worked, and that finished child processes such as wrk used."""
+    user, nice, system, _, _, irq, softirq = map(int, Path("/proc/stat").read_text().split("\n", 1)[0].split()[1:8])
+    children = resource.getrusage(resource.RUSAGE_CHILDREN)
+    return (user + nice + system + irq + softirq) / os.sysconf("SC_CLK_TCK"), children.ru_utime + children.ru_stime
+
+
 def load(server, seconds, script=None):
-    before = server.cpu_seconds()
+    cpu, (busy, client) = server.cpu_seconds(), machine()
     out = subprocess.run(["wrk", "-t1", f"-c{CLIENTS}", f"-d{seconds}s", "--latency", "-H", "Authorization: Bearer ada-token",
                           *(["-s", script] if script else []), f"http://127.0.0.1:{server.port}/notes{'' if script else '/1'}"],
                          check=True, capture_output=True, text=True, timeout=seconds + 30).stdout
     assert "Non-2xx" not in out and "Socket errors" not in out, out
     value, unit = re.search(r"99%\s+([\d.]+)(us|ms|s)\b", out).groups()
     requests = int(re.search(r"(\d+) requests in", out)[1])
+    busy_after, client_after = machine()
     return {"rps": float(re.search(r"Requests/sec:\s+([\d.]+)", out)[1]),
             "p99_ms": float(value) * {"us": 0.001, "ms": 1, "s": 1000}[unit],
-            "cpu_us": (server.cpu_seconds() - before) / requests * 1e6}
+            "cpu_us": (server.cpu_seconds() - cpu) / requests * 1e6,
+            "machine_busy_%": (busy_after - busy) / seconds / os.cpu_count() * 100,
+            "wrk_busy_%": (client_after - client) / seconds * 100}
 
 
 def measure(command, work, log):
-    script = work / "write.lua"
-    script.write_text("wrk.method = 'POST'\nwrk.body = '{\"text\":\"milk\"}'\nwrk.headers['Content-Type'] = 'application/json'\n")
     sql("TRUNCATE notes RESTART IDENTITY")
     with Server(command, log) as server:
         server.call("POST", "/notes", {"text": "milk"})
@@ -167,8 +194,8 @@ def measure(command, work, log):
         result |= {f"cold_read_{key}": value for key, value in load(server, 2).items()}
         load(server, 15)
         result |= {f"read_{key}": value for key, value in load(server, 5).items()}
-        load(server, 5, script)
-        result |= {f"write_{key}": value for key, value in load(server, 5, script).items()}
+        load(server, 15, writes(work))
+        result |= {f"write_{key}": value for key, value in load(server, 5, writes(work)).items()}
         result["loaded_mb"] = server.memory_mb()
     return result
 
@@ -182,13 +209,16 @@ def main():
         work = Path(temporary)
         blood, spring = build(Path(arguments.blood).resolve(), work, arguments.measure)
         subprocess.run([blood, "migrate"], check=True, timeout=60)
-        cached = ["java", f"-XX:AOTCache={spring / 'app.aot'}"]
-        jar = ["-jar", spring / "app/notes.jar"]
-        variants = {"Blood Boot": [blood], "Spring Boot": ["java", "-jar", spring / "target/notes.jar"]}
+        plain = ["java", "-jar", spring / "target/notes.jar"]
+        cached, jar = ["java", f"-XX:AOTCache={spring / 'app.aot'}"], ["-jar", spring / "app/notes.jar"]
+        variants = {"Blood Boot": [blood], "Spring Boot": plain}
         if arguments.measure:
-            variants |= {"AOT cache, virtual threads": [*cached, *jar, "--spring.threads.virtual.enabled=true"],
+            variants |= {"virtual threads": [*plain, "--spring.threads.virtual.enabled=true"],
+                         "AOT cache": [*cached, *jar],
                          "AOT cache, small heap": [*cached, "-XX:+UseSerialGC", "-Xmx128m", *jar]}
         with open(work / "log", "w") as log:
+            if arguments.measure:
+                record(spring, work, log)
             answers = {}
             for name, command in variants.items():
                 sql("TRUNCATE notes RESTART IDENTITY")
