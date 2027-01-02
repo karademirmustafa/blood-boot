@@ -9,6 +9,7 @@ on:
       - skills/**
       - tools/test_skill.py
       - tools/test_guide.py
+      - tools/test_pooler.py
       - tools/test_tls.py
       - workspace.blood
       - package.lock
@@ -23,6 +24,7 @@ on:
       - skills/**
       - tools/test_skill.py
       - tools/test_guide.py
+      - tools/test_pooler.py
       - tools/test_tls.py
       - workspace.blood
       - package.lock

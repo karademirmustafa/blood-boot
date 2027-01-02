@@ -44,11 +44,12 @@ default_pool_size = 2
         # PgBouncer refuses to run as root.
         os.chmod(temporary, 0o755)
         environment = {**os.environ, "API_TOKENS": "ada=secret", "DATABASE_URL": url._replace(netloc=f"{url.username}@127.0.0.1:{port}").geturl()}
-        running = [subprocess.Popen(["pgbouncer", "-q", settings], stderr=subprocess.DEVNULL, **USER)]
+        log = open(Path(temporary, "log"), "w+")
+        running = [subprocess.Popen(["pgbouncer", "-q", settings], stderr=log, **USER)]
         try:
             reachable(port)
             for own in ports:
-                running.append(subprocess.Popen([server], env={**environment, "PORT": str(own)}, stderr=subprocess.DEVNULL))
+                running.append(subprocess.Popen([server], env={**environment, "PORT": str(own)}, stderr=log))
                 reachable(own)
             wrong = []
 
@@ -71,8 +72,13 @@ default_pool_size = 2
                 one.start()
             for one in clients:
                 one.join()
-            assert not wrong, wrong
+            assert not wrong, wrong[:3]
+        except BaseException:
+            log.seek(0)
+            print(log.read()[-3000:])
+            raise
         finally:
             for process in reversed(running):
                 process.terminate()
                 process.wait(timeout=10)
+            log.close()
