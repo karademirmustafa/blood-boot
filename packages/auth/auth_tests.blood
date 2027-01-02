@@ -46,6 +46,7 @@ test "each user has a limit of their own, and waiting restores it" {
     provide { std.sys.Clock.Test, Open, Tokens(std.Redacted.new("ada=one,grace=two")), Limited(limits), Guard } {
         for _ in 0..2 { assert send(ada) == (200, .None) }
         assert send(ada) == (429, .Some("10"))
+        assert http.call(.Get, "/", ada).header("Access-Control-Expose-Headers") == .Some("Retry-After")
         assert send(grace) == (200, .None)
         // Without a known token, the login answers and nothing is counted.
         for _ in 0..3 { assert send("Authorization: Bearer wrong\r\n") == (401, .None) }
