@@ -215,7 +215,9 @@ fn parse_field(arg: str) -> Field fails { Refused } {
             }
         }
     }
-    if kind == .Text && (f.low is .Some(_) || (f.high ?? 1) < 1 || (f.high ?? 1) > 100000) { fail Refused { reason: "Text such as `$name` takes only max, from 1 to 100000" } }
+    // The generated rule already asks for one character.
+    if kind == .Text && f.low == .Some(1) { f.low = .None }
+    if kind == .Text && (f.low is .Some(_) || (f.high ?? 1) < 1 || (f.high ?? 1) > 100000) { fail Refused { reason: "Text such as `$name` takes only max, from 1 to 100000, and min=1" } }
     if (kind == .Bool || kind == .Link) && (f.low is .Some(_) || f.high is .Some(_)) { fail Refused { reason: "`$name` cannot have min or max" } }
     if f.low is .Some(least) && f.high is .Some(most) && least >= most { fail Refused { reason: "`$name` needs a min below its max" } }
     if f.unique && kind == .Bool { fail Refused { reason: "Only two rows could have a unique `$name`" } }
