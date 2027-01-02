@@ -74,7 +74,7 @@ test "a browser signs in, works and signs out" {
             provider(",\"end_session_endpoint\":\"$PROVIDER/end\"")
             let login = boot.login.Login.load(setup())?
             defer login.close()
-            provide { boot.auth.Tokens(std.Redacted.new("robot=secret")), boot.login.Users(login), Echo, boot.login.Browser(login) } {
+            provide { boot.auth.Tokens(std.Redacted.new("robot=secret")), boot.login.Users(login), Echo, boot.login.Browser(login), boot.login.Callback(login) } {
                 let started = http.call(.Get, "/login?to=%2Ftasks%3Fdone%3D1")
                 let url = started.header("Location") ?? ""
                 assert started.status == 303 && url.starts_with("$PROVIDER/auth?response_type=code&client_id=shop&redirect_uri=https%3A%2F%2Fapp.example%2Flogin%2Fcallback&scope=openid&")
@@ -121,7 +121,7 @@ test "only the browser that started a sign-in can finish it" {
             provider()
             let login = boot.login.Login.load(setup())?
             defer login.close()
-            provide { boot.auth.Tokens(std.Redacted.new("robot=secret")), boot.login.Users(login), Echo, boot.login.Browser(login) } {
+            provide { boot.auth.Tokens(std.Redacted.new("robot=secret")), boot.login.Users(login), Echo, boot.login.Browser(login), boot.login.Callback(login) } {
                 let (cookie, state, nonce) = begin()
                 let (_, other, _) = begin()
                 names(nonce)
@@ -151,7 +151,7 @@ test "a path that does not exist never asks a signed-in user to sign in again" {
             provider()
             let login = boot.login.Login.load(setup())?
             defer login.close()
-            provide { boot.auth.Tokens(std.Redacted.new("robot=secret")), boot.login.Users(login), Echo, boot.auth.Guard, boot.login.Browser(login) } {
+            provide { boot.auth.Tokens(std.Redacted.new("robot=secret")), boot.login.Users(login), Echo, boot.auth.Guard, boot.login.Browser(login), boot.login.Callback(login) } {
                 let session = "Cookie: ${sign_in()}\r\n"
                 assert http.call(.Get, "/me", session).status == 200
                 assert http.call(.Get, "/me").status == 401
@@ -181,13 +181,13 @@ test "a session ends everywhere, in time and only as this app wrote it" {
             defer one.close()
             defer two.close()
             let first = ""
-            provide { boot.auth.Tokens(std.Redacted.new("robot=secret")), boot.login.Users(one), Echo, boot.login.Browser(one) } {
+            provide { boot.auth.Tokens(std.Redacted.new("robot=secret")), boot.login.Users(one), Echo, boot.login.Browser(one), boot.login.Callback(one) } {
                 first = sign_in()
                 let _ = sign_in()
                 let sealed = http.Cookie.sign("guess", "{\"name\":\"ada\",\"roles\":[],\"ends\":4102444800}")
                 for forged in ["Session ", "Session x", "Session $sealed"] { assert text(http.call(.Get, "/me", "Authorization: $forged\r\n")) == "nobody false " }
             }
-            provide { boot.auth.Tokens(std.Redacted.new("robot=secret")), boot.login.Users(two), Echo, boot.login.Browser(two) } {
+            provide { boot.auth.Tokens(std.Redacted.new("robot=secret")), boot.login.Users(two), Echo, boot.login.Browser(two), boot.login.Callback(two) } {
                 assert text(http.call(.Get, "/me", "Cookie: $first\r\n")) == "ada true "
                 assert boot.login.end_all("grace")? == 0
                 assert boot.login.end_all("ada")? == 2

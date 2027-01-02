@@ -26,7 +26,7 @@ Reviewed on 2027-01-02. The goal is to offer what comparable frameworks offer, e
 | QueryDSL, jOOQ | `boot.query`: conditions, order and joins with typed columns beside plain SQL |
 | Filters, order and pages of lists (Spring Data, Django) | `boot.query.page`, written by the resource generator |
 | `security`, `security-oauth2-resource-server` | `boot.auth` with fixed tokens or an identity provider |
-| Sign-in for browsers (Spring Security, Django, Laravel) | `boot.login`, at an identity provider, with sessions in the database |
+| Sign-in for browsers (Spring Security, Django, Laravel) | `boot.login`, at an identity provider or with passwords of your own, with sessions in the database |
 | `restclient` | Blood's `http.Client` with time limits and retries, and `boot.web.Traced` |
 | `quartz` | `boot.jobs`, in one of several instances. Effects outside its database transaction can happen twice after a crash. |
 | `micrometer-metrics`, `prometheus` endpoint | `boot.metrics` |

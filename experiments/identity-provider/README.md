@@ -68,6 +68,12 @@ Medians of four rounds of 3 seconds, with the client on the same machine and the
 - Anyone can start at `/login` and come back with an invented code. Each time, the app asks the provider, and one thread waits up to 5 seconds. Run several threads, and limit `/login` and `/login/callback` in the proxy.
 - A request with the cookie is copied once in memory, also its body.
 
+### Passwords in the app
+
+[own.blood](app/own.blood) does without a provider: an operation checks the name and the password, and `login.start` begins the session. [own_tests.blood](app/own_tests.blood) tries a wrong password, a user who does not exist, a page of another site, signing in again, guessing with and without a session of another user, signing out, and a database that is away: that answers 503, because 401 would send everybody to sign in again.
+
+`hashed_password` uses Argon2id of Blood's `crypto` package with 19 MB, 2 passes and 1 lane, the smallest costs that [OWASP](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) recommends. A check took 25 to 31 ms, for an unknown user as well (4 rounds of 50 on one machine). Blood calls that package unaudited.
+
 ## Limits
 
 - Only RS256, and only tokens and keys with a key ID.

@@ -190,10 +190,36 @@ pub layer LimitedByAddress(limits: Limits, proxies: u64): http.App needs { http.
     fn handle(mut req: http.Request) -> http.Response {
         // Without a route, this runs on the thread that holds all connections, where the login must not wait.
         let caller: Option<str> = if req.route_id == http.NO_ROUTE { .None } else { try Auth.user(req.header("Authorization")) }
-        // Those without an address share one limit.
-        if caller is .None && limits.exceeded(match address(req, proxies) { .Some(ip) => network(ip), .None => "" }) is .Some(answer) { return answer }
+        if caller is .None && limits.exceeded(from_network(req, proxies)) is .Some(answer) { return answer }
         http.App.handle(mut req)
     }
+}
+
+/// Counts every request to one path by the address of the caller, also those of users who are signed in. Such as for a sign-in with a
+/// password, where a user could otherwise guess those of others without an end. `proxies` is as in `LimitedByAddress`.
+pub layer LimitedPath(path: str, limits: Limits, proxies: u64): http.App needs { http.App, std.sys.Clock } fails { http.RouteConflict } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { http.App.routes(mut b)? }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if (req.path().to_str() ?? "") == path && limits.exceeded(from_network(req, proxies)) is .Some(answer) { return answer }
+        http.App.handle(mut req)
+    }
+}
+
+/// Those without an address share one limit.
+priv fn from_network(req: http.Request, proxies: u64) -> str { match address(req, proxies) { .Some(ip) => network(ip), .None => "" } }
+
+@derive(Copy, Eq, Show)
+pub struct TooMany {}
+
+impl http.Status for TooMany {
+    fn status(_: Self) -> u16 { 429 }
+}
+
+/// Counts one request for `key` and fails if that is too much. For an operation with a limit of its own, such as on the tries for one name.
+pub fn Limits.count(limits: Limits, key: str) needs { std.sys.Clock } fails { TooMany } {
+    // A caller may have chosen the text, so its length must not count against the memory.
+    if limits.exceeded(std.enc.hex_str(std.crypto.sha256(key))) is .Some(_) { fail TooMany {} }
 }
 
 priv fn Limits.exceeded(limits: Limits, key: str) -> Option<http.Response> needs { std.sys.Clock } {

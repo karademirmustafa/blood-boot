@@ -237,6 +237,22 @@ test "a path that does not exist counts without asking who it is" {
     }
 }
 
+test "one path has a limit for everybody, also for known users" {
+    let limits = Limits.new(6, 2)?
+    defer limits.close()
+    provide { std.sys.Clock.Test, Open, Tokens(std.Redacted.new("ada=one")), Guard, LimitedPath("/", limits, 1) } {
+        let (one, two) = ("X-Forwarded-For: 1.1.1.1\r\nAuthorization: Bearer one\r\n", "X-Forwarded-For: 2.2.2.2\r\nAuthorization: Bearer one\r\n")
+        for _ in 0..2 { assert send(one) == (200, .None) }
+        assert send(one) == (429, .Some("10")) && send(two) == (200, .None)
+        assert http.call(.Get, "/other", one).status != 429
+        limits.count("ada")?
+        limits.count("ada")?
+        assert (try limits.count("ada")) is .Err(_)
+        limits.count("${"a".repeat(1000)}b")?
+        assert limits.counted.with_mutex { mut counted => counted.known.available_tokens(std.enc.hex_str(std.crypto.sha256("${"a".repeat(1000)}b")), 0) } == 1
+    }
+}
+
 test "when too many are counted, new ones share a limit" {
     let limits = Limits.sized(6, 2, 2)?
     defer limits.close()

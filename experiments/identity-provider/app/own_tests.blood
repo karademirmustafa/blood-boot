@@ -1,0 +1,63 @@
+namespace app
+
+const USERS: str = "CREATE TABLE users(name TEXT PRIMARY KEY, password TEXT NOT NULL, role TEXT NOT NULL)"
+
+fn enter(name: str, password: str, more: str = "Sec-Fetch-Site: same-origin\r\n") -> http.Response needs { http.App } {
+    http.call(.Post, "/session", "Content-Type: application/json\r\n$more", "{\"name\":\"$name\",\"password\":\"$password\"}")
+}
+
+test "the app signs in its own users and keeps them in the database" {
+    provide { std.sys.Host } {
+        provide { std.Log.Null, crypto.awslc.Sys, crypto.awslc.Live, sql.sqlite.MemoryWith(.{ migrations: [sql.Migration { version: 1, name: "sessions", up: boot.login.TABLE }, sql.Migration { version: 2, name: "users", up: USERS }] }) } {
+            let stored = boot.login.hashed_password(std.Redacted.new("correct horse"))?
+            assert stored.starts_with("$$argon2id$$v=19$$m=19456,t=2,p=1$$") && stored != boot.login.hashed_password(std.Redacted.new("correct horse"))?
+            let _ = sql"INSERT INTO users VALUES('ada', $stored, 'admin')".exec()?
+            let login = boot.login.Login.own("https://app.example")?
+            defer login.close()
+            let (addresses, names) = (boot.auth.Limits.new(1, 12)?, boot.auth.Limits.new(1, 25)?)
+            defer addresses.close()
+            defer names.close()
+            provide { boot.auth.Tokens(std.Redacted.new("robot=secret")), boot.login.Users(login), Api.Live, SignIn.Live(login, names), Own.Live, Own.Http.App, boot.auth.GuardUnlessPublic(Own.Http.contract()), boot.login.Browser(login), boot.auth.LimitedPath("/session", addresses, 1) } {
+                for (name, password) in [("ada", "correct hors"), ("ada", ""), ("bob", "correct horse")] {
+                    let refused = enter(name, password)
+                    assert refused.status == 401 && cookies(refused).is_empty()
+                }
+                // A page of somebody else must not sign its visitor in.
+                for foreign in ["Sec-Fetch-Site: cross-site\r\n", "Origin: https://evil.example\r\n"] { assert enter("ada", "correct horse", foreign).status == 403 }
+                assert enter("ada", "correct horse", "").status == 200
+
+                let entered = enter("ada", "correct horse")
+                assert entered.status == 200 && text(entered) == "{\"name\":\"ada\"}"
+                let line = cookies(entered)[0].clone()
+                for rule in ["; HttpOnly", "; Secure", "; SameSite=Lax", "; Path=/", "; Max-Age=28800"] { assert line.contains(rule) }
+                let session = "Cookie: ${kept(entered, "__Host-session")}\r\n"
+                assert text(http.call(.Get, "/api/admin", session)) == "{\"name\":\"ada\"}"
+                assert http.call(.Get, "/api/admin").status == 401
+                assert http.call(.Get, "/login", session).status == 404
+                // Signed in or not is unknown now, so the answer is not 401.
+                let _ = sql"ALTER TABLE boot_sessions RENAME TO away".exec()?
+                assert http.call(.Get, "/api/me", session).status == 503
+                let _ = sql"ALTER TABLE away RENAME TO boot_sessions".exec()?
+                assert http.call(.Get, "/api/me", session).status == 200
+                let again = "Cookie: ${kept(enter("ada", "correct horse", "${session}Sec-Fetch-Site: same-origin\r\n"), "__Host-session")}\r\n"
+                assert http.call(.Get, "/api/me", session).status == 401 && http.call(.Get, "/api/me", again).status == 200
+                // Somebody who is signed in cannot guess without an end either, and not from several addresses.
+                let counts: Vec<u64> = []
+                for address in ["1.1.1.1", "2.2.2.2"] {
+                    let refused: u64 = 0
+                    while enter("ada", "guess", "${again}X-Forwarded-For: $address\r\nSec-Fetch-Site: same-origin\r\n").status == 401 { refused += 1 }
+                    counts.push(refused)
+                }
+                assert counts[0] == 12 && counts[1] < 12
+                let _ = login.start("bob", ["user\nadmin"])?
+                assert sql"SELECT roles FROM boot_sessions WHERE name = 'bob'".scalar<str>()? == ""
+                for wrong in ["plain", "$$2b$$12$$abcdefghijklmnopqrstuv", "$$argon2id$$v=19$$m=x,t=2,p=1$$YWJjZGVmZ2g$$YWJj"] { assert (try boot.login.right_password(std.Redacted.new("plain"), .Some(wrong.clone()))) is .Err(_) }
+                let cheap = "$$argon2id$$v=19$$m=8,t=1,p=1$$c29tZXNhbHQ$$x"
+                assert !boot.login.right_password(std.Redacted.new("plain"), .Some(cheap))?
+                let left = http.call(.Post, "/logout", "${again}Sec-Fetch-Site: same-origin\r\n")
+                assert left.status == 303 && left.header("Location") == .Some("/")
+                assert http.call(.Get, "/api/me", again).status == 401
+            }
+        }
+    }
+}

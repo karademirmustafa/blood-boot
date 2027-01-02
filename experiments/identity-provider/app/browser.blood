@@ -26,6 +26,6 @@ fn browser() needs { http.Client, crypto.Crypto, std.Log, std.sys.Clock, std.sys
     defer login.close()
     provide { sql.sqlite.Open(settings.database, .{}) } {
         let _ = sql.migrate([sql.Migration { version: 1, name: "sessions", up: boot.login.TABLE }])?
-        provide { Nobody, boot.login.Users(login), Api.Live, Api.Http.App, boot.auth.Guard, boot.login.Browser(login), boot.web.Secured, boot.web.Logged, boot.web.Health } { boot.web.serve("127.0.0.1", settings.port)? }
+        provide { Nobody, boot.login.Users(login), Api.Live, Api.Http.App, boot.auth.Guard, boot.login.Browser(login), boot.login.Callback(login), boot.web.Secured, boot.web.Logged, boot.web.Health } { boot.web.serve("127.0.0.1", settings.port)? }
     }
 }
