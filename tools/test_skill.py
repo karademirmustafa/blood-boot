@@ -1,7 +1,7 @@
 """Build a template of the skill as a project of its own, the way an agent would, and send real requests.
 
 With --postgres, DATABASE_URL and TEST_DATABASE_URL name an empty database, which may be the same one.
-It also starts a PostgreSQL of its own to check encrypted connections, so it needs its programs and openssl."""
+It also starts a PostgreSQL of its own to check encrypted connections, and a PgBouncer, so it needs their programs and openssl."""
 import contextlib
 import json
 import os
@@ -18,6 +18,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+import test_pooler
 import test_tls
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -204,6 +205,7 @@ def main(compiler, template):
         check_server(project)
         if "postgres" in template.name:
             test_tls.check(project / "server")
+            test_pooler.check(project / "server")
     print(f"The skill's {template.name} and the resources added to it work as a project of their own")
 
 

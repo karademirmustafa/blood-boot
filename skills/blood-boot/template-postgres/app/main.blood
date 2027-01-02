@@ -65,15 +65,26 @@ fn migrations() -> Vec<sql.Migration> {
 @derive(Copy)
 struct SslModeIsNotSet {}
 
-fn open_database(storage: Storage) -> sql.pg.Pool needs { std.sys.Fs } fails { SslModeIsNotSet, std.sys.IoError, tls.Error, pg.Error, sql.Error } {
+fn open_database(storage: Storage) -> sql.pg.Pool needs { std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, crypto.Crypto, tls.Tls } fails { SslModeIsNotSet, std.sys.IoError, tls.Error, pg.Error, sql.Error } {
     let database = pg.Config.from_url(storage.url.expose())?
     // Without `sslmode`, the driver would accept an unencrypted connection when the server offers no other.
     if database.sslmode == .Prefer { fail SslModeIsNotSet {} }
-    let pool = sql.pg.PoolConfig.from_pg(database)
-    match storage.ca_file {
-        .Some(path) => sql.pg.Pool.open_with_roots(pool, tls.TrustStore.from_pem(std.sys.Fs.read(path)?.view_of())?)?
-        .None => sql.pg.Pool.open(pool)?
+    let roots = match storage.ca_file {
+        .Some(path) => tls.TrustStore.from_pem(std.sys.Fs.read(path)?.view_of())?
+        .None => if database.sslmode == .Disable { tls.TrustStore.new() } else { tls.TrustStore.system()? }
     }
+    let pool = sql.pg.PoolConfig.from_pg(database)
+    // A pooler can hand one server connection to several clients. A statement that one of them prepared
+    // could then run in place of another's, without an error.
+    if behind_pooler(database, roots.clone())? { pool.stmt_cache = .Off }
+    sql.pg.Pool.open_with_roots(pool, roots)?
+}
+
+/// A connection pooler reports a process ID that is not the one of the server.
+fn behind_pooler(database: pg.Config, move roots: tls.TrustStore) -> bool needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, crypto.Crypto, tls.Tls } fails { pg.Error } {
+    let server = pg.connect_with_roots(database, roots)?
+    defer server.close()
+    server.simple_query("SELECT 1 WHERE pg_backend_pid() = ${server.backend_pid()}")?[0].rows.is_empty()
 }
 
 /// Each thread runs this, and all of them share the pool.
