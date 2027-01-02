@@ -2,7 +2,7 @@
 
 An experimental backend framework for [Blood](https://github.com/anomalyco/blood), built from independent modules, that helps people and coding agents change an API with fewer mistakes and less context.
 
-**Status** · Feasibility stage. No framework binary yet.
+**Status** · Preview. [0.1.0-alpha.1](CHANGELOG.md) is the first version to build your own projects on. Names may still change before 0.1.0.
 
 ## Goals
 

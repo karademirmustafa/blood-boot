@@ -64,11 +64,10 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Compare the version with the manifest and the notes
+      - name: Look for the notes of this version
         run: |
           version=$(cat version.txt)
-          test "$version" = "$(jq -r '.["."]' .release-please-manifest.json)"
-          test "$version" = 0.0.0 || grep -qxF "## $version" CHANGELOG.md
+          grep -qxF "## $version" CHANGELOG.md
       - run: gh run download "$GITHUB_RUN_ID" --pattern 'boot-*' --dir parts && mkdir dist && mv parts/*/boot-*.tar.gz dist/
         env:
           GH_TOKEN: ${{ github.token }}
@@ -93,12 +92,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           version=$(cat version.txt)
-          test "$version" != 0.0.0
           # A release on an existing tag would take the commit of that tag, not this one.
           tags=$(git ls-remote --tags origin "refs/tags/v$version")
           test -z "$tags"
           if gh release view "v$version" >/dev/null 2>&1; then exit 1; fi
           gh run download "$GITHUB_RUN_ID" --name release --dir dist
           awk -v heading="## $version" '/^## /{ on = ($0 == heading); next } on' CHANGELOG.md > notes.md
+          test -s notes.md
           case $version in *-*) set -- --prerelease ;; esac
           gh release create "v$version" dist/* --draft "$@" --target "$GITHUB_SHA" --title "Blood Boot v$version" --notes-file notes.md

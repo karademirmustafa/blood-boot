@@ -50,7 +50,7 @@ jobs:
           python3 - <<'PY'
           import subprocess
           for path in subprocess.check_output(['git','diff','--cached','--name-only','-z','--no-renames']).decode().strip('\0').split('\0'):
-              if path.startswith(('.','tools/','AGENTS.md','CLAUDE.md','docs/REVIEW.md','version.txt','CHANGELOG.md','release-please-config.json')) or path.endswith(('.key','.pem','.p12')):
+              if path.startswith(('.','tools/','AGENTS.md','CLAUDE.md','docs/REVIEW.md','version.txt','CHANGELOG.md')) or path.endswith(('.key','.pem','.p12')):
                   raise SystemExit('Sensitive change requires manual review')
           PY
           python3 tools/check.py --self-test

@@ -47,7 +47,7 @@ Release builds: one first build, and the median of three after an edit. Our [Rus
 
 ## What this does not show
 
-- The others are mature and widely used. Blood Boot is at the feasibility stage, and Blood calls its TLS and cryptography unaudited.
+- The others are mature and widely used. Blood Boot is a preview, and Blood calls its TLS and cryptography unaudited.
 - One small API on one machine, which the app shares with the database and the load. In a real app, the queries often cost more than any of these frameworks.
 - Each language has faster and slower frameworks than the one we chose, and we know Blood Boot better than the others. If one of them can be made faster with ordinary settings, please open an issue.
 - The script compares statuses and successful answers, not response headers or error texts.

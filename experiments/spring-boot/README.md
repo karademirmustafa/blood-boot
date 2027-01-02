@@ -34,7 +34,7 @@ Median of three rounds. [results.txt](results.txt) has the ranges and the machin
 
 ## What this does not show
 
-- Spring Boot is mature, and its libraries are tested by many companies. Blood Boot is at the feasibility stage, and Blood calls its TLS and cryptography unaudited.
+- Spring Boot is mature, and its libraries are tested by many companies. Blood Boot is a preview, and Blood calls its TLS and cryptography unaudited.
 - The Spring Boot app is small and has no Spring Security, Actuator or Flyway. We did not try a GraalVM native image, which also starts quickly and needs less memory, nor WebFlux or other tuning.
 - The script compares statuses and successful answers, not response headers or error texts.
 - One small API on one machine. In a real app, the queries often cost more than either framework.
