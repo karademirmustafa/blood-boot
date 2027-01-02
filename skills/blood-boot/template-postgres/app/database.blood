@@ -26,6 +26,17 @@ fn open_database(storage: Storage) -> sql.pg.Pool needs { std.sys.Fs, std.sys.Ne
     sql.pg.Pool.open_with_roots(pool, roots)?
 }
 
+/// What PostgreSQL says about a statement that it does not understand. Only then does a message have a position in the SQL text.
+/// Others can hold input of a user.
+layer Said: boot.data.Reason needs { sql.pg.Pg } {
+    fn last() -> Option<str> {
+        match sql.pg.Pg.last_server_error() {
+            .Some(error) if error.code.starts_with("42") && error.position > 0 => .Some(error.message),
+            _ => .None,
+        }
+    }
+}
+
 /// For `/readyz`. Without `boot.data.Logged`, or an outage would fill the log.
 fn answers(pool: sql.pg.Pool) -> bool needs { std.tasks.Tasks, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, crypto.Crypto, tls.Tls } {
     provide { sql.pg.Pooled(pool) } {
