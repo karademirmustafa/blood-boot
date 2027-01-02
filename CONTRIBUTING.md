@@ -74,7 +74,7 @@ Then run the test that uses what you changed the way a user does:
 | The guide, the template or the generator | `python3 tools/test_guide.py .blood-toolchain/blood` (needs port 8080) |
 | An experiment | The command in its README |
 
-CI runs these and the PostgreSQL tests, so you do not need a database for a small change. It does not run the measurements in `experiments/build-latency` and `experiments/change-impact` or the comparison with Moskito.
+CI runs these and the PostgreSQL tests, so you do not need a database for a small change. It does not run the measurements in `experiments/build-latency` and `experiments/change-impact` or the comparisons with Moskito and with other languages.
 
 To compare the startup time of the Python tools, measure against a separate checkout of the baseline:
 

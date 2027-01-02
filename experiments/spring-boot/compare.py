@@ -22,8 +22,9 @@ ROOT = HERE.parents[1]
 ROUNDS, CLIENTS = 3, 32
 
 
-def build(compiler, work, measuring):
-    blood, spring = work / "blood", work / "spring"
+def template(compiler, work):
+    """template-postgres with the modules of this checkout."""
+    blood = work / "blood"
     shutil.copytree(ROOT / "skills/blood-boot/template-postgres", blood)
     shutil.copytree(ROOT / "packages", blood / "packages")
     for name, old, new in (("app/package.blood", r"source: \.Git \{[^}]*\}, ", ""),
@@ -31,20 +32,27 @@ def build(compiler, work, measuring):
         file = blood / name
         file.write_text(re.sub(old, new, file.read_text()))
     subprocess.run([compiler, "pkg", "lock"], cwd=blood, check=True, timeout=300)
+    return blood
+
+
+def downloads_only(blood, work):
+    """Empties the compiler's cache except for the downloads, or the first build would use what earlier ones left."""
+    packages, cache = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"), "blood/v1/pkgs"), work / "cache"
+    shutil.rmtree(cache, ignore_errors=True)
+    shutil.rmtree(blood / ".blood", ignore_errors=True)
+    (blood / "server").unlink(missing_ok=True)
+    shutil.copytree(packages, cache / "blood/v1/pkgs")
+    return {"XDG_CACHE_HOME": str(cache)}
+
+
+def build(compiler, work, measuring):
+    blood, spring = template(compiler, work), work / "spring"
     shutil.copytree(HERE, spring, ignore=shutil.ignore_patterns("target", "__pycache__"))
     blood_build, spring_build = [compiler, "build", "app.main", "-o", "server"], ["mvn", "-q", "-B", "package"]
     seconds(blood_build, blood)  # Both also download what they need.
     seconds(spring_build, spring)
     if measuring:
-        # A cache with the downloads and nothing else, or the first build would use what earlier ones left.
-        packages, cache = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"), "blood/v1/pkgs"), work / "cache"
-
-        def clean():
-            shutil.rmtree(cache, ignore_errors=True)
-            shutil.rmtree(blood / ".blood", ignore_errors=True)
-            (blood / "server").unlink()
-            shutil.copytree(packages, cache / "blood/v1/pkgs")
-        builds("Blood Boot", blood_build, clean, blood, blood / "app/main.blood", XDG_CACHE_HOME=str(cache))
+        builds("Blood Boot", blood_build, lambda: downloads_only(blood, work), blood, blood / "app/main.blood", XDG_CACHE_HOME=str(work / "cache"))
         builds("Spring Boot", spring_build, lambda: shutil.rmtree(spring / "target"), spring, spring / "src/main/java/app/Application.java")
     return blood / "server", spring
 
@@ -191,20 +199,40 @@ def load(server, seconds, script=None):
             "wrk_busy_%": (client_after - client) / seconds * 100}
 
 
-def measure(command, work, log):
+def measure(command, work, log, serve=Server, warm=15):
     sql("TRUNCATE notes RESTART IDENTITY")
-    with Server(command, log) as server:
+    with serve(command, log) as server:
         server.call("POST", "/notes", {"text": "milk"})
         result = {"start_ms": server.start_ms}
         time.sleep(2)
         result["idle_mb"] = server.memory_mb()
         result |= {f"cold_read_{key}": value for key, value in load(server, 2).items()}
-        load(server, 15)
+        load(server, warm)
         result |= {f"read_{key}": value for key, value in load(server, 5).items()}
-        load(server, 15, writes(work))
+        load(server, warm, writes(work))
         result |= {f"write_{key}": value for key, value in load(server, 5, writes(work)).items()}
         result["loaded_mb"] = server.memory_mb()
     return result
+
+
+def show(results):
+    for key in next(iter(results.values()))[0]:
+        print(f"{key:14}", *(f"{name}: {statistics.median(values):,.1f} ({min(values):,.1f} to {max(values):,.1f})"
+              for name, rounds in results.items() for values in [[round[key] for round in rounds]]), sep=" | ")
+
+
+def agree(variants, log):
+    """Sends every variant the same requests and stops if one answers differently."""
+    answers = {}
+    for name, command in variants.items():
+        sql("TRUNCATE notes RESTART IDENTITY")
+        with Server(command, log) as server:
+            answers[name] = behavior(server)
+    first = next(iter(answers.values()))
+    for name, seen in answers.items():
+        different = {what: (first[what], seen[what]) for what in first if first[what] != seen[what]}
+        assert not different, f"{name} differs: {different}"
+    print(f"{len(first)} requests get the same statuses and successful answers from all of them", flush=True)
 
 
 def main():
@@ -226,25 +254,14 @@ def main():
         with open(work / "log", "w") as log:
             if arguments.measure:
                 record(spring, work, log)
-            answers = {}
-            for name, command in variants.items():
-                sql("TRUNCATE notes RESTART IDENTITY")
-                with Server(command, log) as server:
-                    answers[name] = behavior(server)
-            first = answers["Blood Boot"]
-            for name, seen in answers.items():
-                different = {what: (first[what], seen[what]) for what in first if first[what] != seen[what]}
-                assert not different, f"{name} differs: {different}"
-            print(f"{len(first)} requests get the same statuses and successful answers from all of them", flush=True)
+            agree(variants, log)
             if not arguments.measure:
                 return
             results = {name: [] for name in variants}
             for number in range(ROUNDS):
                 for name in list(variants)[::1 if number % 2 == 0 else -1]:
                     results[name].append(measure(variants[name], work, subprocess.DEVNULL))
-            for key in results["Blood Boot"][0]:
-                print(f"{key:14}", *(f"{name}: {statistics.median(values):,.1f} ({min(values):,.1f} to {max(values):,.1f})"
-                      for name, rounds in results.items() for values in [[round[key] for round in rounds]]), sep=" | ")
+            show(results)
 
 
 if __name__ == "__main__":
