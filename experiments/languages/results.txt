@@ -113,5 +113,12 @@ Reads per second with and without the reset of the connection, two rounds:
 .NET: 22,986, 23,590 with, 29,318, 31,567 without
 Python, 4 processes: 6,473, 8,224 with, 9,760, 11,106 without
 
+Python again, five rounds, reads per second / p99 in ms:
+with the reset: 6,733 / 16.6, 6,445 / 16.6, 7,148 / 13.8, 6,164 / 13.5, 6,176 / 12.6
+without: 8,850 / 25.3, 9,362 / 20.8, 9,254 / 55.7, 7,833 / 35.1, 9,597 / 36.3
+
+Statements that PostgreSQL logged for 100 reads and for 100 writes, without the reset: 100 and 100 for each app.
+Log lines for 100 reads: Blood Boot and Node.js 200, .NET 700, plain Blood, Go, Rust and Python 100.
+
 .NET while it warms up, reads per second in each 2 seconds:
 8,236, 8,950, 13,207, 20,339, 20,157, 19,414, 18,612

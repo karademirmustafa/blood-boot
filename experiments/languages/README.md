@@ -2,7 +2,7 @@
 
 [template-postgres](../../skills/blood-boot/template-postgres) compared with a widely used framework of each language, and with [plain Blood](blood/app/main.blood) without our modules. Each app creates and reads notes, as the template did at commit 29884a4. [compare.py](compare.py) sends all of them the same 22 requests, and they must agree on every status and every successful answer. Only then does it measure. [Spring Boot](../spring-boot/README.md) has a page of its own.
 
-**Result** · Blood Boot answers the most reads per second of these frameworks, about 1.3 times as many as Node.js with 4 processes and 1.4 times as many as Rust, and uses the least CPU time. It needs 4 MB of memory, about as little as Rust. With its default of 4 threads, Rust writes faster. With 10 threads, Blood Boot does. After an edit, only Go builds clearly faster, and .NET has the fastest first build.
+**Result** · Blood Boot answers the most reads per second of these frameworks, about 1.3 times as many as Node.js with 4 processes and 1.4 times as many as Rust, and uses the least CPU time. It needs 4 MB of memory, about as little as Rust. With its default of 4 threads, Rust writes faster and Go about as fast. With 10 threads, Blood Boot writes the fastest. After an edit, only Go builds clearly faster, and .NET has the fastest first build.
 
 | | Start | Memory after load | Reads per second | Read p99 | CPU per read | Writes per second | CPU per write |
 |---|---|---|---|---|---|---|---|
@@ -42,7 +42,7 @@ Release builds: one first build, and the median of three after an edit. Our [Rus
 - One machine with 4 cores ran the app, PostgreSQL 16 and the load from `wrk` with 32 connections, as in the [Spring Boot comparison](../spring-boot/README.md#how-it-was-measured). Each round started the app anew, and every second round ran in the opposite order.
 - All of them check a token, log every request and send one prepared statement per request. Each uses up to 10 database connections, or 3 in each of 4 processes. Blood Boot and Node.js write two log lines per request, .NET one entry of seven lines, and the others one line.
 - Memory is the proportional share (PSS) of all processes of an app. The Spring Boot page counts shared libraries in full, so its number for Blood Boot is higher.
-- Where we knew an ordinary setting that is faster, we used it. The Rust app uses `tokio-postgres` instead of SQLx, and .NET its HTTP logging instead of its default request log. .NET and Python would also reset the database connection after each request. The other drivers do not, and without it both read about 30 percent faster.
+- Where we knew an ordinary setting that is faster, we used it. The Rust app uses `tokio-postgres` instead of SQLx, and .NET its HTTP logging instead of its default request log. .NET and Python would also reset the database connection after each request. The other drivers do not, so we turned it off: reads rose by about 30 percent for .NET and 40 percent for Python. In exchange, Python's slowest requests got slower. Its p99 for reads was 13 to 17 ms with the reset and 21 to 56 ms without it, and we don't know why.
 - In short tests without any request log, Rust, Go, .NET and plain Blood each read a little faster, and their order stayed the same. The short tests are at the end of [results.txt](results.txt).
 
 ## What this does not show

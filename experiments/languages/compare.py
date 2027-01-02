@@ -37,7 +37,7 @@ class Processes(shared.Server):
         return found
 
     def memory_mb(self):
-        """Proportional set size: memory that several processes share is counted once."""
+        """Proportional set size: memory that several processes share is divided among them."""
         return sum(int(Path(f"/proc/{process}/smaps_rollup").read_text().split("Pss:")[1].split()[0]) for process in self.tree()) * 1024 / 1e6
 
     def cpu_seconds(self):
