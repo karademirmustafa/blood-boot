@@ -26,7 +26,9 @@ blood toolchain install 0.0.30
 )
 ```
 
-Then start a project with `boot new my-api`, and follow [Build your first API](https://github.com/karademirmustafa/blood-boot/blob/v0.1.0-alpha.1/docs/guide/first-api.md).
+The `export` lasts until you close the terminal, so add that line to your shell profile. Blood, its cache and a first project take about 900 MB.
+
+Then start a project with `boot new my-api`, which takes about half a minute the first time, and follow [Build your first API](https://github.com/karademirmustafa/blood-boot/blob/v0.1.0-alpha.1/docs/guide/first-api.md).
 
 ### What works
 

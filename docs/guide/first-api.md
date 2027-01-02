@@ -67,7 +67,7 @@ $ curl http://127.0.0.1:8080/healthz
 ok
 ```
 
-The first terminal now shows when each request began and ended, with its route, status and duration. The `span` is the same as `X-Request-Id` in the answer.
+The first terminal now shows when each request began and ended, with its route, status and duration, except those to `/healthz`. The `span` is the same as `X-Request-Id` in the answer.
 
 Press Ctrl-C to stop the server.
 
