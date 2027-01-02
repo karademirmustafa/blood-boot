@@ -12,7 +12,15 @@ fn expect(what: str, holds: bool) fails { Refused } {
 
 fn say(line: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln(line) }
 
-fn pause(ms: i64) needs { std.tasks.Tasks } { std.tasks.sleep(std.time.millis(ms)) ?? () }
+fn pause(ms: i64) needs { std.tasks.Tasks } fails { Refused } {
+    std.tasks.sleep(std.time.millis(ms)) ?? ()
+    not_interrupted()?
+}
+
+/// After a signal, nothing new may start.
+fn not_interrupted() fails { Refused } {
+    if std.tasks.scope_cancelled() { fail Refused { reason: "Interrupted" } }
+}
 
 /// Returns what is wrong. Nothing means that the trial passed.
 fn run(name: str) -> str needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } {

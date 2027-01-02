@@ -9,15 +9,18 @@ fn environment(own: Vec<(str, str)>) -> Option<Vec<str>> needs { std.sys.Env } {
 }
 
 /// Runs a program to its end and returns everything it wrote.
-fn output(folder: str, program: str, args: Vec<str>, own: Vec<(str, str)> = []) -> std.sys.Output needs { std.sys.Env, std.sys.Process } fails { Refused } {
+fn output(folder: str, program: str, args: Vec<str>, own: Vec<(str, str)> = [], seconds: u64 = 60) -> std.sys.Output needs { std.sys.Env, std.sys.Process } fails { Refused } {
+    not_interrupted()?
     let command = std.sys.command(program)
     command.args = args.clone()
     command.cwd = folder.clone()
     command.env = environment(own)
     command.stdout = .Capture
     command.stderr = .Capture
-    command.timeout_ns = 300_000_000_000
-    std.sys.Process.run_status(command) catch { std.sys.IoError { .. } => fail Refused { reason: "`$program` could not start. Is it on the PATH?" } }
+    command.timeout_ns = seconds * 1_000_000_000
+    let done = std.sys.Process.run_status(command) catch { std.sys.IoError { .. } => fail Refused { reason: "`$program` could not start. Is it on the PATH?" } }
+    not_interrupted()?
+    done
 }
 
 fn code_of(o: std.sys.Output) -> i32 { match o.status { .Code { code } => code.to_i32(), _ => -1 } }
@@ -25,7 +28,7 @@ fn code_of(o: std.sys.Output) -> i32 { match o.status { .Code { code } => code.t
 /// Runs a program that has to work, and returns what it wrote to standard output.
 fn must(folder: str, program: str, args: Vec<str>, own: Vec<(str, str)> = []) -> str needs { std.sys.Env, std.sys.Process, std.sys.Stdio } fails { Refused } {
     say("$program ${std.text.join(args, " ")}")
-    let done = output(folder, program, args, own)?
+    let done = output(folder, program, args, own, 300)?
     if code_of(done) != 0 { fail Refused { reason: "`$program ${std.text.join(args, " ")}` ended with ${done.status}:\n${done.stdout}${done.stderr}" } }
     done.stdout
 }
@@ -69,11 +72,12 @@ fn serve(project: str, own: Vec<(str, str)>, log: std.sys.Stream, files: u64 = 0
     let server = Server { child: start(project, "sh", ["-c", "${limit}exec \"$$0\"", "$project/server"], settings, log)?, port }
     let waited = std.time.Timer.start()
     while server.get("/healthz", "") != 200 {
-        if waited.elapsed_ms() > 10_000 || !((server.child.try_wait() ?? .None) is .None) {
+        if waited.elapsed_ms() > 10_000 || std.tasks.scope_cancelled() || !((server.child.try_wait() ?? .None) is .None) {
             server.stop()
+            not_interrupted()?
             fail Refused { reason: "The server does not start" }
         }
-        pause(20)
+        std.tasks.sleep(std.time.millis(20)) ?? ()
     }
     server
 }

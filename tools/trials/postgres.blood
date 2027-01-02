@@ -7,7 +7,7 @@ fn database(name: str = "DATABASE_URL") -> str needs { std.sys.Env } fails { Ref
 fn try_wrong_addresses(project: str) needs { std.sys.Env, std.sys.Process } fails { Refused } {
     let url = database("TEST_DATABASE_URL")?
     for (wrong, error) in [("$url#x", "SearchPathIsIgnored"), (url.split("?")[0].clone(), "SslModeIsNotSet")] {
-        let refused = output(project, "blood", ["test"], [("TEST_DATABASE_URL", wrong.clone())])?
+        let refused = output(project, "blood", ["test"], [("TEST_DATABASE_URL", wrong.clone())], 300)?
         expect("the tests stop with $error, not ${refused.stdout}${refused.stderr}", code_of(refused) != 0 && "${refused.stdout}${refused.stderr}".contains(error))?
     }
 }
@@ -147,7 +147,7 @@ fn try_pooler(folder: str, project: str) needs { std.sys.Clock, std.sys.Env, std
     let waited = std.time.Timer.start()
     while !listens(port) {
         expect("PgBouncer starts", waited.elapsed_ms() < 10_000)?
-        pause(50)
+        pause(50)?
     }
     let settings: Vec<(str, str)> = [("DATABASE_URL", "postgres://${a.user}@127.0.0.1:$port/${a.rest}")]
     let first = serve(project, settings, .Inherit)?
@@ -206,7 +206,7 @@ fn Link.carry(l: Link, source: std.os.Fd, sink: std.os.Fd, age: u64, over: std.s
     let rx = std.bytes.Bytes.new()
     while !over.load(.SeqCst) && l.age.load(.SeqCst) == age && !std.tasks.scope_cancelled() {
         // Never waits in here, because a cut has to end a connection without traffic too.
-        let count = std.sys.Net.recv(source, mut rx) catch { std.sys.IoError { kind: .WouldBlock, .. } => { pause(1); continue }, _ => ?, }
+        let count = std.sys.Net.recv(source, mut rx) catch { std.sys.IoError { kind: .WouldBlock, .. } => { std.tasks.sleep(std.time.millis(1)) ?? (); continue }, _ => ?, }
         if count == 0 { return }
         if l.state.load(.SeqCst) != SILENT { std.sys.Net.send(sink, rx.view_of())? }
         rx.clear()
@@ -216,9 +216,12 @@ fn Link.carry(l: Link, source: std.os.Fd, sink: std.os.Fd, age: u64, over: std.s
 /// The milliseconds until /readyz answers `status`.
 fn Server.ready(s: Server, status: u64) -> u64 needs { std.sys.Clock, std.sys.Net, std.tasks.Tasks } fails { Refused } {
     let waited = std.time.Timer.start()
-    while s.get("/readyz", "") != status {
+    while true {
+        let seen = s.get("/readyz", "")
+        if seen == status { break }
+        expect("/readyz always answers", seen != 0)?
         expect("/readyz answers $status within 15 seconds", waited.elapsed_ms() < 15_000)?
-        pause(20)
+        pause(20)?
     }
     waited.elapsed_ms()
 }
@@ -234,7 +237,7 @@ fn try_ready(project: str) needs { std.sys.Clock, std.sys.Env, std.sys.Net, std.
         // Each one carries a connection at a time. The app opens fewer.
         let links = fork { std.tasks.parallel_for(32) { _ => link.pass(listener) } }
         defer { links.cancel() }
-        let server = serve(project, [("DATABASE_URL", through), ("STOP_DELAY", "3")], .Null)?
+        let server = serve(project, [("DATABASE_URL", through), ("STOP_DELAY", "3")], .Inherit)?
         defer { server.stop() }
         let times: Vec<u64> = [server.ready(200)?]
         for (state, status) in [(DOWN, 503u64), (UP, 200), (SILENT, 503), (UP, 200)] {
@@ -250,7 +253,7 @@ fn try_ready(project: str) needs { std.sys.Clock, std.sys.Env, std.sys.Net, std.
         expect("the server waits for STOP_DELAY", stopping.elapsed_ms() > 2_500 && stopping.elapsed_ms() < 5_000)?
         say("Milliseconds until /readyz showed the start, cut, back, silent, back and stop: $times")
     }
-    let server = serve(project, [("STOP_DELAY", "60")], .Null)?
+    let server = serve(project, [("STOP_DELAY", "60")], .Inherit)?
     defer { server.stop() }
     let _ = server.ready(200)?
     signal(server.child)

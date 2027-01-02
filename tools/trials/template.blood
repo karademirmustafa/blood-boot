@@ -124,7 +124,7 @@ fn Trial.waiting(t: Trial, project: str) needs { std.sys.Env, std.sys.Fs, std.sy
             let _ = other.read_stdout_within(mut std.bytes.Bytes.new(), 10_000_000_000)?
             let waiting = start(project, server, ["migrate"], [], .Inherit)?
             defer { (move waiting).abort() }
-            pause(7000)
+            pause(7000)?
             expect("migrate waits", waiting.try_wait()? is .None)?
             other.write_all(std.bytes.of_str("ROLLBACK;\n").view_of())?
             ends_well("The waiting migration", mut waiting, 30)?
@@ -257,12 +257,12 @@ fn try_limits(project: str) needs { std.sys.Clock, std.sys.Env, std.sys.Net, std
         while server.get("/healthz", "") != 0 {
             tries += 1
             expect("too many connections block the server", tries < 10)?
-            pause(200)
+            pause(200)?
         }
     }
     let waited = std.time.Timer.start()
     while server.get("/healthz", "") != 200 {
         expect("the server recovers", waited.elapsed_ms() < 10_000)?
-        pause(100)
+        pause(100)?
     }
 }
