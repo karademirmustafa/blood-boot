@@ -33,11 +33,11 @@ impl http.Status for Invalid {
     fn status(_: Self) -> u16 { 422 }
 }
 
-/// `value` without surrounding spaces, from 1 to `max` characters.
+/// `value` without surrounding spaces, from 1 to `max` characters. A zero character is refused, because PostgreSQL cannot store it.
 pub fn text(value: str, max: u64) -> str fails { Invalid } {
     let trimmed = value.trim()
     let length: u64 = 0
     for _ in trimmed.chars() { length += 1 }
-    if length == 0 || length > max { fail Invalid.Text }
+    if length == 0 || length > max || trimmed.contains("\0") { fail Invalid.Text }
     trimmed
 }
