@@ -3,8 +3,11 @@ namespace boot.settings
 
 /// The settings called `names`. An environment variable wins over `settings.<APP_ENV>.toml`, and that one over `settings.toml`. Both
 /// files are looked for in the current folder and use the same names, such as `PORT = 8080`. Without `APP_ENV`, only the second is read.
+/// Secrets stay out of both, because they belong into Git. `API_TOKENS_FILE=/run/secrets/tokens` reads `API_TOKENS` from that file, as
+/// Docker and Kubernetes provide it, without the line break at its end. This works for every name. On your own machine, a file `.env`
+/// that Git ignores can hold them as `API_TOKENS=ada=secret`. It wins over the other files, and an environment variable over it.
 /// An empty variable counts as set. One that is not in `names` is ignored, so list every setting of the app.
-/// Fails if a file has another name, which is usually a typing mistake, and if the file for `APP_ENV` is missing. Writes each problem to
+/// Fails if a TOML file has another name, which is usually a typing mistake, and if the file for `APP_ENV` is missing. Writes each problem to
 /// standard error, without the value, because `main` itself only shows the name of a failure.
 pub fn read(names: [str]) -> config.Snapshot needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { config.Error } {
     told(try merged(names))?
@@ -35,7 +38,11 @@ priv fn merged(names: [str]) -> config.Snapshot needs { std.sys.Env, std.sys.Fs 
         loader = loader.with_toml_file(path, path == "settings.toml")
         check_names(path, names, mut problems)
     }
-    let found = try loader.with_env_keys(names).finish()
+    loader = loader.with_dotenv_file(".env", true).with_env_keys(names)
+    for name in names {
+        if secret_file(name, names, mut problems) is .Some(found) { loader = loader.with_snapshot(move found) }
+    }
+    let found = try loader.finish()
     let settings = match move found {
         .Ok(settings) => settings,
         .Err(error) => {
@@ -45,6 +52,27 @@ priv fn merged(names: [str]) -> config.Snapshot needs { std.sys.Env, std.sys.Fs 
     }
     if !problems.is_empty() { fail problems }
     settings
+}
+
+/// The setting from the file that `<name>_FILE` names.
+priv fn secret_file(name: str, names: [str], mut problems: config.Error) -> Option<config.Snapshot> needs { std.sys.Env, std.sys.Fs } {
+    let variable = "${name}_FILE"
+    // Such as `DATABASE_CA_FILE` next to a setting `DATABASE_CA`.
+    if names.any(|known| known == variable) { return .None }
+    let path = std.sys.Env.var_non_empty(variable)?
+    let content: Option<str> = try std.sys.Fs.read_text(path)
+    // Without the path, because someone may have put the secret itself there.
+    let problem = if std.sys.Env.var(name) is .Some(_) {
+        "set either $name or $variable, not both"
+    } else if content is .Some(text) {
+        let value = text.strip_suffix("\r\n") ?? text.strip_suffix("\n") ?? text.clone()
+        if !value.is_empty() { return .Some(config.Snapshot.from_pairs([(name.clone(), value)], path)) }
+        "the file is empty"
+    } else {
+        "cannot read the file"
+    }
+    problems.push(config.Issue { key: variable.clone(), kind: .InvalidValue, message: problem, origin: .Some(config.Origin.env(variable)), secret: false })
+    .None
 }
 
 priv fn check_names(path: str, names: [str], mut problems: config.Error) needs { std.sys.Fs } {
@@ -72,7 +100,8 @@ pub fn sources(settings: config.Snapshot, names: [str]) -> str {
         let source = match settings.origin(name) {
             .None => "not set",
             .Some(.Env { .. }) => "environment",
-            .Some(.File { label, location, .. }) => match location { .Some(at) => "$label, line ${at.line()}", .None => label.clone() },
+            .Some(.Inline { label, .. }) => label.clone(),
+            .Some(.File { label, location, .. } | .DotEnv { label, location, .. }) => match location { .Some(at) => "$label, line ${at.line()}", .None => label.clone() },
             .Some(other) => "$other",
         }
         lines.push("$name: $source\n")

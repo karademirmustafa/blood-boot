@@ -50,3 +50,48 @@ test "a mistake stops the start, and the message names it without a value" {
         }
     }
 }
+
+test "a secret comes from the file that a variable names, or from .env" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture } {
+        std.sys.write_text(".env", "TOKENS=ada=local\nPORT=1\nOTHER=ignored\n")?
+        std.sys.write_text("settings.toml", "PORT = 2\n")?
+        let local = read(NAMES)?
+        let app = decode<App>(local)?
+        assert app.tokens.eq_str("ada=local") && app.port == 1
+        assert sources(local, ["TOKENS"]) == "TOKENS: .env, line 1\n"
+
+        std.sys.Env.Test.set("TOKENS_FILE", "tokens")
+        std.sys.write_text("tokens", "ada=mounted\r\n")?
+        let mounted = read(NAMES)?
+        assert decode<App>(mounted)?.tokens.eq_str("ada=mounted")
+        assert sources(mounted, ["TOKENS"]) == "TOKENS: tokens\n"
+    }
+}
+
+test "an unusable secret stops the start, and the message never shows it" {
+    for (direct, content, problem) in [
+        ("ada=secret", "ada=secret", "set either TOKENS or TOKENS_FILE, not both"),
+        ("", "\n", "the file is empty"),
+        ("", "", "cannot read the file"),
+    ] {
+        provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture } {
+            if !direct.is_empty() { std.sys.Env.Test.set("TOKENS", direct) }
+            std.sys.Env.Test.set("TOKENS_FILE", "tokens")
+            if !content.is_empty() { std.sys.write_text("tokens", content)? }
+            assert (try read(NAMES)) is .Err(_)
+            let shown = std.sys.Stdio.Capture.stderr_text()?
+            assert shown.contains(problem) && !shown.contains("secret")
+        }
+    }
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture } {
+        std.sys.Env.Test.set("TOKENS_FILE", "ada=secret")
+        assert (try read(NAMES)) is .Err(_)
+        assert !std.sys.Stdio.Capture.stderr_text()?.contains("secret")
+    }
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture } {
+        std.sys.write_text(".env", "TOKENS=\"ada=secret\n")?
+        assert (try read(NAMES)) is .Err(_)
+        let shown = std.sys.Stdio.Capture.stderr_text()?
+        assert shown.contains(".env") && !shown.contains("secret")
+    }
+}
