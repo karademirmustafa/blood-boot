@@ -49,6 +49,15 @@ Lock {
       path: "pkg/metrics"
     }
     LockedDep {
+      name: "ratelimit"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.30"
+      commit: "c28f09053cb2fdabfd3bd6ee6aa8222ad3614309"
+      hash: "blake3:c7245df074b876eb7d4d7f72031e76a6a36de77af8a0882eea7843ad93dc048f"
+      path: "pkg/ratelimit"
+    }
+    LockedDep {
       name: "schedule"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"

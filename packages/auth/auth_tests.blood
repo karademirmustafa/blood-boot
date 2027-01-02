@@ -32,3 +32,49 @@ test "the guard refuses a request without a token" {
         assert answer.header("WWW-Authenticate") == .Some("Bearer")
     }
 }
+
+/// The status and `Retry-After`.
+fn send(header: str) -> (u16, Option<str>) needs { http.App } {
+    let answer = http.call(.Get, "/", header)
+    (answer.status, answer.header("Retry-After"))
+}
+
+test "each user has a limit of their own, and waiting restores it" {
+    let (ada, grace) = ("Authorization: Bearer one\r\n", "Authorization: Bearer two\r\n")
+    let limits = Limits.new(6, 2)?
+    defer limits.close()
+    provide { std.sys.Clock.Test, Open, Tokens(std.Redacted.new("ada=one,grace=two")), Limited(limits), Guard } {
+        for _ in 0..2 { assert send(ada) == (200, .None) }
+        assert send(ada) == (429, .Some("10"))
+        assert send(grace) == (200, .None)
+        // Without a known token, the login answers and nothing is counted.
+        for _ in 0..3 { assert send("Authorization: Bearer wrong\r\n") == (401, .None) }
+        std.sys.Clock.Test.advance(std.time.millis(9500))
+        assert send(ada) == (429, .Some("1"))
+        std.sys.Clock.Test.advance(std.time.millis(500))
+        assert send(ada) == (200, .None)
+        assert send(ada) == (429, .Some("10"))
+    }
+}
+
+test "two instances count on their own" {
+    let ada = "Authorization: Bearer one\r\n"
+    provide { std.sys.Clock.Test, Open, Tokens(std.Redacted.new("ada=one")) } {
+        for _ in 0..2 {
+            let limits = Limits.new(1, 1)?
+            defer limits.close()
+            provide { Limited(limits) } {
+                assert send(ada) == (200, .None)
+                assert send(ada) == (429, .Some("60"))
+            }
+        }
+    }
+}
+
+test "a limit that refuses everything is refused" {
+    let refused = 0u64
+    for per_minute in [0u64, 1u64] {
+        match try Limits.new(per_minute, 1 - per_minute) { .Ok(limits) => limits.close(), .Err(_) => refused += 1 }
+    }
+    assert refused == 2
+}
