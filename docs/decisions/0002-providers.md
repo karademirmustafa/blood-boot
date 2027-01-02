@@ -16,7 +16,8 @@ An app codes against one interface for each area. It installs only the provider 
 |---|---|---|
 | Relational data | `sql.Db` from Blood | `sql.sqlite` and `sql.pg` from Blood today. MySQL (BB-093) and SQL Server (BB-097) later. |
 | Who is calling | `boot.auth.Auth` | `boot.auth.Tokens` and `boot.auth.Provider` today. They still share one package, so `Tokens` also brings `jwt`. BB-099 splits them. |
-| Cache, messages, files, search | To be defined with the first provider of each | Later |
+| Cache | `boot.cache.Store` | `boot.cache.Memory` in the core, and `boot.redis` as a package of its own |
+| Messages, files, search | To be defined with the first provider of each | Later |
 
 - A provider is a Blood layer for the interface. `main` names it in one place, and no handler knows which one it is.
 - A provider that brings a dependency of its own is a package of its own. `boot.data` depends on `sql` and on no database.

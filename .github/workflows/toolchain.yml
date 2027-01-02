@@ -1,24 +1,6 @@
 name: Blood experiments
 on:
   pull_request:
-    paths:
-      - .github/workflows/toolchain.yml
-      - cli/**
-      - experiments/**
-      - docs/guide/**
-      - packages/**
-      - skills/**
-      - tools/embed.blood
-      - tools/migrate_tests.blood
-      - tools/release.sh
-      - tools/project.py
-      - version.txt
-      - workspace.blood
-      - package.lock
-      - tools/toolchain.json
-      - tools/install-blood.sh
-      - tools/checks/**
-      - tools/trials/**
   push:
     branches: [main]
     paths:
@@ -27,6 +9,7 @@ on:
       - experiments/**
       - docs/guide/**
       - packages/**
+      - providers/**
       - skills/**
       - tools/embed.blood
       - tools/migrate_tests.blood
@@ -46,15 +29,40 @@ concurrency:
 permissions:
   contents: read
 jobs:
+  # `linux` is required on every pull request, so this workflow always runs and decides here what to skip.
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      product: ${{ steps.paths.outputs.product }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Compare with the paths above
+        id: paths
+        run: |
+          mapfile -t paths < <(sed -n '/^    paths:/,/^  workflow_dispatch:/s/^      - /:(glob)/p' .github/workflows/toolchain.yml)
+          test "${#paths[@]}" -gt 0
+          product=true
+          # A pull request into another branch can move to main later, and would keep the result without a new run.
+          if [ "$GITHUB_BASE_REF" = main ]; then
+            # The first parent of the merge commit is main.
+            changed=$(git diff --name-only HEAD^1 HEAD -- "${paths[@]}")
+            test -n "$changed" || product=false
+          fi
+          echo "product=$product" | tee -a "$GITHUB_OUTPUT"
   verify:
+    needs: changes
+    if: needs.changes.outputs.product == 'true'
     strategy:
       fail-fast: false
       matrix:
-        # Pull requests also run on macOS. Its runners can take long to start, so main does not repeat it.
-        os: ${{ fromJSON(github.event_name == 'push' && '["ubuntu-24.04", "ubuntu-24.04-arm"]' || '["ubuntu-24.04", "ubuntu-24.04-arm", "macos-15"]') }}
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
-    steps:
+    steps: &verify
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
@@ -81,7 +89,8 @@ jobs:
             alone="$(mktemp -d)"
             mkdir "$alone/packages"
             cp -R "${module%/}" "$alone/packages/"
-            cp workspace.blood "$alone/"
+            # Without `boot.redis`, which names `tls` itself, `http` needs a grant for it.
+            awk '1; /"schedule"/ { sub("schedule", "tls"); sub("Clock", "Fs"); print }' workspace.blood > "$alone/workspace.blood"
             # Blood refuses a grant for a package that is not there.
             grep -q '"http"' "$module/package.blood" || sed -i.bak '/\["http"/d' "$alone/workspace.blood"
             (cd "$alone" && "$blood" pkg lock && "$blood" check && "$blood" test) || exit 1
@@ -94,13 +103,15 @@ jobs:
       - run: python3 experiments/openapi/verify.py .blood-toolchain/blood
   # Apart from `verify`, so that both end within their limit on macOS.
   projects:
+    needs: changes
+    if: needs.changes.outputs.product == 'true'
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(github.event_name == 'push' && '["ubuntu-24.04", "ubuntu-24.04-arm"]' || '["ubuntu-24.04", "ubuntu-24.04-arm", "macos-15"]') }}
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
-    steps:
+    steps: &projects
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
@@ -110,6 +121,8 @@ jobs:
       - run: PATH="$PWD/.blood-toolchain:$PATH" && cd tools/trials && blood run -- sqlite
       - run: PATH="$PWD/.blood-toolchain:$PATH" && cd tools/trials && blood run -- guide
   container:
+    needs: changes
+    if: needs.changes.outputs.product == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -123,6 +136,8 @@ jobs:
       - run: docker build -f experiments/addresses/Dockerfile -t customers .
       - run: python3 experiments/addresses/container.py customers
   telemetry:
+    needs: changes
+    if: needs.changes.outputs.product == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -136,6 +151,8 @@ jobs:
           docker cp otelcol:/otelcol otelcol
       - run: python3 experiments/telemetry/verify.py .blood-toolchain/blood ./otelcol
   kubernetes:
+    needs: changes
+    if: needs.changes.outputs.product == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -150,6 +167,8 @@ jobs:
       - run: go install sigs.k8s.io/kind@v0.33.0
       - run: PATH="$(go env GOPATH)/bin:$PATH" python3 experiments/kubernetes/verify.py .blood-toolchain/blood
   postgres:
+    needs: changes
+    if: needs.changes.outputs.product == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -162,11 +181,18 @@ jobs:
         env: { POSTGRES_USER: boot, POSTGRES_PASSWORD: local-test, POSTGRES_DB: demo }
         ports: ["5432:5432"]
         options: --health-cmd "pg_isready -U boot -d demo" --health-interval 2s --health-retries 15
+      redis:
+        image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+        ports: ["6379:6379"]
+        options: --health-cmd "redis-cli ping" --health-interval 2s --health-retries 15
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
       - run: sh tools/install-blood.sh .blood-toolchain
+      - run: .blood-toolchain/blood test providers/redis
+        env:
+          REDIS_URL: redis://127.0.0.1:6379/0
       - run: python3 experiments/postgres/verify.py .blood-toolchain/blood
         env:
           DATABASE_URL: postgres://boot:local-test@127.0.0.1:5432/demo?sslmode=disable
@@ -193,3 +219,34 @@ jobs:
           SERVER: postgres://boot:local-test@127.0.0.1:5432
           DATABASE_URL: postgres://boot:local-test@127.0.0.1:5432/skill?sslmode=disable
           TEST_DATABASE_URL: postgres://boot:local-test@127.0.0.1:5432/skill?sslmode=disable
+  # Apart from Linux, because these runners can take long to start. Main does not repeat them.
+  verify-macos:
+    needs: changes
+    if: github.event_name != 'push' && needs.changes.outputs.product == 'true'
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps: *verify
+  projects-macos:
+    needs: changes
+    if: github.event_name != 'push' && needs.changes.outputs.product == 'true'
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps: *projects
+  # The ruleset of `main` requires this name. Add every new Linux job to `needs`.
+  linux:
+    needs: [changes, verify, projects, container, telemetry, kubernetes, postgres]
+    # Without it, a failed or cancelled job would skip this one, and GitHub takes skipped for passed.
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - env:
+          CHANGES: ${{ needs.changes.result }}
+          PRODUCT: ${{ needs.changes.outputs.product }}
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "product=$PRODUCT: $RESULTS"
+          test "$CHANGES" = success
+          test "$PRODUCT" = false && exit
+          test "$PRODUCT" = true
+          for result in $RESULTS; do test "$result" = success; done

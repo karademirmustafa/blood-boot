@@ -1,0 +1,217 @@
+namespace boot.redis
+
+@derive(Copy, Eq, std.Json)
+struct Price { cents: i64 }
+
+@derive(Copy, Eq)
+struct Gone {}
+
+/// Stands for a database. Its price rises with every query.
+fn price(asked: std.sync.Atomic<i64>) -> i64 needs { boot.cache.Store } {
+    match boot.cache.cached<Price, Gone>("price/1", || .Ok(Price { cents: asked.fetch_add(1, .Relaxed) + 1 })) {
+        .Ok(found) => found.cents,
+        .Err(_) => 0,
+    }
+}
+
+/// A name for each run, so that an earlier one is not in the way.
+fn open(name: str, seconds: u64) -> Redis needs { std.sys.Env, std.test.Asserts } fails { redis.Error } {
+    let url = std.sys.Env.var("REDIS_URL")
+    if url is .None { std.test.skip("needs REDIS_URL") }
+    Redis.open(url ?? "", name, seconds)?
+}
+
+fn unique(name: str) -> str needs { std.sys.Clock } { "test-$name-${std.sys.Clock.now()}" }
+
+fn read(store: Redis, asked: std.sync.Atomic<i64>) -> i64 needs { std.Log, std.sys.Clock, std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, tls.Tls } {
+    provide { Redis.Live(store) } { price(asked) }
+}
+
+fn read_near(store: Redis, memory: boot.cache.Memory, asked: std.sync.Atomic<i64>) -> i64 needs { std.Log, std.sys.Clock, std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, tls.Tls } {
+    provide { Redis.Near(store, memory) } { price(asked) }
+}
+
+fn forget(store: Redis) needs { std.Log, std.sys.Clock, std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, tls.Tls } {
+    provide { Redis.Live(store) } { boot.cache.forget("price/1") }
+}
+
+test "instances share a value until one forgets it" {
+    provide { std.sys.Host, std.Log.Null, tls.Disabled } {
+        let name = unique("share")
+        let (one, two) = (open(name, 60)?, open(name, 60)?)
+        defer one.close()
+        defer two.close()
+        let asked = std.sync.Atomic.new<i64>(0)
+        assert read(one, asked) == 1 && read(two, asked) == 1
+        forget(one)
+        assert read(two, asked) == 2 && read(one, asked) == 2
+        assert one.hits.get() + two.hits.get() == 2 && one.misses.get() + two.misses.get() == 2
+    }
+}
+
+test "a value is kept only for its time" {
+    provide { std.sys.Host, std.Log.Null, tls.Disabled } {
+        let store = open(unique("time"), 60)?
+        defer store.close()
+        assert read(store, std.sync.Atomic.new<i64>(0)) == 1
+        let .Int(left) = store.answer(["PTTL", "${store.name}:price/1"])? else { fail Gone {} }
+        assert left > 50_000 && left <= 60_000
+    }
+}
+
+/// A write in another instance while the old value is being read.
+fn overtaken(store: Redis, other: Redis) needs { std.Log, std.sys.Clock, std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, tls.Tls } {
+    provide { Redis.Live(store) } {
+        let old = boot.cache.cached<Price, Gone>("price/1", || { forget(other); .Ok(Price { cents: 100 }) })
+        assert old == .Ok(Price { cents: 100 })
+    }
+}
+
+test "a value read before a write is not kept after it" {
+    provide { std.sys.Host, std.Log.Null, tls.Disabled } {
+        let name = unique("overtaken")
+        let (one, two) = (open(name, 60)?, open(name, 60)?)
+        defer one.close()
+        defer two.close()
+        let asked = std.sync.Atomic.new<i64>(0)
+        // Without a mark from before, and with one.
+        for _ in 0..2 { overtaken(one, two) }
+        assert read(two, asked) == 1 && read(one, asked) == 1
+    }
+}
+
+/// Waits up to two seconds.
+fn soon(fine: || -> bool) -> bool needs { std.sys.Clock } {
+    for _ in 0..200 {
+        if fine() { return true }
+        std.time.sleep(std.time.millis(10))
+    }
+    false
+}
+
+fn hears(one: Redis, two: Redis, memory: boot.cache.Memory, asked: std.sync.Atomic<i64>) needs { std.Log, std.sys.Clock, std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Signals, std.sys.TlsRoots, std.tasks.Tasks, tls.Tls } fails { std.sys.IoError, redis.Error } {
+    listening(two, memory, || {
+        assert soon(|| two.era.load(.Acquire) == 1)
+        assert read_near(two, memory, asked) == 1 && read_near(two, memory, asked) == 1
+        assert two.hits.get() == 0 && memory.hits.get() == 1
+        forget(one)
+        assert soon(|| read_near(two, memory, asked) == 2)
+        // Changed behind its back, as if the message was lost together with the connection.
+        let _ = one.answer(["SET", "${one.name}:price/1", "{\"cents\":50}"])?
+        assert read_near(two, memory, asked) == 2
+        let _ = one.answer(["CLIENT", "KILL", "TYPE", "pubsub"])?
+        assert soon(|| read_near(two, memory, asked) == 50)
+    })?
+}
+
+test "the memory in front drops what another instance forgets" {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, tls.Disabled } {
+        let name = unique("near")
+        let (one, two, memory) = (open(name, 60)?, open(name, 60)?, boot.cache.Memory.new(100000, 60)?)
+        defer one.close()
+        defer two.close()
+        defer memory.close()
+        hears(one, two, memory, std.sync.Atomic.new<i64>(0))?
+    }
+}
+
+test "a connection that Redis closed is replaced" {
+    provide { std.sys.Host, std.Log.Null, tls.Disabled } {
+        let name = unique("closed")
+        let (one, two) = (open(name, 60)?, open(name, 60)?)
+        defer one.close()
+        defer two.close()
+        let asked = std.sync.Atomic.new<i64>(0)
+        assert read(one, asked) == 1
+        let .Int(id) = one.answer(["CLIENT", "ID"])? else { fail Gone {} }
+        let _ = two.answer(["CLIENT", "KILL", "ID", "$id"])?
+        assert read(one, asked) == 1 && one.failures.get() == 0
+    }
+}
+
+fn together(store: Redis, asked: std.sync.Atomic<i64>) needs { std.Log, std.sys.Clock, std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.tasks.Tasks, tls.Tls } {
+    scope {
+        let jobs: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
+        for _ in 0..8 { jobs.push(fork { let _ = read(store, asked) }) }
+        for job in move jobs { job.join_ok() }
+    }
+}
+
+test "only one thread waits for a Redis that does not answer" {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, tls.Disabled } {
+        let silent = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 64 })?
+        defer std.sys.Net.close_quiet(move silent)
+        let store = Redis.open("redis://127.0.0.1:${std.sys.Net.local_port(silent)?}/0", "silent", 60)?
+        defer store.close()
+        let asked = std.sync.Atomic.new<i64>(0)
+        // It failed before, and the pause is over.
+        store.failed.store(1, .Relaxed)
+        together(store, asked)
+        assert asked.load(.Relaxed) == 8 && store.failures.get() == 1
+    }
+}
+
+test "what could not be forgotten is forgotten before Redis is used again" {
+    provide { std.sys.Host, std.Log.Null, tls.Disabled } {
+        let name = unique("owed")
+        let (one, two) = (open(name, 60)?, open(name, 60)?)
+        defer one.close()
+        defer two.close()
+        let asked = std.sync.Atomic.new<i64>(0)
+        assert read(one, asked) == 1
+        let .Int(id) = one.answer(["CLIENT", "ID"])? else { fail Gone {} }
+        let _ = two.answer(["CLIENT", "KILL", "ID", "$id"])?
+        let port = one.config.port
+        one.config.port = 1
+        forget(one)
+        assert one.failures.get() == 1 && read(one, asked) == 2
+        // Redis kept the old value.
+        assert read(two, asked) == 1
+        one.config.port = port
+        one.failed.store(1, .Relaxed)
+        assert read(one, asked) == 3 && read(two, asked) == 3
+    }
+}
+
+fn deaf(store: Redis, memory: boot.cache.Memory) needs { std.Log, std.sys.Clock, std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Signals, std.sys.TlsRoots, std.tasks.Tasks, tls.Tls } fails { std.sys.IoError } {
+    listening(store, memory, || { assert soon(|| store.failures.get() > 1) })?
+}
+
+test "a listener that Redis refuses is counted" {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, tls.Disabled } {
+        let (store, memory) = (open(unique("deaf"), 60)?, boot.cache.Memory.new(100000, 60)?)
+        defer store.close()
+        defer memory.close()
+        let _ = store.answer(["ACL", "SETUSER", "deaf", "on", ">deaf", "allkeys", "allchannels", "+@all", "-subscribe"])?
+        store.config.username = "deaf"
+        store.config.password = "deaf"
+        deaf(store, memory)?
+        store.config.username = ""
+        store.config.password = ""
+        let _ = store.answer(["ACL", "DELUSER", "deaf"])?
+    }
+}
+
+test "without Redis every lookup loads" {
+    provide { std.sys.Host, std.Log.Null, tls.Disabled } {
+        let store = Redis.open("redis://127.0.0.1:1/0", "none", 60)?
+        defer store.close()
+        let asked = std.sync.Atomic.new<i64>(0)
+        for i in 1..4 { assert read(store, asked) == i.to_i64() }
+        forget(store)
+        // The write did not wait for Redis either.
+        assert store.failures.get() == 1 && store.hits.get() == 0
+    }
+}
+
+test "Redis is used again after it failed" {
+    provide { std.sys.Host, std.Log.Null, tls.Disabled } {
+        let store = open(unique("back"), 60)?
+        defer store.close()
+        let asked = std.sync.Atomic.new<i64>(0)
+        store.failed.store(std.sys.Clock.now(), .Relaxed)
+        assert read(store, asked) == 1 && read(store, asked) == 2
+        store.failed.store(std.sys.Clock.now() - PAUSE_NS, .Relaxed)
+        assert read(store, asked) == 3 && read(store, asked) == 3 && store.failed.load(.Relaxed) == 0
+    }
+}
