@@ -1,4 +1,4 @@
-// Creates and reads notes like template-postgres, with ASP.NET Core and Npgsql: notes that belong to the caller.
+// Creates and reads notes like template-postgres, with ASP.NET Core and Npgsql.
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Encodings.Web;
