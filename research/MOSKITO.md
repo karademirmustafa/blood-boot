@@ -10,7 +10,7 @@ Reviewed on 2027-01-02. [Moskito](https://github.com/DarthBenro008/moskito/tree/
 | Resource with table, routes and test from one command | Yes, each row belongs to its caller | Yes, without owners |
 | Links between resources | Yes | Yes, and a route that returns the linked row |
 | Lists | 100 rows, next page, filter by the first link | 100 rows, next page, filter by most fields |
-| Optional, unique and limited fields in the generator | No, BB-055 | Yes |
+| Optional, unique and limited fields in the generator | Yes | Yes |
 | Add a field to an existing resource | No, BB-056 | Yes |
 | Every wrong field named in one answer | Yes | Not found |
 | **Check a change** | | |
@@ -34,12 +34,12 @@ Reviewed on 2027-01-02. [Moskito](https://github.com/DarthBenro008/moskito/tree/
 | [Required column without downtime](../experiments/schema-change/README.md) | Tested | Not found |
 | Encrypted PostgreSQL connections, connection pooler | Tested | Not found |
 | **Secure** | | |
-| Every route needs a token | Yes, in every new project. Single routes cannot be public, BB-070. | Once `Guard` is added. Single routes can be public. |
+| Every route needs a token | Yes, in every new project. Single routes can be public. | Once `Guard` is added. Single routes can be public. |
 | Tokens of an identity provider (OIDC, RS256) | Yes | Planned (OAuth) |
 | Limit of requests per user | Yes, per instance | Planned |
 | Roles | Yes, from a setting or the token of an identity provider | Planned. An example checks an admin flag by hand. |
 | CORS, request IDs, request log | Yes | Yes |
-| Security headers | No, BB-061 | Yes |
+| Security headers | Yes | Yes |
 | **Run it** | | |
 | Several threads, clean stop | Yes | Yes |
 | Refuse requests with 503 when too many wait | No, BB-073 | Yes |

@@ -26,7 +26,7 @@ NO_WORKERS = ("serve(port, .{})", "serve(port, .{ workers: 0 })")
 NO_LOG = ("Options { .{} }", "Options { .{ log_requests: false } }")
 # The same apps with other settings, only for the measurement.
 VARIANTS = {
-    "boot-logged": [  # Like the template of the skill.
+    "boot-logged": [  # Like the template of the skill when this was measured, without `boot.web.Secured`.
         ("std.Log.Null, boot.auth.Tokens", "boot.auth.Tokens"),
         (f"provide {{ {OPEN} }}", f"provide {{ std.Log.Null, log.Stderr(.{{}}), {OPEN}, boot.data.Logged }}"),
         ("boot.auth.Guard, boot.web.Health", "boot.auth.Guard, boot.web.Cors([]), boot.web.Logged, boot.web.Health"),

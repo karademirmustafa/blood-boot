@@ -29,7 +29,9 @@ Reviewed on 2027-01-02. The goal is to offer what comparable frameworks offer, e
 | `micrometer-metrics`, `prometheus` endpoint | `boot.metrics` |
 | `opentelemetry` | `boot.otel`, [tested](../experiments/telemetry/README.md) with the collector |
 | `mappings` endpoint | `boot.describe`, as JSON and OpenAPI |
-| CORS, request log | `boot.web.Cors` and `boot.web.Logged` |
+| Public routes beside protected ones (Spring Security, ASP.NET Core) | `public: true` in the declaration, with `boot.auth.GuardUnlessPublic` |
+| Readiness that checks the database (`health`, ASP.NET Core), and a stop that waits for the load balancer | `boot.web.serve_checked` and `Ready`, in the PostgreSQL template |
+| CORS, security headers, request log | `boot.web.Cors`, `boot.web.Secured` and `boot.web.Logged` |
 | Roles (Spring Security, Django) | `boot.auth.user_with_role`, from a setting or the token of an identity provider. The generator writes tables that all read and one role changes. |
 | Limit of requests per user (Quarkus, Laravel, ASP.NET Core) | `boot.auth.Limited`, per instance |
 | `test` | Blood's tests call the app without a socket, each on an empty database |
@@ -41,16 +43,13 @@ Reviewed on 2027-01-02. The goal is to offer what comparable frameworks offer, e
 
 | Feature | Found in | Blood has | Task |
 |---|---|---|---|
-| Generator for more kinds of fields, and for existing resources | Laravel, Django | Nothing | BB-055, BB-056 |
+| Generator for existing resources | Laravel, Django | `boot add` writes new ones, with optional, unique and limited fields | BB-056 |
 | Changes that break clients | [Moskito](MOSKITO.md) | Nothing | BB-054 |
 | Requests without a running server | [Moskito](MOSKITO.md) | Tests that call the app | BB-058 |
 | Pending migrations shown before they run | Django, Laravel | Nothing | BB-059 |
-| Security headers | Spring Security, Django | Nothing | BB-061 |
 | Durable background work | Laravel queues, NestJS, Django tasks | `schedule` for retries | BB-062 |
 | Rules declared on fields | Bean Validation, NestJS, Laravel | Nothing | BB-110 |
 | Fixed tokens without the package for an identity provider | Our addition | `jwt`, which both share today | BB-099 |
-| Public routes beside protected ones | Spring Security, ASP.NET Core | A mark in the route description (`is_public`). We did not find how to set it. | BB-070 |
-| Readiness that checks the database | `health` endpoint, ASP.NET Core | Nothing | BB-071 |
 | Cached results | Spring Boot, Laravel, Django | `cache` | BB-072 |
 | Refuse work when overloaded | Quarkus, [Spring](https://docs.spring.io/spring-framework/reference/core/resilience.html) | `http.OffloadGate`, which limits work in flight, and an overload answer | BB-073 |
 | Time limit per request | [ASP.NET Core](https://learn.microsoft.com/en-us/aspnet/core/fundamentals/middleware/?view=aspnetcore-11.0) | Limits for reading and writing. `with_timeout` in the standard library for the work between. | BB-111 |

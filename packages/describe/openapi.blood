@@ -10,18 +10,20 @@ fn unsupported(e: http.EndpointContract, why: str) -> Unsupported { Unsupported 
 
 /// `contract` as an OpenAPI 3.1 document for `version` of the service.
 /// An `Authorization` header becomes a bearer token, and a query struct one parameter per field.
+/// Once an operation says `public: true`, all others need the token, as `boot.auth.GuardUnlessPublic` does it.
 /// Operations of a mounted service get its name in front, such as `Tasks_list`, because each name may occur once.
 /// Every operation also has a `default` response, because Blood itself can refuse a request.
 pub fn openapi(contract: http.ApiContract, types: Types, version: str) -> str fails { Unsupported } {
     let paths = std.json.object()
     let done: Vec<str> = []
     let ids: Vec<str> = []
+    let guarded = contract.endpoints.any(|e| e.is_public)
     for first in contract.endpoints {
         if done.contains(first.path) { continue }
         done.push(first.path.clone())
         let methods = std.json.object()
         for e in contract.endpoints {
-            if e.path == first.path { methods.push(method(e)?, operation(e, types, mut ids)?) }
+            if e.path == first.path { methods.push(method(e)?, operation(e, types, guarded, mut ids)?) }
         }
         paths.push(first.path, std.json.ObjectBuilder.finish(move methods))
     }
@@ -63,7 +65,7 @@ fn method(e: http.EndpointContract) -> str fails { Unsupported } {
     }
 }
 
-fn operation(e: http.EndpointContract, types: Types, mut ids: Vec<str>) -> std.json.Value fails { Unsupported } {
+fn operation(e: http.EndpointContract, types: Types, guarded: bool, mut ids: Vec<str>) -> std.json.Value fails { Unsupported } {
     let op = std.json.object()
     let (id, known) = find(types, e, e.path) ?? fail unsupported(e, NO_TYPES)
     if ids.contains(id) { fail unsupported(e, "shares the name $id with another operation") }
@@ -71,10 +73,11 @@ fn operation(e: http.EndpointContract, types: Types, mut ids: Vec<str>) -> std.j
     ids.push(id)
     if e.summary.len() > 0 { op.push("summary", string(e.summary)) }
     let parameters: Vec<std.json.Value> = []
+    let reads_token = false
     for p in e.params {
         if p.wildcard { fail unsupported(e, "has a wildcard, which OpenAPI does not know") }
         match p.location {
-            .Header if p.wire_name.lower() == "authorization" => op.push("security", list([object([("bearer", list([]))])])),
+            .Header if p.wire_name.lower() == "authorization" => reads_token = true,
             .Body => op.push("requestBody", body("application/json", schema(p.type_name, type_of(e, known, p.name)?))),
             .Form => {
                 let t = type_of(e, known, p.name)?
@@ -86,6 +89,9 @@ fn operation(e: http.EndpointContract, types: Types, mut ids: Vec<str>) -> std.j
             _ => push_parameters(mut parameters, e, p, type_of(e, known, p.name)?)?,
         }
     }
+    let token = object([("bearer", list([]))])
+    // An empty entry makes the token optional.
+    if reads_token && e.is_public { op.push("security", list([object([]), token])) } else if reads_token || guarded && !e.is_public { op.push("security", list([token])) }
     // The contract leaves out what stands in the path of a mount. The service that mounts checks it.
     for piece in e.path.split("{") {
         let cut = piece.split_once("}") ?? continue

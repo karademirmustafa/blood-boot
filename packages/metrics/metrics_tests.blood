@@ -19,6 +19,7 @@ test "requests are counted by route, and the page shows them" {
         let _ = http.call(.Post, "/orders/1", "")
         let page = http.call(.Get, "/metrics", "")
         assert page.status == 200 && page.header("Content-Type") == .Some("text/plain; version=0.0.4; charset=utf-8")
+        assert http.call(.Head, "/metrics", "").status == 200
         let counts = ""
         let body = match page.body { .Text(text) => text, _ => "" }
         for line in body.split("\n") { if line.starts_with("http_server_request_duration_seconds_count") { counts.push("$line\n") } }
@@ -29,5 +30,29 @@ http_server_request_duration_seconds_count{method="GET",route="/orders/{id}",sta
 http_server_request_duration_seconds_count{method="POST",route="",status="404"} 1
 "##
         assert http.call(.Post, "/metrics", "").status != 200
+    }
+}
+
+layer Links: http.App {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { b.add(.Get, "/{code}", 0)? }
+    fn handle(mut req: http.Request) -> http.Response { http.Response.text(200, "a link") }
+}
+
+/// As a login that leaves one route open.
+layer OpenLinks: http.App needs { http.App } fails { http.RouteConflict } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { http.App.routes(mut b)? }
+    fn handle(mut req: http.Request) -> http.Response {
+        if req.route_pattern() is .Some(route) && route == "/{code}" { return http.App.handle(mut req) }
+        http.problem(401u16, "authentication required")
+    }
+}
+
+test "the page is not part of a route that would match it" {
+    let meter = Meter.new()?
+    defer meter.close()
+    provide { Links, Page(meter), OpenLinks } {
+        assert http.call(.Get, "/abc").status == 200
+        assert http.call(.Get, "/metrics").status == 401
+        assert http.call(.Head, "/metrics").status == 401
     }
 }

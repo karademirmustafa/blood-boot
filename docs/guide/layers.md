@@ -22,11 +22,12 @@ Blood Boot has no annotations that act at runtime, no reflection and no containe
 | `@Autowired`, `@Configuration`, `@Bean` | `needs` and `provide` | [Below](#putting-it-together) |
 | `@ConfigurationProperties` | A `struct` with `@derive(config.Config)` | [main.blood](../../experiments/layers/app/main.blood) |
 | Spring Security, tokens | `boot.auth.Guard` with `Tokens` or `Provider` | [Identity provider](../../experiments/identity-provider/README.md) |
+| `permitAll()` for a path | `public: true` in the declaration, with `boot.auth.GuardUnlessPublic` | [Skill](../../skills/blood-boot/SKILL.md#open-an-operation-to-everyone) |
 | Roles, `@PreAuthorize`, `@Secured` | `boot.auth.user_with_role` | [Below](#roles) |
 | `RestClient`, `@HttpExchange` | `http.Client`, or the client that `@derive(http.Api)` writes | [Service call](../../experiments/service-call/README.md) |
 | `@Scheduled`, Quartz | `boot.jobs`, on PostgreSQL | [Scheduled jobs](../../experiments/scheduled-jobs/README.md) |
 | Tracing with Micrometer | `boot.web.Logged` and `Traced`. They continue a `traceparent` and write to the log. | [Service call](../../experiments/service-call/README.md) |
-| Actuator `health` and `prometheus` | `boot.web.Health`, `boot.metrics` | [Modules](../../packages/README.md) |
+| Actuator `health` and `prometheus` | `boot.web.Health` and `Ready`, `boot.metrics` | [Modules](../../packages/README.md) |
 | OpenTelemetry export (OTLP) | `boot.otel` | [Telemetry](../../experiments/telemetry/README.md) |
 | `@MockitoBean` | Another layer for the same service | [Below](#tests-without-a-database) |
 | `@Cacheable` | Planned | |
@@ -72,7 +73,7 @@ layer NeedsClient: http.App needs { http.App } fails { http.RouteConflict } {
 }
 ```
 
-`boot.auth.Guard`, `boot.web.Cors` and `boot.web.Logged` are built the same way.
+`boot.auth.Guard`, `boot.web.Cors`, `boot.web.Secured` and `boot.web.Logged` are built the same way.
 
 ## Roles
 

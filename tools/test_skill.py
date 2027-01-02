@@ -17,6 +17,7 @@ import tempfile
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -71,13 +72,13 @@ def check_failures(tool, folder):
 
 def add_resources(tool, project):
     """Several resources, so that each one finds those before it. cli/main_tests.blood covers what the tool refuses."""
-    run(tool, "add", "Task", "tasks", "title:text:sort", "done:bool:filter", "minutes:int:filter:sort", cwd=project)
+    run(tool, "add", "Task", "tasks", "title:text:sort:max=80", "done:bool:filter", "minutes:int:filter:sort:min=1:max=5", cwd=project)
     run(tool, "add", "Partner", "partner_api", "quantity:int", cwd=project)
-    run(tool, "add", "OrderLine", "order_lines", "quantity:int:sort", "task:tasks", "note:notes", cwd=project)
-    run(tool, "add", "Category", "categories", "name:text:sort", "--writers", "admin", cwd=project)
+    run(tool, "add", "OrderLine", "order_lines", "quantity:int:sort:min=10", "task:tasks", "note:notes:optional", "code:text:unique:filter", "belongs_to:text:optional:max=80", cwd=project)
+    run(tool, "add", "Category", "categories", "name:text:sort:unique", "--writers", "admin", cwd=project)
     run(tool, "add", "Shelf", "shelves", "category:categories", "co_owner:text", "size:int", "--writers", "shelf-keeper", cwd=project)
     run(tool, "add", "Plan", "plans", "shelf:shelves", "title:text", cwd=project)
-    run(tool, "add", "Step", "steps", "plan:plans", "category:categories:filter", "title:text:sort", cwd=project)
+    run(tool, "add", "Step", "steps", "plan:plans", "category:categories:filter:optional", "due:int:optional:filter:min=0", "urgent:bool:optional", "title:text:sort", cwd=project)
 
 
 def check_removal(tool, compiler, project, source, options):
@@ -90,13 +91,13 @@ def check_removal(tool, compiler, project, source, options):
 
 
 @contextlib.contextmanager
-def serving(project, **options):
+def serving(project, more={}, **options):
     """The server and its address, once it answers."""
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
     settings = {"PORT": str(port), "API_TOKENS": "ada=secret,bob=other", "API_ROLES": "ada=admin", "WEB_ORIGINS": "https://app.example"}
-    server = subprocess.Popen([project / "server"], cwd=project, env={**os.environ, **settings}, **options)
+    server = subprocess.Popen([project / "server"], cwd=project, env={**os.environ, **settings, **more}, **options)
     try:
         base = f"http://127.0.0.1:{port}"
         for _ in range(50):
@@ -115,6 +116,7 @@ def refused_id(request):
         urllib.request.urlopen(request, timeout=5)
     except urllib.error.HTTPError as error:
         assert error.code == 500
+        assert error.headers["Cache-Control"] == "no-store"
         return error.headers["X-Request-Id"]
     raise AssertionError("expected 500")
 
@@ -213,9 +215,13 @@ def check_server(project):
         assert status(urllib.request.Request(f"{base}/tasks", task, headers)) == 201
         assert status(urllib.request.Request(f"{base}/tasks/1", task, headers, method="PUT")) == 200
         assert json.load(urllib.request.urlopen(urllib.request.Request(f"{base}/tasks", headers=headers), timeout=5)) == [{"id": 1, **json.loads(task)}]
-        line = b'{"quantity":2,"task_id":1,"note_id":1}'
+        line = b'{"quantity":12,"task_id":1,"note_id":1,"code":"a"}'
         assert status(urllib.request.Request(f"{base}/order_lines", line, headers)) == 201
-        assert status(urllib.request.Request(f"{base}/order_lines", line.replace(b"1", b"2"), headers)) == 404
+        assert status(urllib.request.Request(f"{base}/order_lines", line.replace(b":1,", b":2,").replace(b'"a"', b'"b"'), headers)) == 404
+        assert status(urllib.request.Request(f"{base}/order_lines", line, headers)) == 409
+        plain = urllib.request.Request(f"{base}/order_lines", b'{"quantity":12,"task_id":1,"code":"c"}', headers)
+        made = json.load(urllib.request.urlopen(plain, timeout=5))["id"]
+        assert status(urllib.request.Request(f"{base}/order_lines/{made}", headers=headers, method="DELETE")) == 204
         assert status(urllib.request.Request(f"{base}/tasks/1", headers=headers, method="DELETE")) == 409
         assert status(urllib.request.Request(f"{base}/order_lines/1", headers=headers, method="DELETE")) == 204
         assert status(urllib.request.Request(f"{base}/tasks/1", headers=headers, method="DELETE")) == 204
@@ -223,8 +229,96 @@ def check_server(project):
         assert status(urllib.request.Request(f"{base}/categories", category, bob)) == 403
         assert status(urllib.request.Request(f"{base}/categories", category, headers)) == 201
         assert status(urllib.request.Request(f"{base}/categories/1", headers=bob)) == 200
+        assert status(f"{base}/categories") == 200
+        assert status(f"{base}/categories/1") == 401
+        assert status(f"{base}/shelves") == 401
         server.send_signal(signal.SIGTERM)
         assert server.wait(timeout=10) == 0
+
+
+class Link:
+    """Passes connections on to PostgreSQL. It can cut them, or go silent like a network that loses packets."""
+    def __init__(self, host, port):
+        self.target, self.state, self.open = (host, port), "up", []
+        self.listener = socket.create_server(("127.0.0.1", 0))
+        self.port = self.listener.getsockname()[1]
+        threading.Thread(target=self.accept, daemon=True).start()
+
+    def accept(self):
+        while True:
+            client = self.listener.accept()[0]
+            self.open.append(client)
+            if self.state == "down":
+                client.close()
+                continue
+            server = socket.create_connection(self.target)
+            self.open.append(server)
+            for source, sink in ((client, server), (server, client)):
+                threading.Thread(target=self.copy, args=(source, sink), daemon=True).start()
+
+    def copy(self, source, sink):
+        with contextlib.suppress(OSError):
+            while data := source.recv(65536):
+                if self.state != "silent":
+                    sink.sendall(data)
+            sink.shutdown(socket.SHUT_WR)
+
+    def set(self, state):
+        self.state = state
+        # A silent network loses nothing that arrives later, so end those connections when it is back.
+        if state != "silent":
+            for end in self.open:
+                with contextlib.suppress(OSError):
+                    end.shutdown(socket.SHUT_RDWR)
+            self.open.clear()
+
+
+def wait_ready(base, code):
+    """The seconds until /readyz answers `code`."""
+    begun = time.monotonic()
+    while status(f"{base}/readyz") != code:
+        assert time.monotonic() - begun < 15, f"/readyz does not answer {code}"
+        time.sleep(0.02)
+    return time.monotonic() - begun
+
+
+def check_ready(project):
+    """/readyz follows the database and a stop, while /healthz and the other requests go on."""
+    url = urllib.parse.urlsplit(os.environ["DATABASE_URL"])
+    link = Link(url.hostname, url.port or 5432)
+    through = url._replace(netloc=f"{url.username}:{url.password}@127.0.0.1:{link.port}").geturl()
+    with serving(project, {"DATABASE_URL": through, "STOP_DELAY": "3"}) as (server, base):
+        times = [wait_ready(base, 200)]
+        for state, code in (("down", 503), ("up", 200), ("silent", 503), ("up", 200)):
+            link.set(state)
+            times.append(wait_ready(base, code))
+            assert status(f"{base}/healthz") == 200
+        server.send_signal(signal.SIGTERM)
+        begun = time.monotonic()
+        times.append(wait_ready(base, 503))
+        assert status(urllib.request.Request(f"{base}/notes", headers={"Authorization": "Bearer secret"})) == 200
+        assert server.wait(timeout=10) == 0
+        assert 2.5 < time.monotonic() - begun < 5
+    with serving(project, {"STOP_DELAY": "60"}) as (server, base):
+        wait_ready(base, 200)
+        server.send_signal(signal.SIGTERM)
+        wait_ready(base, 503)
+        server.send_signal(signal.SIGTERM)
+        assert server.wait(timeout=10) == 0
+    print("Seconds until /readyz showed the start, cut, back, silent, back and stop:", *(f"{t:.1f}" for t in times))
+
+
+def open_list(project):
+    """Lets everyone read the list of categories, as SKILL.md says."""
+    for name, old, new in (
+        ("categories", '@http.get(path: "/")\n', '@http.get(path: "/", public: true)\n'),
+        ("categories", "        let _ = boot.auth.user(auth)?\n", ""),
+        ("categories_tests", 'assert http.call(.Get, "/categories").status == 401', 'assert http.call(.Get, "/categories").status == 200'),
+    ):
+        file = project / f"app/{name}.blood"
+        text = file.read_text()
+        assert old in text
+        file.write_text(text.replace(old, new, 1))
 
 
 def rebuild_notes(project):
@@ -268,6 +362,7 @@ def main(compiler, template):
         check_removal(tool, compiler, Path(temporary, "removal"), source, options)
         start(tool, compiler, project, source, *options)
         add_resources(tool, project)
+        open_list(project)
         if "postgres" not in template.name:
             rebuild_notes(project)
             shutil.copy(ROOT / "tools/migrate_tests.blood", project / "app")
@@ -287,6 +382,7 @@ def main(compiler, template):
         if "postgres" in template.name:
             test_tls.check(project / "server")
             test_pooler.check(project / "server")
+            check_ready(project)
         else:
             check_unreadable(project)
     print(f"The skill's {template.name} and the resources added to it work as a project of their own")

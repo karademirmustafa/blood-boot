@@ -30,7 +30,7 @@ pub fn main() fails { UnknownCommand, boot.auth.InvalidTokens, boot.auth.Invalid
                 return
             }
             let settings = config.Loader.new().with_env_keys(["HOST", "PORT", "API_TOKENS", "API_ROLES", "WEB_ORIGINS"]).decode<Settings>()?
-            provide { boot.auth.Tokens(settings.tokens.clone()), boot.auth.Roles(boot.auth.roles(settings.roles)?), Notes.Live, Api.Live, Api.Http.App, boot.auth.Guard, boot.web.Cors(boot.web.origins(settings.web_origins)?), boot.web.Logged, boot.web.Health } {
+            provide { boot.auth.Tokens(settings.tokens.clone()), boot.auth.Roles(boot.auth.roles(settings.roles)?), Notes.Live, Api.Live, Api.Http.App, boot.auth.GuardUnlessPublic(Api.Http.contract()), boot.web.Cors(boot.web.origins(settings.web_origins)?), boot.web.Secured, boot.web.Logged, boot.web.Health } {
                 boot.web.serve(settings.host, settings.port)?
             }
         }

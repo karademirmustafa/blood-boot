@@ -45,6 +45,33 @@ test "only pages on a listed origin reach the app" {
     }
 }
 
+layer Cached: http.App {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { b.add(.Get, "/", 0)? }
+    fn handle(mut req: http.Request) -> http.Response { http.Response.text(200, "kept").with_header("cache-control", "max-age=60") }
+}
+
+test "answers carry security headers, and the app can set its own" {
+    provide { Closed, Secured } {
+        let refused = http.call(.Get, "/")
+        assert refused.status == 401
+        assert refused.header("Cache-Control") == .Some("no-store")
+        assert refused.header("Content-Security-Policy") == .Some("default-src 'none'; frame-ancestors 'none'")
+        assert refused.header("X-Content-Type-Options") == .Some("nosniff")
+    }
+    // A refused origin does not reach the app. So `Secured` has to wrap `Cors`.
+    provide { Closed, Cors([]), Secured } {
+        let foreign = http.call(.Get, "/", "Origin: https://app.example\r\n", "")
+        assert foreign.status == 403
+        assert foreign.header("Cache-Control") == .Some("no-store")
+    }
+    provide { Cached, Secured } {
+        let kept = http.call(.Get, "/")
+        assert kept.headers.split("ache-").len() == 2
+        assert kept.header("Cache-Control") == .Some("max-age=60")
+        assert kept.header("X-Content-Type-Options") == .Some("nosniff")
+    }
+}
+
 test "an empty list lets no page in" {
     provide { Closed, Cors([]) } {
         assert http.call(.Get, "/", "Origin: https://app.example\r\n", "").status == 403
@@ -71,8 +98,32 @@ layer Conflicting: http.App {
     fn handle(mut req: http.Request) -> http.Response { http.problem(500u16, "unused") }
 }
 
+fn state() -> Run {
+    Run { host: "127.0.0.1", port: 0, stop: std.sync.Atomic.new<bool>(false), ready_until: std.sync.Atomic.new<u64>(0), leaving: std.sync.Atomic.new<bool>(false), failure: std.sync.Mutex.new<Option<str>>(.None) }
+}
+
+fn status(run: Run, path: str) -> u16 needs { std.sys.Clock } { provide { Closed, Ready(run) } { http.call(.Get, path).status } }
+
+test "an instance is ready while its check passes and no stop has begun" {
+    provide { std.sys.Clock.Test } {
+        let run = state()
+        assert status(run, "/readyz") == 503
+        run.ready_until.store(std.sys.Clock.now() + 1, .Release)
+        assert status(run, "/readyz") == 200
+        assert status(run, "/") == 401
+        // The next check is overdue.
+        std.sys.Clock.Test.advance(std.time.nanos(1))
+        assert status(run, "/readyz") == 503
+        run.ready_until.store(std.sys.Clock.now() + 1, .Release)
+        assert status(run, "/readyz") == 200
+        run.leaving.store(true, .Release)
+        assert status(run, "/readyz") == 503
+        ended(move run)?
+    }
+}
+
 test "a thread that cannot serve names the reason and stops the others" {
-    let run = Run { host: "127.0.0.1", port: 0, stop: std.sync.Atomic.new<bool>(false), failure: std.sync.Mutex.new<Option<str>>(.None) }
+    let run = state()
     provide { std.sys.Host, Conflicting } { serve_thread(run) }
     assert run.stop.load(.Acquire)
     let Run { failure, .. } = move run
