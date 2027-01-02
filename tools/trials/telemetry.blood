@@ -1,0 +1,233 @@
+/// experiments/telemetry: what a real OpenTelemetry collector receives from two instances that call each other.
+/// OTELCOL is the path of its program.
+namespace boot.trials
+
+/// A service that accepts only traces. It can be slow, and refuse one span of each message. Metrics before the first traces count as others.
+struct Odd { delay_ms: std.sync.Atomic<i64>, refuses: std.sync.Atomic<bool>, traces: std.sync.Atomic<u64>, metrics: std.sync.Atomic<u64>, others: std.sync.Atomic<u64> }
+
+fn Odd.listen(o: Odd, listener: std.os.Fd) needs { std.sys.Net, std.tasks.Tasks } {
+    std.tasks.parallel_for(8) { _ => while !std.tasks.scope_cancelled() {
+        let client = std.sys.Net.accept(listener) catch { std.sys.IoError { .. } => continue }
+        defer { std.sys.Net.close_quiet(move client) }
+        let rx = std.bytes.Bytes.new()
+        let missing = true
+        while missing && (std.sys.Net.recv(client, mut rx) ?? 0) > 0 {
+            let head = std.text.from_utf8_lossy(rx.view_of()).splitn("\r\n\r\n", 2)[0].clone()
+            let size = Reply { status: 0, head: head.clone(), body: "" }.header("Content-Length").parse_u64() ?? 0
+            missing = rx.len() < head.len() + 4 + size
+        }
+        let path = std.text.from_utf8_lossy(rx.view_of()).split(" ").get(1) ?? ""
+        let traced = o.traces.load(.SeqCst) > 0
+        let _ = match path { "/v1/traces" => o.traces.fetch_add(1, .SeqCst), "/v1/metrics" if traced => o.metrics.fetch_add(1, .SeqCst), _ => o.others.fetch_add(1, .SeqCst) }
+        std.tasks.sleep(std.time.millis(o.delay_ms.load(.SeqCst))) ?? ()
+        // ExportTraceServiceResponse { partial_success { rejected_spans: 1 } }
+        let body = if o.refuses.load(.SeqCst) { "\n\u{2}\u{8}\u{1}" } else { "" }
+        let status = if path == "/v1/traces" { "200 OK" } else { "404 Not Found" }
+        // The sender may have stopped waiting.
+        std.sys.Net.send(client, std.bytes.of_str("HTTP/1.1 $status\r\nConnection: close\r\nContent-Type: application/x-protobuf\r\nContent-Length: ${body.len()}\r\n\r\n$body").view_of()) ?? ()
+    } }
+}
+
+/// A span, a log line or a metric in the file of the collector.
+struct Received { service: str, value: std.json.Value }
+
+fn Received.text(r: Received, key: str) -> str { text_at(r.value, key) }
+
+fn Received.time(r: Received, key: str) -> u64 { r.text(key).parse_u64() ?? 0 }
+
+/// All attributes in the order of their names, such as `http.route=/people/{id}`.
+fn attributes(value: std.json.Value) -> Vec<str> {
+    let all: Vec<str> = []
+    for one in items(value.get("attributes") ?? .Null) {
+        let found = one.get("value") ?? .Null
+        all.push("${text_at(one, "key")}=${text_at(found, "stringValue")}${text_at(found, "intValue")}")
+    }
+    all.sort()
+    all
+}
+
+fn attribute(value: std.json.Value, name: str) -> str {
+    for one in attributes(value) { if one.starts_with("$name=") { return one[name.len() + 1..].clone() } }
+    ""
+}
+
+/// `kind` is `Spans`, `Logs` or `Metrics`, and `list` the name that OTLP gives to their list.
+fn received(path: str, kind: str, list: str) -> Vec<Received> needs { std.sys.Fs } fails { Refused, std.sys.IoError, std.Malformed } {
+    let all: Vec<Received> = []
+    for line in read_log(path)? { for resource in items(line.get("resource$kind") ?? .Null) {
+        let service = attribute(resource.get("resource") ?? .Null, "service.name")
+        for part in items(resource.get("scope$kind") ?? .Null) { for value in items(part.get(list) ?? .Null) { all.push(Received { service: service.clone(), value: value.clone() }) } }
+    } }
+    all
+}
+
+fn trace_id(digit: str) -> str { digit.repeat(32) }
+
+fn in_trace(all: Vec<Received>, digit: str) -> Vec<Received> { [one.clone() for one in all if one.text("traceId") == trace_id(digit)] }
+
+fn span_of(trace: Vec<Received>, service: str, name: str, kind: i64) -> Received fails { Refused } {
+    for one in trace { if one.service == service && one.text("name") == name && (one.value.get("kind") ?? .Null).as_i64() == .Some(kind) { return one.clone() } }
+    fail Refused { reason: "Expected: a span $name of $service" }
+}
+
+/// One request is one trace through both instances.
+fn check_first(path: str, request_id: str) needs { std.sys.Clock, std.sys.Fs } fails { Refused, std.sys.IoError, std.Malformed } {
+    let (spans, lines) = (received(path, "Spans", "spans")?, received(path, "Logs", "logRecords")?)
+    let trace = in_trace(spans, "1")
+    let (asked, called, answered) = (span_of(trace, "front", "GET /greetings/{id}", 2)?, span_of(trace, "front", "GET", 3)?, span_of(trace, "back", "GET /people/{id}", 2)?)
+    expect("three spans of one request, not ${trace.len()}", trace.len() == 3)?
+    expect("each span belongs to the one before", asked.text("parentSpanId") == CALLER && called.text("parentSpanId") == asked.text("spanId") && answered.text("parentSpanId") == called.text("spanId"))?
+    expect("X-Request-Id names the span, not $request_id", !request_id.is_empty() && request_id == asked.text("spanId"))?
+    let about = attributes(asked.value)
+    expect("the attributes of a request, not $about", about == ["http.request.method=GET", "http.response.status_code=200", "http.route=/greetings/{id}"])?
+    let (start, end) = (asked.time("startTimeUnixNano"), asked.time("endTimeUnixNano"))
+    let (from, to) = (called.time("startTimeUnixNano"), called.time("endTimeUnixNano"))
+    expect("the call lies within its request: $start $from $to $end", start <= from && from < to && to <= end)?
+    expect("the time of the request is now", (std.time.wall_ns() / 1_000_000_000 - (end / 1_000_000_000).to_i64()).abs() < 120)?
+    let said = in_trace(lines, "1")
+    expect("a log line with its request", !said.is_empty() && text_at(said[0].value.get("body") ?? .Null, "stringValue") == "greeted" && said[0].text("severityText") == "INFO" && said[0].text("spanId") == asked.text("spanId") && attributes(said[0].value) == ["person=1"])?
+    let failed: Vec<str> = ["${one.text("name")} ${((one.value.get("status") ?? .Null).get("code") ?? .Null).as_i64() ?? 0}" for one in in_trace(spans, "2")]
+    failed.sort()
+    expect("errors for a 503, and for a 404 only at its caller, not $failed", failed == ["GET /greetings/{id} 2", "GET /people/{id} 0", "GET 2"])?
+    let unknown = in_trace(spans, "3")
+    expect("a span without its unknown path", unknown.len() == 1 && unknown[0].text("name") == "GET")?
+    expect("no span and one log line of a trace that is not sampled", in_trace(spans, "4").is_empty() && in_trace(lines, "4").len() == 1)?
+}
+
+/// A stop sends the rest, and the last numbers hold every request.
+fn check_end(path: str) needs { std.sys.Fs } fails { Refused, std.sys.IoError, std.Malformed } {
+    let late = [one.text("traceId") for one in received(path, "Spans", "spans")? if one.service == "front" && (one.value.get("kind") ?? .Null).as_i64() == .Some(2)]
+    expect("only the span of the request after the collector was away, not $late", late == [trace_id("6")])?
+    let durations = [one.value.clone() for one in received(path, "Metrics", "metrics")? if one.service == "front" && one.text("name") == "http.server.request.duration"]
+    expect("a duration in the metrics", !durations.is_empty())?
+    let last = durations[durations.len() - 1].clone()
+    let histogram = last.get("histogram") ?? .Null
+    let counted: Vec<str> = ["${attribute(one, "http.response.status_code")}: ${text_at(one, "count")}" for one in items(histogram.get("dataPoints") ?? .Null) if !attribute(one, "http.route").is_empty()]
+    counted.sort()
+    expect("every request in the metrics, not $counted", counted == ["200: 4", "503: 1"])?
+    expect("cumulative seconds", text_at(last, "unit") == "s" && (histogram.get("aggregationTemporality") ?? .Null).as_i64() == .Some(2))?
+}
+
+/// What an instance logged about telemetry itself.
+fn told(log: str) -> Vec<str> needs { std.sys.Fs } fails { Refused, std.sys.IoError, std.Malformed } {
+    let all: Vec<str> = []
+    for line in read_log(log)? {
+        let fields = line.get("fields") ?? .Null
+        if text_at(line, "msg").starts_with("telemetry") { all.push("${text_at(line, "msg")} ${text_at(fields, "kind")}${fields.get("count") ?? .Null}".replace("null", "")) }
+    }
+    all
+}
+
+fn collector() -> str needs { std.sys.Env } fails { Refused } {
+    // The servers would take these settings too.
+    for (name, _) in std.sys.Env.vars() { expect("no $name in the environment", !name.starts_with("OTEL_"))? }
+    std.sys.Env.var_non_empty("OTELCOL") ?? fail Refused { reason: "Name the program of the OpenTelemetry collector in OTELCOL, with its full path" }
+}
+
+/// The collector, which writes what it receives to `file`.
+fn collect(folder: str, port: u16, file: str) -> std.sys.IoChild needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.tasks.Tasks } fails { Refused, std.sys.IoError } {
+    let running = start("$ROOT/experiments/telemetry", collector()?, ["--config", "collector.yaml"], [("COLLECTOR", "127.0.0.1:$port"), ("RECEIVED", file.clone())], .File { path: "$folder/collector.log" })?
+    let waited = std.time.Timer.start()
+    while !listens(port) {
+        if waited.elapsed_ms() > 10_000 || std.tasks.scope_cancelled() {
+            (move running).abort()
+            fail Refused { reason: "The collector does not listen:\n${std.sys.Fs.read_text("$folder/collector.log") ?? ""}" }
+        }
+        std.tasks.sleep(std.time.millis(50)) ?? ()
+    }
+    running
+}
+
+fn stops_within(what: str, mut child: std.sys.IoChild, seconds: u64) needs { std.sys.Process } fails { Refused } {
+    signal(child)
+    ends_well(what, mut child, seconds)?
+}
+
+fn traced(port: u16, path: str, digit: str, sampled: str = "01") -> Reply needs { std.sys.Net, std.tasks.Tasks } { ask(port, "GET $path", "", "", [("traceparent", "00-${trace_id(digit)}-$CALLER-$sampled")]) }
+
+fn gives(what: str, reply: Reply, status: u64) fails { Refused } { expect("$status for $what, not ${reply.status}", reply.status == status)? }
+
+fn try_telemetry(folder: str) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { Refused, std.sys.IoError, std.Malformed } {
+    let _ = collector()?
+    let project = experiment(folder, "telemetry")?
+    for words in ["check", "lint", "build app.main -o server"] { blood(project, words)? }
+    try {
+        try_collector(folder, project)?
+        try_odd_collectors(folder, project)?
+    } catch { Refused { reason } => {
+        for entry in std.sys.Fs.list(folder)? { if entry.name.ends_with(".log") {
+            let lines = std.sys.Fs.read_text("$folder/${entry.name}")?.split("\n")
+            say("${entry.name}:\n${std.text.join(lines[std.num.max(lines.len(), 20) - 20..].to_vec(), "\n")}")
+        } }
+        fail Refused { reason }
+    }, _ => ?, }
+}
+
+/// Requests go on while the collector is away, and it hears about the rest when it is back.
+fn try_collector(folder: str, project: str) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.tasks.Tasks } fails { Refused, std.sys.IoError, std.Malformed } {
+    let (port, log) = (free_port()?, "$folder/front.log")
+    let endpoint = ("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:$port")
+    let first = collect(folder, port, "$folder/first")?
+    defer { (move first).abort() }
+    let back = serve(project, [endpoint.clone(), ("OTEL_SERVICE_NAME", "back"), ("PEOPLE_URL", "http://127.0.0.1:1")], .File { path: "$folder/back.log" })?
+    defer { back.stop() }
+    let front = serve(project, [endpoint.clone(), ("OTEL_SERVICE_NAME", "front"), ("PEOPLE_URL", "http://127.0.0.1:${back.port}")], .File { path: log.clone() })?
+    defer { front.stop() }
+    let greeted = traced(front.port, "/greetings/1", "1")
+    gives("a request", greeted, 200)?
+    gives("an unknown person", traced(front.port, "/greetings/2", "2"), 503)?
+    gives("an unknown path", traced(front.port, "/secret", "3"), 404)?
+    gives("a request that is not sampled", traced(front.port, "/greetings/1", "4", "00"), 200)?
+    pause(2_000)?
+    stops_within("The first collector", mut first, 10)?
+    check_first("$folder/first", greeted.header("X-Request-Id"))?
+
+    pause(1_000)?
+    gives("a request without a collector", traced(front.port, "/greetings/1", "5"), 200)?
+    pause(4_000)?
+    let away = told(log)?
+    expect("one line for each kind while nothing is sent, not $away", away == ["telemetry is not sent traces", "telemetry is not sent logs"])?
+    let second = collect(folder, port, "$folder/second")?
+    defer { (move second).abort() }
+    gives("a request with a new collector", traced(front.port, "/greetings/1", "6"), 200)?
+    stops_within("The front", mut front.child, 5)?
+    stops_within("The back", mut back.child, 5)?
+    stops_within("The second collector", mut second, 10)?
+    check_end("$folder/second")?
+    // The server span, the call and the log line of the request without a collector.
+    let back_again = told(log)?
+    expect("what was lost, not $back_again", back_again[2..] == ["telemetry is sent again traces", "telemetry is sent again logs", "telemetry was dropped 3"])?
+}
+
+/// Services that are not quite a collector delay a stop a little, and never a request.
+fn try_odd_collectors(folder: str, project: str) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.tasks.Tasks } fails { Refused, std.sys.IoError, std.Malformed } {
+    let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+    defer { std.sys.Net.close_quiet(move listener) }
+    let settings: Vec<(str, str)> = [("PEOPLE_URL", "http://127.0.0.1:1"), ("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:${std.sys.Net.local_port(listener)?}")]
+    let odd = Odd { delay_ms: std.sync.Atomic.new(0i64), refuses: std.sync.Atomic.new(true), traces: std.sync.Atomic.new(0u64), metrics: std.sync.Atomic.new(0u64), others: std.sync.Atomic.new(0u64) }
+    scope {
+        let service = fork { odd.listen(listener) }
+        defer { service.cancel() }
+        answers_and_stops(project, settings, "$folder/partly.log", 1, 5)?
+        expect("traces and metrics once each", odd.traces.load(.SeqCst) == 1 && odd.metrics.load(.SeqCst) == 1 && odd.others.load(.SeqCst) == 0)?
+        let partly = told("$folder/partly.log")?
+        expect("a line about a refused span, not $partly", partly == ["telemetry is not sent metrics", "telemetry was dropped 1"])?
+        odd.delay_ms.store(4_000, .SeqCst)
+        odd.refuses.store(false, .SeqCst)
+        answers_and_stops(project, settings, "$folder/slow.log", 3_000, 11)?
+        let slow = told("$folder/slow.log")?
+        expect("a line about what a slow service did not take, not $slow", !slow.is_empty() && slow[slow.len() - 1].starts_with("telemetry was dropped "))?
+    }
+    // It accepts and never answers.
+    let silent = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+    defer { std.sys.Net.close_quiet(move silent) }
+    answers_and_stops(project, [("PEOPLE_URL", "http://127.0.0.1:1"), ("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:${std.sys.Net.local_port(silent)?}")], "$folder/hanging.log", 1, 11)?
+    answers_and_stops(project, [("PEOPLE_URL", "http://127.0.0.1:1")], "$folder/without.log", 1, 2)?
+}
+
+fn answers_and_stops(project: str, settings: Vec<(str, str)>, log: str, requests: u64, seconds: u64) needs { std.sys.Clock, std.sys.Env, std.sys.Net, std.sys.Process, std.tasks.Tasks } fails { Refused, std.sys.IoError } {
+    let server = serve(project, settings, .File { path: log.clone() })?
+    defer { server.stop() }
+    for _ in 0..requests { gives("a person", ask(server.port, "GET /people/1", ""), 200)? }
+    stops_within("The instance with $log", mut server.child, seconds)?
+}

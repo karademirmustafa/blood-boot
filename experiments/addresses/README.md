@@ -1,6 +1,6 @@
 # One task, three ways
 
-[TASK.md](TASK.md) adds addresses to an existing customer API. We solved it with plain Blood, with [Moskito](https://github.com/DarthBenro008/moskito) and with Blood Boot. [acceptance.py](acceptance.py) checks each one over real sockets and knows nothing about the code.
+[TASK.md](TASK.md) adds addresses to an existing customer API. We solved it with plain Blood, with [Moskito](https://github.com/DarthBenro008/moskito) and with Blood Boot. [One set of checks](../../tools/trials/addresses.blood) tests each one over real sockets and knows nothing about the code.
 
 **Result** · All three pass. With default settings, Blood Boot serves 2.6 times the reads and 2.3 times the writes of Moskito. Moskito's default uses 16 worker threads so that a slow handler delays nobody, and Blood Boot's does not. Without those threads Moskito is ahead, by 26% on reads and 5% on writes. Cheaper queries in the older Blood release it uses account for most of its lead on reads without request logs.
 
@@ -65,7 +65,7 @@ curl http://localhost:8080/healthz
 
 Run `migrate` once per release, before the new version starts. `/healthz` shows that the process answers and does not check the database: without `migrate`, requests for data fail while it still returns 200. Outside a container the server accepts only local connections unless `HOST` says otherwise. It has no TLS, so put it behind a proxy that does.
 
-[container.py](container.py) checks that the image does not run as root, migrates twice without harm, serves with a read-only file system, stops cleanly and keeps its data in a new container.
+[A trial](../../tools/trials/container.blood), `IMAGE=customers blood run -- container` in `tools/trials`, checks that the image does not run as root, migrates twice without harm, serves with a read-only file system, stops cleanly and keeps its data in a new container.
 
 Docker's default security profile blocks `io_uring`, so the server falls back to `epoll`. One 3 s run of a single-query read on Linux gave 33,808 requests per second in a default container and 60,818 without the profile. The timings above come from outside a container. Keep the profile, because it protects the host.
 
@@ -73,11 +73,11 @@ Docker's default security profile blocks `io_uring`, so the server falls back to
 
 The Blood Boot app passes the same acceptance checks as two instances on one PostgreSQL 16 database, with each request going to the other instance than the one before. That includes the upgrade from the starting version, a restart and a clean stop of both.
 
-[postgres.patch](postgres.patch) changes the dependencies, settings and start of the app, and `run.py` replaces the types of its id columns and takes the workspace and lock files from the [PostgreSQL example](../postgres/README.md). The handlers and their queries stay as they are. We did not measure this version. Use a new, empty database for each run.
+[postgres.patch](postgres.patch) changes the dependencies, settings and start of the app, and the trial replaces the types of its id columns and takes the workspace and lock files from the [PostgreSQL example](../postgres/README.md). The handlers and their queries stay as they are. We did not measure this version. Use a new, empty database for each run.
 
 ```sh
 export DATABASE_URL='postgres://user:password@127.0.0.1:5432/empty?sslmode=disable'
-python3 experiments/addresses/run.py .blood-toolchain/blood --postgres
+(cd tools/trials && PATH=$PWD/../../.blood-toolchain:$PATH blood run -- addresses-postgres)
 ```
 
 ## Run it
@@ -85,13 +85,13 @@ python3 experiments/addresses/run.py .blood-toolchain/blood --postgres
 Needs Blood from [tools/install-blood.sh](../../tools/install-blood.sh).
 
 ```sh
-python3 experiments/addresses/run.py .blood-toolchain/blood
+(cd tools/trials && PATH=$PWD/../../.blood-toolchain:$PATH blood run -- addresses)
 ```
 
-To include Moskito, build its CLI at [`df63ca4`](https://github.com/DarthBenro008/moskito/tree/df63ca43a578967bf6e4227321d16d0eda8e6b8b), run `moskito new sample` and pass that folder with Blood 0.0.25. `--measure` adds the timings and needs Linux and `wrk`.
+To include Moskito, build its CLI at [`df63ca4`](https://github.com/DarthBenro008/moskito/tree/df63ca43a578967bf6e4227321d16d0eda8e6b8b), run `moskito new sample` and name that folder and Blood 0.0.25, both with their full path. `addresses-cost` also takes the times, and needs Linux and `wrk`. Without `MOSKITO` it leaves Moskito out.
 
 ```sh
-python3 experiments/addresses/run.py .blood-toolchain/blood --moskito sample path/to/blood-0.0.25 --measure --seconds 4
+(cd tools/trials && SECONDS=4 MOSKITO=/path/to/sample MOSKITO_BLOOD=/path/to/blood-0.0.25 PATH=$PWD/../../.blood-toolchain:$PATH blood run -- addresses-cost)
 ```
 
-`run.py` adds the modules from [packages](../../packages/README.md) to `boot/`, so that folder does not build alone. Each folder holds the starting version and its patch of the same name holds the solution. `moskito/` and `moskito.patch` contain code generated by Moskito under its [MIT license](moskito/LICENSE).
+The trial adds the modules from [packages](../../packages/README.md) to `boot/`, so that folder does not build alone. Each folder holds the starting version and its patch of the same name holds the solution. `moskito/` and `moskito.patch` contain code generated by Moskito under its [MIT license](moskito/LICENSE).

@@ -69,6 +69,8 @@ fn read_log(path: str) -> Vec<std.json.Value> needs { std.sys.Fs } fails { Refus
     lines
 }
 
+fn items(list: std.json.Value) -> Vec<std.json.Value> { [list.at(at) ?? .Null for at in 0..list.len()] }
+
 fn text_at(value: std.json.Value, key: str) -> str { (value.get(key) ?? .Null).as_str() ?? "" }
 
 /// Asks once, and compares the answer, how often the other service was asked for it, and how long it took.

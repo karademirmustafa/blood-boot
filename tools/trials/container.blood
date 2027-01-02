@@ -1,0 +1,52 @@
+/// experiments/addresses/Dockerfile: the image named in IMAGE migrates once, serves, is replaced and keeps its data.
+namespace boot.trials
+
+/// An image, and a volume of its own for the data.
+struct Image { name: str, volume: str }
+
+fn docker(words: str) -> str needs { std.sys.Env, std.sys.Process, std.sys.Stdio } fails { Refused } { must(".", "docker", words.split(" "))?.trim() }
+
+/// Runs the image with as few rights as it needs. `options` come before its name, and `words` are for the program.
+fn Image.run(i: Image, options: str, words: str) -> str { "run $options --read-only --cap-drop ALL --security-opt no-new-privileges -v ${i.volume}:/app/data ${i.name} $words".trim() }
+
+fn try_container(folder: str) needs { std.sys.Clock, std.sys.Env, std.sys.Net, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { Refused } {
+    let image = Image { name: std.sys.Env.var_non_empty("IMAGE") ?? fail Refused { reason: "Name an image in IMAGE, built from experiments/addresses/Dockerfile" }, volume: "boot-trial-${std.sys.Process.pid()}" }
+    let user = docker("inspect -f {{.Config.User}} ${image.name}")?
+    expect("the image names a user other than root, not `$user`", user != "" && user != "0" && user != "root")?
+    let copied = docker("create ${image.name}")?
+    {
+        defer { let _ = docker("rm -v $copied") ?? "" }
+        for name in ["LICENSE", "blood/LICENSE", "blood/THIRD-PARTY-NOTICES.md", "blood/UNICODE-LICENSE.txt"] {
+            let _ = docker("cp $copied:/app/licenses/$name $folder/license")?
+        }
+    }
+    defer { let _ = docker("volume rm -f ${image.volume}") ?? "" }
+    // A repeated migration must change nothing.
+    for _ in 0..2 { let _ = docker(image.run("--rm", "migrate"))? }
+    let refused = code_of(output(".", "docker", image.run("--rm", "migrat").split(" "))?)
+    expect("the program refuses an unknown command, not $refused", refused != 0 && refused != 125)?
+    let made = image.serves("POST /customers", "{\"name\":\"Acme\"}", 201)?
+    let path = "/customers/${(made.json().get("id") ?? .Null).encode()}"
+    let found = image.serves("GET $path", "", 200)?
+    expect("the same customer in a new container, not ${found.body}", found.body == made.body && text_at(found.json(), "name") == "Acme")?
+}
+
+/// Starts a container, asks it once and expects a clean stop.
+fn Image.serves(i: Image, line: str, body: str, status: u64) -> Reply needs { std.sys.Clock, std.sys.Env, std.sys.Net, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { Refused } {
+    let name = docker(i.run("-d -p 127.0.0.1::8080 -e API_TOKENS=ada=$ADA", ""))?
+    defer { let _ = docker("rm -f $name") ?? "" }
+    let parts = docker("port $name 8080")?.split(":")
+    let port = (parts[parts.len() - 1].parse_u64() ?? 0).to_u16()
+    let waited = std.time.Timer.start()
+    while ask(port, "GET /healthz", "").status != 200 {
+        if waited.elapsed_ms() > 10_000 { fail Refused { reason: "The container does not answer:\n${output(".", "docker", ["logs", name.clone()])?.stderr}" } }
+        pause(100)?
+    }
+    gives("a wrong token", ask(port, "GET /customers/1", "wrong"), 401)?
+    let reply = ask(port, line, ADA, body)
+    gives(line, reply, status)?
+    let _ = docker("stop -t 5 $name")?
+    let code = docker("inspect -f {{.State.ExitCode}} $name")?
+    expect("the container stops with 0, not $code", code == "0")?
+    reply
+}

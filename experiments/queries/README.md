@@ -45,7 +45,7 @@ Blood prepares most queries once and keeps them. It prepares a query with `one_o
 
 `boot.query.page` turns `?sort=-minutes&after=17` into an order and the rows that follow row 17. It refuses every column that the code does not list. The [resource generator](../../skills/blood-boot/SKILL.md#add-a-resource) writes such lists for fields marked with `:filter` or `:sort`, with an index for each.
 
-[lists.py](lists.py) generates one, fills it with 100,000 rows of one user and asks for 100 at a time. Median requests per second of three runs of 2 s with 8 connections, on 2027-01-02. The server, the load and PostgreSQL 16 share the 4 vCPU.
+[A trial](../../tools/trials/measures.blood) generates one, fills it with 100,000 rows of one user and asks for 100 at a time. Median requests per second of three runs of 2 s with 8 connections, on 2027-01-02. The server, the load and PostgreSQL 16 share the 4 vCPU.
 
 | List | PostgreSQL | without the indexes | SQLite | without the indexes |
 |---|---|---|---|---|
@@ -58,10 +58,10 @@ Blood prepares most queries once and keeps them. It prepares a query with `one_o
 One value of `minutes` has about 69 rows, the other lists return 100. On SQLite the last two read all rows of the user and then sort them, 11 to 14 ms of work for 100,000 rows. Blood's SQLite engine stops early only if the index covers every condition. With a few thousand rows per user that hardly matters. With many more, use PostgreSQL.
 
 ```sh
-python3 experiments/queries/lists.py .blood-toolchain/blood
+(cd tools/trials && PATH=$PWD/../../.blood-toolchain:$PATH blood run -- lists-cost)
 ```
 
-It needs Linux and `wrk`. With `--postgres` and an empty database in `DATABASE_URL` it also needs `psql`.
+It needs Linux, `wrk` and `sqlite3`. `lists-cost-postgres` needs `psql` and an empty database in `DATABASE_URL`.
 
 ## Limits
 

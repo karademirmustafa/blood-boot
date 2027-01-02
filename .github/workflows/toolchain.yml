@@ -118,7 +118,7 @@ jobs:
         with:
           persist-credentials: false
       - run: sh tools/install-blood.sh .blood-toolchain
-      - run: python3 experiments/addresses/run.py .blood-toolchain/blood
+      - run: PATH="$PWD/.blood-toolchain:$PATH" && cd tools/trials && blood run -- addresses
       - run: PATH="$PWD/.blood-toolchain:$PATH" && cd tools/trials && blood run -- layers
       - run: PATH="$PWD/.blood-toolchain:$PATH" && cd tools/trials && blood run -- sqlite
       - run: PATH="$PWD/.blood-toolchain:$PATH" && cd tools/trials && blood run -- guide
@@ -136,8 +136,9 @@ jobs:
         with:
           persist-credentials: false
       - run: docker build -f experiments/addresses/Dockerfile -t customers .
-      - run: python3 experiments/addresses/container.py customers
       - run: sh tools/install-blood.sh .blood-toolchain
+      - run: PATH="$PWD/.blood-toolchain:$PATH" && cd tools/trials && blood run -- container
+        env: { IMAGE: customers }
       - run: PATH="$PWD/.blood-toolchain:$PATH" && cd tools/trials && blood run -- image
   telemetry:
     needs: changes
@@ -153,7 +154,7 @@ jobs:
         run: |
           docker create --name otelcol otel/opentelemetry-collector:0.167.0@sha256:5aa3a4501ec3748a48ec7bc1558ce8803d8250f3f859cd8fbc789f3f771dac83
           docker cp otelcol:/otelcol otelcol
-      - run: python3 experiments/telemetry/verify.py .blood-toolchain/blood ./otelcol
+      - run: OTELCOL="$PWD/otelcol" PATH="$PWD/.blood-toolchain:$PATH" && export OTELCOL && cd tools/trials && blood run -- telemetry
   kubernetes:
     needs: changes
     if: needs.changes.outputs.product == 'true'
@@ -200,11 +201,11 @@ jobs:
       - run: python3 experiments/postgres/verify.py .blood-toolchain/blood
         env:
           DATABASE_URL: postgres://boot:local-test@127.0.0.1:5432/demo?sslmode=disable
-      - run: psql "$SERVER/demo" -c 'CREATE DATABASE addresses' && python3 experiments/addresses/run.py .blood-toolchain/blood --postgres
+      - run: psql "$SERVER/demo" -c 'CREATE DATABASE addresses' && PATH="$PWD/.blood-toolchain:$PATH" && cd tools/trials && blood run -- addresses-postgres
         env:
           SERVER: postgres://boot:local-test@127.0.0.1:5432
           DATABASE_URL: postgres://boot:local-test@127.0.0.1:5432/addresses?sslmode=disable
-      - run: psql "$SERVER/demo" -c 'CREATE DATABASE change' && python3 experiments/schema-change/verify.py .blood-toolchain/blood
+      - run: psql "$SERVER/demo" -c 'CREATE DATABASE change' && PATH="$PWD/.blood-toolchain:$PATH" && cd tools/trials && blood run -- schema-change
         env:
           SERVER: postgres://boot:local-test@127.0.0.1:5432
           DATABASE_URL: postgres://boot:local-test@127.0.0.1:5432/change?sslmode=disable

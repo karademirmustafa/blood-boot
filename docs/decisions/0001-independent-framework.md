@@ -34,7 +34,7 @@ Two settings made reads faster in our tests, and neither is free. Median request
 | 2 | Default | 38,929 (37,173 to 40,359) | 21,360 (20,281 to 21,629) |
 | 2 | `blood build --lto full` | 42,913 (42,826 to 43,808) | 22,538 (22,247 to 24,611) |
 
-Each run is the load test from [run.py](../../experiments/addresses/run.py) with the setting changed by hand, 5 alternating rounds of 3 s on a 4 vCPU Linux VM. Compare only rows of the same run.
+Each run is the load test from [the trial `addresses-cost`](../../tools/trials/addresses_cost.blood) with the setting changed by hand, 5 alternating rounds of 3 s on a 4 vCPU Linux VM. Compare only rows of the same run.
 
 - `readers: 1` gives reads a connection of their own. The ranges in run 1 overlap, so the faster reads and slower writes are likely but not certain. CPU time supports the gain: 17.0 µs (15.5 to 18.6) of user time per read instead of 22.4 µs (20.1 to 26.0).
 - `--lto full` took 119 s to build instead of 3 s, one build each.

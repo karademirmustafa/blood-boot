@@ -1,0 +1,258 @@
+/// experiments/addresses: three solutions of one task behind the same checks, which know only HTTP.
+namespace boot.trials
+
+/// Name, folder to build in, main file, arguments that prepare the database.
+struct Solution { name: str, package: str, file: str, migrate: str }
+
+fn solution(name: str) -> Solution {
+    match name.split("-")[0] {
+        "raw" => Solution { name: name.clone(), package: ".", file: "main.blood", migrate: "" },
+        "boot" => Solution { name: name.clone(), package: "app", file: "app/main.blood", migrate: "migrate" },
+        _ => Solution { name: name.clone(), package: "app", file: "app/addresses.blood", migrate: "db migrate" },
+    }
+}
+
+/// MOSKITO is a project made by `moskito new`, and MOSKITO_BLOOD the compiler for it, both with their full path.
+fn Solution.compiler(s: Solution) -> str needs { std.sys.Env } fails { Refused } {
+    if !s.name.starts_with("moskito") { return "blood" }
+    std.sys.Env.var_non_empty("MOSKITO_BLOOD") ?? fail Refused { reason: "Name Blood 0.0.25 in MOSKITO_BLOOD" }
+}
+
+/// Builds the starting version, applies the change and builds again. Returns the project, with both programs next to it.
+fn Solution.prepare(s: Solution, folder: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Refused, std.sys.IoError, std.Malformed } {
+    let (kind, project, compiler) = (s.name.split("-")[0].clone(), "$folder/${s.name}", s.compiler()?)
+    let (package, main) = ("$project/${s.package}", "$project/app/main.blood")
+    copy_tree("experiments/addresses/$kind", project)?
+    if kind == "boot" { copy_tree("packages", "$project/packages")? }
+    if kind == "moskito" { let _ = must(".", "cp", ["-R", "${std.sys.Env.var_non_empty("MOSKITO") ?? ""}/vendor", "$project/vendor"])? }
+    let postgres = s.name == "boot-postgres"
+    if postgres {
+        for file in ["package.lock", "workspace.blood"] { std.sys.Fs.write("$project/$file", std.sys.Fs.read("$ROOT/experiments/postgres/$file")?)? }
+        let _ = must(project, "git", ["apply", patch(folder, "postgres")?])?
+        number_rows(main)?
+    }
+    let _ = must(package, compiler, ["build", "-o", "$folder/${s.name}-base"])?
+    // One line of context is enough, because the PostgreSQL version changes the lines around the new table.
+    let _ = must(project, "git", ["apply", "-C1", patch(folder, kind)?])?
+    if postgres { number_rows(main)? }
+    s.vary(project)?
+    for words in ["check", "lint"] { let _ = must(project, compiler, [words.clone()])? }
+    if kind == "moskito" { let _ = must(project, compiler, ["test", "app"])? }
+    let _ = must(package, compiler, ["build", "-o", "$folder/${s.name}-server"])?
+    project
+}
+
+/// The full path of a patch, for a program that runs elsewhere.
+fn patch(folder: str, name: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let copy = "$folder/$name.patch"
+    std.sys.Fs.write(copy, std.sys.Fs.read("$ROOT/experiments/addresses/$name.patch")?)?
+    copy
+}
+
+/// PostgreSQL's types for ids, which SQLite spells differently.
+fn number_rows(main: str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    std.sys.write_text(main, std.sys.Fs.read_text(main)?.replace("id INTEGER PRIMARY KEY", "id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY").replace("customer_id INTEGER", "customer_id BIGINT"))?
+}
+
+/// The same program one or more times. Each request goes to the next one.
+struct Api { servers: Vec<Server>, turn: std.sync.Atomic<u64> }
+
+fn Api.new(program: str, folder: str, settings: Vec<(str, str)>, count: u64) -> Api needs { std.sys.Clock, std.sys.Env, std.sys.Net, std.sys.Process, std.tasks.Tasks } fails { Refused, std.sys.IoError } {
+    let api = Api { servers: [], turn: std.sync.Atomic.new(0u64) }
+    for _ in 0..count {
+        let port = free_port() catch { e => { api.stop(); fail e } }
+        let own = settings.clone()
+        own.push(("PORT", "$port"))
+        let child = start(folder, program, [], own, .Null) catch { e => { api.stop(); fail e } }
+        api.servers.push(Server { child: move child, port })
+        let waited = std.time.Timer.start()
+        // The plain version has no /healthz.
+        while !listens(port) {
+            if waited.elapsed_ms() > 10_000 || std.tasks.scope_cancelled() { api.stop(); fail Refused { reason: "$program does not start" } }
+            std.tasks.sleep(std.time.millis(10)) ?? ()
+        }
+    }
+    api
+}
+
+fn Api.stop(move a: Api) needs { std.sys.Process } { for server in move a.servers { server.stop() } }
+
+fn Api.ends(mut a: Api) needs { std.sys.Process } fails { Refused } { for at in 0..a.servers.len() { a.servers[at].ends()? } }
+
+fn Api.ask(a: Api, line: str, body: str = "", token: str = ADA) -> Reply needs { std.sys.Net, std.tasks.Tasks } {
+    a.servers[a.turn.fetch_add(1, .SeqCst) % a.servers.len()].ask(line, token, body)
+}
+
+fn Api.gives(a: Api, status: u64, line: str, body: str = "", token: str = ADA) -> Reply needs { std.sys.Net, std.tasks.Tasks } fails { Refused } {
+    let reply = a.ask(line, body, token)
+    expect("$status for $line $body with the token `$token`, not ${reply.status} ${reply.body}", reply.status == status)?
+    expect("JSON for $line, not ${reply.header("Content-Type")}", (status != 200 && status != 201) || reply.header("Content-Type").starts_with("application/json"))?
+    reply
+}
+
+/// The answer is the same as for something that does not exist.
+fn Api.hides(a: Api, line: str, body: str, missing: Reply) needs { std.sys.Net, std.tasks.Tasks } fails { Refused } {
+    let reply = a.ask(line, body, BOB)
+    expect("another user sees of $line only ${missing.body}, not ${reply.status} ${reply.body}", reply.status == missing.status && reply.body == missing.body)?
+}
+
+/// Returns the path of a new customer, and its JSON.
+fn Api.customer(a: Api, name: str, token: str = ADA) -> (str, str) needs { std.sys.Net, std.tasks.Tasks } fails { Refused } {
+    let text = a.gives(201, "POST /customers", "{\"name\":\"$name\"}", token)?.body
+    let made = std.json.Value.parse(text) ?? .Null
+    expect("the customer $name, not ${made.encode()}", made.len() == 2 && text_at(made, "name") == name)?
+    ("/customers/${(made.get("id") ?? .Null).encode()}", text)
+}
+
+/// Returns the path of a customer, and its JSON.
+fn check_customers(a: Api) -> (str, str) needs { std.sys.Net, std.tasks.Tasks } fails { Refused } {
+    let (path, made) = a.customer("Acme")?
+    let kept = a.gives(200, "GET $path")?.body
+    expect("$made again, not $kept", kept == made)?
+    for token in ["", "wrong"] { let _ = a.gives(401, "GET $path", "", token)? }
+    let _ = a.gives(401, "POST /customers", "{\"name\":\"X\"}", "")?
+    a.hides("GET $path", "", a.gives(404, "GET /customers/999999")?)?
+    let _ = a.gives(422, "POST /customers", "{\"name\":5}")?
+    for body in ["{\"name\":5}", "{"] { let _ = a.gives(401, "POST /customers", body, "")? }
+    (path, kept)
+}
+
+const FIELDS: [str; 3] = ["line", "city", "postal_code"]
+
+/// The JSON of an address with one field replaced by another value, or left out if that is empty.
+fn place(field: str = "", value: str = "") -> str {
+    let all: Vec<str> = []
+    for (name, usual) in [("line", "1 Main St"), ("city", "Ankara"), ("postal_code", "06100")] {
+        if name != field { all.push("\"$name\":\"$usual\"") } else if !value.is_empty() { all.push("\"$name\":$value") }
+    }
+    "{${std.text.join(all, ",")}}"
+}
+
+/// An address as text, to compare it.
+fn shown(row: std.json.Value) -> str { "${(row.get("id") ?? .Null).encode()}: ${text_at(row, "line")}, ${text_at(row, "city")}, ${text_at(row, "postal_code")}, ${row.len()} fields" }
+
+fn Api.list(a: Api, path: str, token: str) -> Vec<str> needs { std.sys.Net, std.tasks.Tasks } fails { Refused } {
+    let all = a.gives(200, "GET $path", "", token)?.json()
+    expect("a list at $path, not ${all.encode()}", all.is_array())?
+    [shown(row) for row in items(all)]
+}
+
+/// Creates an address and returns it as text. `json` is what it sends, and the same after the spaces are gone.
+fn Api.address(a: Api, path: str, json: (str, str), token: str = ADA) -> str needs { std.sys.Net, std.tasks.Tasks } fails { Refused } {
+    let made = a.gives(201, "POST $path", json.0, token)?.json()
+    let id = (made.get("id") ?? .Null).encode()
+    let whole = shown(std.json.Value.parse("{\"id\":$id,${json.1[1..]}") ?? .Null)
+    expect("the address $whole, not ${made.encode()}", shown(made) == whole)?
+    let read = a.gives(200, "GET $path/$id", "", token)?.json()
+    expect("the same address again, not ${read.encode()}", shown(read) == whole)?
+    whole
+}
+
+/// A list that must survive a restart.
+struct Kept { token: str, path: str, rows: Vec<str> }
+
+fn Api.keeps(a: Api, lists: Vec<Kept>) needs { std.sys.Net, std.tasks.Tasks } fails { Refused } {
+    for one in lists {
+        let rows = a.list(one.path, one.token)?
+        expect("${one.rows} at ${one.path}, not $rows", rows == one.rows)?
+    }
+}
+
+fn check_addresses(a: Api, customer: str) -> Vec<Kept> needs { std.sys.Net, std.tasks.Tasks } fails { Refused } {
+    let path = "$customer/addresses"
+    a.keeps([Kept { token: ADA, path: path.clone(), rows: [] }])?
+    let rows: Vec<str> = [a.address(path, (place("line", "\"  1 Main St  \""), place()))?]
+    let longest = "ş".repeat(200)
+    for field in FIELDS { rows.push(a.address(path, (place(field, "\"  $longest  \""), place(field, "\"$longest\"")))?) }
+    a.keeps([Kept { token: ADA, path: path.clone(), rows: rows.clone() }])?
+
+    let (other, hers) = ("${a.customer("Other")?.0}/addresses", "${a.customer("Hers", BOB)?.0}/addresses")
+    let lists: Vec<Kept> = []
+    for (token, target) in [(ADA, other.clone()), (BOB, hers)] {
+        a.keeps([Kept { token: token.clone(), path: target.clone(), rows: [] }])?
+        lists.push(Kept { token: token.clone(), path: target.clone(), rows: [a.address(target, (place(), place()), token)?] })
+    }
+
+    // The empty value leaves the field out.
+    for field in FIELDS { for bad in ["\"\"", "\"   \"", "\"${"x".repeat(201)}\"", "null", "5", ""] { let _ = a.gives(422, "POST $path", place(field, bad))? } }
+
+    let id = rows[0].split(":")[0].clone()
+    for (method, tail, body) in [("GET", "", ""), ("POST", "", place()), ("GET", "/$id", ""), ("DELETE", "/$id", "")] {
+        for token in ["", "wrong"] { let _ = a.gives(401, "$method $path$tail", body, token)? }
+        a.hides("$method $path$tail", body, a.gives(404, "$method /customers/999999/addresses$tail", body)?)?
+        if !tail.is_empty() { let _ = a.gives(404, "$method $other$tail", body)? }
+    }
+    for body in ["{\"line\":5}", "{"] { let _ = a.gives(401, "POST $path", body, "")? }
+
+    let gone = (rows.pop() ?? "").split(":")[0].clone()
+    for status in [204u64, 404] { let _ = a.gives(status, "DELETE $path/$gone")? }
+    lists.push(Kept { token: ADA, path, rows })
+    a.keeps(lists)?
+    lists
+}
+
+/// The starting version, the changed version on the same database, and a restart.
+fn Solution.accept(s: Solution, folder: str, count: u64) needs { std.sys.Clock, std.sys.Env, std.sys.Net, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { Refused, std.sys.IoError } {
+    let settings: Vec<(str, str)> = [("DATABASE_PATH", "$folder/${s.name}.db"), ("API_TOKENS", "ada=$ADA,bob=$BOB")]
+    let (base, server) = ("$folder/${s.name}-base", "$folder/${s.name}-server")
+    if s.name.starts_with("boot") {
+        // /healthz does not need the tables.
+        let api = Api.new(server, folder, [("DATABASE_PATH", "$folder/${s.name}-empty.db"), settings[1].clone()], 1)?
+        defer { api.stop() }
+        gives("/healthz before the first migration", api.ask("GET /healthz", "", ""), 200)?
+        api.ends()?
+    }
+    s.migrates(base, folder, settings)?
+    let (path, kept) = {
+        let api = Api.new(base, folder, settings, count)?
+        defer { api.stop() }
+        let found = check_customers(api)?
+        let _ = api.gives(404, "GET ${found.0}/addresses")?
+        api.ends()?
+        found
+    }
+    s.migrates(server, folder, settings)?
+    let lists = {
+        let api = Api.new(server, folder, settings, count)?
+        defer { api.stop() }
+        let after = api.gives(200, "GET $path")?.body
+        expect("the customer after the upgrade, not $after", after == kept)?
+        let _ = check_customers(api)?
+        let lists = check_addresses(api, path)?
+        api.ends()?
+        lists
+    }
+    s.migrates(server, folder, settings)?
+    let api = Api.new(server, folder, settings, count)?
+    defer { api.stop() }
+    api.keeps(lists)?
+    api.ends()?
+    say("${s.name} passes")
+}
+
+fn Solution.migrates(s: Solution, program: str, folder: str, settings: Vec<(str, str)>) needs { std.sys.Env, std.sys.Process, std.sys.Stdio } fails { Refused } {
+    if !s.migrate.is_empty() { let _ = must(folder, program, s.migrate.split(" "), settings)? }
+}
+
+fn Solution.passes(s: Solution, folder: str, count: u64) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { Refused } {
+    // One kind of failure, because a fork takes no more.
+    try {
+        let _ = s.prepare(folder)?
+        s.accept(folder, count)?
+    } catch {
+        std.sys.IoError { kind, path } => fail Refused { reason: "$path: $kind" },
+        std.Malformed { .. } => fail Refused { reason: "A file of ${s.name} is not UTF-8 text" },
+        _ => ?,
+    }
+}
+
+/// Both at the same time, because most of it is compiling.
+fn try_addresses(folder: str) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { Refused } {
+    let environment = std.sys.Env.snapshot()
+    scope {
+        let plain = fork { provide { std.sys.Env.Fixed(environment.clone()) } { solution("raw").passes(folder, 1)? } }
+        let boot = try { solution("boot").passes(folder, 1)? }
+        (move plain).join()?
+        boot?
+    }
+}

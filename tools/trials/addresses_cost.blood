@@ -1,0 +1,135 @@
+/// How fast the solutions of experiments/addresses compile and answer. Needs wrk and Linux.
+/// ROUNDS and SECONDS set how long the load runs, and MOSKITO adds that framework.
+namespace boot.trials
+
+const OPEN: str = "sql.sqlite.Open(storage.path, .{})"
+
+/// The same programs with other settings.
+fn Solution.vary(s: Solution, project: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Refused, std.sys.IoError, std.Malformed } {
+    let main = "$project/app/main.blood"
+    if s.name == "boot-readers" { change(main, OPEN, "sql.sqlite.Open(storage.path, .{ readers: 1 })")? }
+    if s.name.starts_with("moskito-") { change(main, "serve(port, .{})", "serve(port, .{ workers: 0 })")? }
+    if s.name == "moskito-tuned" { change(main, "Options { .{} }", "Options { .{ log_requests: false } }")? }
+    if s.name == "boot-logged" {
+        // Like the template of the skill when this was measured, without `boot.web.Secured`.
+        change(main, "std.Log.Null, boot.auth.Tokens", "boot.auth.Tokens")?
+        change(main, "provide { $OPEN }", "provide { std.Log.Null, log.Stderr(.{}), $OPEN, boot.data.Logged }")?
+        change(main, "boot.auth.Guard, boot.web.Health", "boot.auth.Guard, boot.web.Cors([]), boot.web.Logged, boot.web.Health")?
+        let sql = "Dep { name: \"sql\", "
+        change("$project/app/package.blood", sql, "Dep { name: \"log\", source: .Blood, caps: [.Clock, .Env, .Fs, .Stdio] }\n        $sql")?
+        blood(project, "pkg lock")?
+    }
+}
+
+fn number(name: str, usual: u64) -> u64 needs { std.sys.Env } { (std.sys.Env.var_non_empty(name) ?? "").parse_u64() ?? usual }
+
+/// The median of some values, with the lowest and the highest.
+fn spread(values: Vec<f64>, decimals: u64) -> str {
+    let all = values.clone()
+    std.perf.stats.sort_f64(mut all)
+    let shown = [std.text.fmt_f64_fixed(one, decimals) for one in [std.perf.stats.median_sorted(all[..]), all[0], all[all.len() - 1]]]
+    "${shown[0]} (${shown[1]} to ${shown[2]})"
+}
+
+fn time_addresses(folder: str) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { Refused, std.sys.IoError, std.Malformed } {
+    let names: Vec<str> = ["raw", "boot", "boot-logged", "boot-readers"]
+    if std.sys.Env.var_non_empty("MOSKITO") is .Some(_) { for name in ["moskito", "moskito-logged", "moskito-tuned"] { names.push(name.clone()) } }
+    let results: Vec<str> = []
+    for name in names {
+        let one = solution(name)
+        let project = one.prepare(folder)?
+        one.accept(folder, 1)?
+        let result = "$name: program ${std.text.fmt_f64_fixed(std.sys.Fs.read("$folder/$name-server")?.len().to_f64() / 1e6, 2)} MB"
+        if !name.contains("-") { result.push(", ${one.edits(project)?}") }
+        if name == "boot" || name == "moskito" { result.push(", ${one.queries(folder, project)?}") }
+        results.push(result)
+    }
+    let (rounds, seen): (u64, Vec<Vec<Vec<f64>>>) = (number("ROUNDS", 3), [[] for _ in names])
+    for round in 0..rounds { for step in 0..names.len() {
+        let at = if round % 2 == 0 { step } else { names.len() - 1 - step }
+        seen[at].push(solution(names[at]).loads(folder)?)
+    } }
+    for at in 0..names.len() {
+        say(results[at])
+        for (place, what, decimals) in [(0u64, "reads per second", 0u64), (1, "ms for 99% of the reads", 2), (2, "writes per second", 0), (3, "ms for 99% of the writes", 2), (4, "MB at most", 1)] {
+            say("    ${spread([sample[place] for sample in seen[at]], decimals)} $what")
+        }
+    }
+}
+
+/// Seconds to check and to build after changing one number.
+fn Solution.edits(s: Solution, project: str) -> str needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Refused, std.sys.IoError, std.Malformed } {
+    let (file, compiler) = ("$project/${s.file}", s.compiler()?)
+    let text = std.sys.Fs.read_text(file)?
+    expect("${s.file} has the limit 200", text.contains(" 200"))?
+    let (checks, builds): (Vec<f64>, Vec<f64>) = ([], [])
+    // The first turn warms the cache.
+    for turn in 0..4u64 {
+        std.sys.write_text(file, text.replace(" 200", " ${300 + turn}"))?
+        let check = std.time.Timer.start()
+        let _ = must(project, compiler, ["check"])?
+        let check_ms = check.elapsed_ms()
+        let build = std.time.Timer.start()
+        let _ = must("$project/${s.package}", compiler, ["build", "-o", "$project/edited"])?
+        if turn > 0 {
+            checks.push(check_ms.to_f64() / 1e3)
+            builds.push(build.elapsed_ms().to_f64() / 1e3)
+        }
+    }
+    std.sys.write_text(file, text)?
+    "check ${spread(checks, 2)} s and build ${spread(builds, 2)} s after an edit"
+}
+
+/// Microseconds of CPU for one read by primary key, without HTTP.
+fn Solution.queries(s: Solution, folder: str, project: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Refused, std.sys.IoError } {
+    let alone = "$folder/${s.name}-query"
+    let _ = must(".", "cp", ["-R", project.clone(), alone.clone()])?
+    for entry in std.sys.Fs.list("$alone/app")? { if entry.name.ends_with(".blood") && entry.name != "package.blood" { std.sys.Fs.remove("$alone/app/${entry.name}")? } }
+    std.sys.Fs.write("$alone/app/main.blood", std.sys.Fs.read("$ROOT/experiments/addresses/query.blood")?)?
+    let _ = must("$alone/app", s.compiler()?, ["build", "-o", "$alone/query"])?
+    let times: Vec<f64> = []
+    for _ in 0..3 {
+        // The program makes a million reads. The second line of `times` belongs to it, such as `0m7.710s 0m0.030s`.
+        let lines = must(alone, "sh", ["-c", "rm -f query.db*; ./query; times"])?.trim().split("\n")
+        let seconds: f64 = 0.0
+        for part in lines[lines.len() - 1].split(" ") {
+            let parts = part.replace("s", "").split("m")
+            seconds += (decimal(parts[0])) * 60.0 + (decimal(parts[1]))
+        }
+        times.push(seconds)
+    }
+    "${spread(times, 2)} us of CPU for a query"
+}
+
+/// Reads per second and their p99 in milliseconds, the same for writes, and the most memory in MB, with 32 connections.
+fn Solution.loads(s: Solution, folder: str) -> Vec<f64> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { Refused, std.sys.IoError, std.Malformed } {
+    for end in ["", "-wal", "-shm"] { std.sys.Fs.remove("$folder/load.db$end") ?? () }
+    let (settings, server): (Vec<(str, str)>, str) = ([("DATABASE_PATH", "$folder/load.db"), ("API_TOKENS", "ada=$ADA,bob=$BOB")], "$folder/${s.name}-server")
+    s.migrates(server, folder, settings)?
+    let api = Api.new(server, folder, settings, 1)?
+    defer { api.stop() }
+    let path = "${api.customer("Acme")?.0}/addresses"
+    let id = api.address(path, (place(), place()))?.split(":")[0].clone()
+    std.sys.write_text("$folder/post.lua", "wrk.method = 'POST'\nwrk.body = '${place()}'\nwrk.headers['Content-Type'] = 'application/json'\n")?
+    let results: Vec<f64> = []
+    for (target, script) in [("$path/$id", ""), (path, "$folder/post.lua")] {
+        let args: Vec<str> = ["-t1", "-c32", "-d${number("SECONDS", 3)}s", "--latency", "-H", "Authorization: Bearer $ADA"]
+        if !script.is_empty() { args.push("-s"); args.push(script.clone()) }
+        args.push("http://127.0.0.1:${api.servers[0].port}$target")
+        let report = must(folder, "wrk", args)?
+        expect("only good answers:\n$report", !report.contains("Non-2xx") && !report.contains("Socket errors"))?
+        results.push(decimal(word_after(report, "Requests/sec:")))
+        results.push(milliseconds(word_after(report, "\n     99%")))
+    }
+    let status = std.sys.Fs.read_text("/proc/${api.servers[0].child.pid()}/status")?
+    results.push((decimal(word_after(status, "VmHWM:"))) * 1024.0 / 1e6)
+    results
+}
+
+fn decimal(text: str) -> f64 { std.num.parse_f64(text) ?? 0.0 }
+
+/// `1.20ms`, `850.00us` or `2.10s`.
+fn milliseconds(text: str) -> f64 {
+    for (unit, factor) in [("us", 0.001f64), ("ms", 1.0), ("s", 1000.0)] { if text.ends_with(unit) { return (decimal(text.replace(unit, ""))) * factor } }
+    0.0
+}

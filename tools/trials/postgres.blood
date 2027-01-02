@@ -227,23 +227,64 @@ fn Server.ready(s: Server, status: u64) -> u64 needs { std.sys.Clock, std.sys.Ne
     waited.elapsed_ms()
 }
 
+/// Runs a statement in a transaction that stays open, with everything it locked.
+fn hold(statement: str) -> std.sys.IoChild needs { std.sys.Env, std.sys.Process } fails { Refused, std.sys.IoError } {
+    let command = std.sys.command("psql")
+    command.args = ["-qXAt", "-v", "ON_ERROR_STOP=1", database()?]
+    let lock = std.sys.spawn_io(command, std.sys.SpawnOptions.piped())?
+    let ready: Option<bool> = try {
+        lock.write_all(std.bytes.of_str("BEGIN; $statement;\n\\echo held\n").view_of())?
+        let seen = std.bytes.Bytes.new()
+        while !std.text.from_utf8_lossy(seen.view_of()).contains("held\n") { if lock.read_stdout_within(mut seen, 10_000_000_000)? == 0 { break } }
+        std.text.from_utf8_lossy(seen.view_of()).contains("held\n")
+    }
+    if ready != .Some(true) {
+        (move lock).abort()
+        fail Refused { reason: "psql could not hold: $statement" }
+    }
+    lock
+}
+
+fn release(mut lock: std.sys.IoChild) fails { Refused, std.sys.IoError } {
+    lock.write_all(std.bytes.of_str("ROLLBACK;\n\\q\n").view_of())?
+    ends_well("psql", mut lock, 10)?
+}
+
+/// Sends a request, and leaves its answer for `later_status`.
+fn asked_only(port: u16, line: str, token: str, body: str) -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError } {
+    let server = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None)?
+    std.sys.Net.send(server, std.bytes.of_str("$line HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer $token\r\nContent-Type: application/json\r\nContent-Length: ${body.len()}\r\n\r\n$body").view_of()) ?? ()
+    server
+}
+
+fn later_status(server: std.os.Fd, waited: std.time.Timer, longest_ms: u64) -> u64 needs { std.sys.Clock, std.sys.Net, std.tasks.Tasks } fails { Refused, std.sys.IoError } {
+    while std.sys.Net.readable(server)? == 0 {
+        expect("every answer comes within $longest_ms ms", waited.elapsed_ms() < longest_ms)?
+        pause(20)?
+    }
+    let answer = std.bytes.Bytes.new()
+    let _ = std.sys.Net.recv(server, mut answer)?
+    status_of(std.text.from_utf8_lossy(answer.view_of()))
+}
+
+fn query(statement: str) -> str needs { std.sys.Env, std.sys.Process } fails { Refused } {
+    let done = output(".", "psql", [database()?, "-qXAt", "-v", "ON_ERROR_STOP=1", "-c", statement.clone()])?
+    expect("psql runs $statement:\n${done.stderr}", code_of(done) == 0)?
+    done.stdout.trim()
+}
+
 /// A query that waits for a locked row ends by itself. The other requests go on, also when each thread waits for one.
 fn try_slow(project: str) needs { std.sys.Clock, std.sys.Env, std.sys.Net, std.sys.Process, std.tasks.Tasks } fails { Refused, std.sys.IoError } {
     let server = serve(project, [("DATABASE_URL", "${database()?}&options=-c%20search_path%3Dpublic")], .Inherit)?
     defer { server.stop() }
     let id = (server.ask("POST /notes", ADA, "{\"text\":\"milk\"}").json().get("id") ?? .Null).encode()
-    let command = std.sys.command("psql")
-    command.args = ["-qX", database()?]
-    let lock = std.sys.spawn_io(command, std.sys.SpawnOptions.piped())?
+    let lock = hold("SELECT id FROM notes WHERE id = $id FOR UPDATE")?
     defer { (move lock).abort() }
-    lock.write_all(std.bytes.of_str("BEGIN; SELECT id FROM notes WHERE id = $id FOR UPDATE;\n").view_of())?
-    expect("the row is locked", lock.read_stdout_within(mut std.bytes.Bytes.new(), 10_000_000_000)? > 0)?
     let (change, waited): (str, std.time.Timer) = ("{\"text\":\"oats\"}", std.time.Timer.start())
     let slow: Vec<std.os.Fd> = []
     defer { for one in move slow { std.sys.Net.close_quiet(move one) } }
     for _ in 0..10 {
-        slow.push(std.sys.Net.connect(std.sys.SocketAddr.localhost(server.port), .None)?)
-        std.sys.Net.send(slow[slow.len() - 1], std.bytes.of_str("PUT /notes/$id HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer $ADA\r\nContent-Type: application/json\r\nContent-Length: ${change.len()}\r\n\r\n$change").view_of())?
+        slow.push(asked_only(server.port, "PUT /notes/$id", ADA, change)?)
     }
     // Longer than /readyz needs to notice an outage.
     pause(5_000)?
@@ -251,19 +292,12 @@ fn try_slow(project: str) needs { std.sys.Clock, std.sys.Env, std.sys.Net, std.s
     for _ in 0..50 { expect("the server stays healthy while queries wait", server.get("/healthz", "") == 200)? }
     for one in slow { expect("the queries still wait", std.sys.Net.readable(one)? == 0)? }
     for one in slow {
-        while std.sys.Net.readable(one)? == 0 {
-            expect("every query ends within 13 seconds", waited.elapsed_ms() < 13_000)?
-            pause(20)?
-        }
-        let answer = std.bytes.Bytes.new()
-        let _ = std.sys.Net.recv(one, mut answer)?
-        let status = status_of(std.text.from_utf8_lossy(answer.view_of()))
+        let status = later_status(one, waited, 13_000)?
         expect("503 for a query that took too long, not $status", status == 503)?
     }
     expect("a query has about 10 seconds", waited.elapsed_ms() > 9_000)?
     expect("the server is ready after them", server.get("/readyz", "") == 200)?
-    lock.write_all(std.bytes.of_str("ROLLBACK;\n\\q\n").view_of())?
-    ends_well("psql", mut lock, 10)?
+    release(mut lock)?
     server.answers(200, "PUT /notes/$id", ADA, change)?
 }
 
