@@ -22,6 +22,7 @@ Add address management to an existing customer API. Check validation, permission
 - [Usage guide](docs/guide/README.md) explains what each part is for and builds a first API.
 - [Developer experience](docs/EXPERIENCE.md) describes the first five minutes.
 - [One task, three ways](experiments/addresses/README.md) compares plain Blood, Moskito and a prototype.
+- [The same API in Spring Boot](experiments/spring-boot/README.md) compares start, memory, speed, builds and image size.
 - [Two instances, one PostgreSQL](experiments/postgres/README.md) shows several copies of one app on one database.
 - [Change a table while both versions serve](experiments/schema-change/README.md) adds a required column without a failed request.
 - [One job, several instances](experiments/scheduled-jobs/README.md) runs scheduled work once, also when the working instance dies.
