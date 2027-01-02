@@ -60,7 +60,7 @@ Commit `package.lock`. Settings are environment variables: `HOST`, `PORT`, `DATA
 
 A web page can call the API only if its origin is in `WEB_ORIGINS`, such as `https://app.example.com,http://localhost:3000`. A request with any other `Origin` answers 403 and does not run, except for `/healthz`. That includes pages served from the address of the API itself, so list that too if you have any. `Cors` does not replace a login: browsers send no `Origin` with links and images, so never change data in a GET. Cookies are not supported, so send the token in the `Authorization` header.
 
-Every answer of the app carries `Cache-Control: no-store`, `X-Content-Type-Options: nosniff` and a `Content-Security-Policy` that allows nothing. A handler that sets one of them itself wins. Do that for an answer that a cache may keep, and for an HTML page, which the policy would leave without styles and scripts. Let the proxy that ends TLS send `Strict-Transport-Security`. In a project from before, add `boot.web.Secured` between `Cors` and `Logged`.
+Every answer carries `Cache-Control: no-store`, `X-Content-Type-Options: nosniff` and a `Content-Security-Policy` that allows nothing, except `/healthz`, `/readyz` and what the server itself refuses, such as a 413. A handler that sets one of them itself wins. Do that for an answer that a cache may keep, and for an HTML page, which the policy would leave without styles and scripts. Let the proxy that ends TLS send `Strict-Transport-Security`. In a project from before, add `boot.web.Secured` between `Cors` and `Logged`.
 
 ## Add a resource
 
@@ -237,7 +237,7 @@ Other languages can generate a client from an OpenAPI document, and API tools ca
 
 - Put the caller in the `WHERE` clause. A row of another user must answer 404, like a row that does not exist.
 - Write values into SQL as `$name` or `${expression}` inside `sql"..."`. They become parameters. Never build the text yourself.
-- Keep the layer order `Tokens, Notes.Live, Api.Live, Api.Http.App, GuardUnlessPublic, Cors, Secured, Logged, Health`. The guard must wrap the app, `Cors` must wrap the guard because browsers ask for permission without a token, and `Health` must wrap the guard so that it stays open.
+- Keep the layer order `Tokens, Notes.Live, Api.Live, Api.Http.App, GuardUnlessPublic, Cors, Secured, Logged, Health`. The guard must wrap the app, `Cors` must wrap the guard because browsers ask for permission without a token, `Secured` must wrap `Cors` so that a refused origin gets the headers too, and `Health` must wrap the guard so that it stays open.
 - After a 500 or 503, read the log on standard error. The `span` of a line is the `X-Request-Id` of the answer, so search for that. `boot.data.Logged` names the error and the SQL, without its parameters. It does write what stands in the SQL text itself, so keep secrets out of migrations. `stored` and `found` log a row that does not fit its struct, or is missing where the query needs one, without the SQL. Other errors of your own code are not logged, such as a wrong number of parameters.
 - Keep secrets in `std.Redacted<str>`, and never log them or write them into a file in the repository.
 

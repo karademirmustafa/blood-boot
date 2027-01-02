@@ -58,6 +58,12 @@ test "answers carry security headers, and the app can set its own" {
         assert refused.header("Content-Security-Policy") == .Some("default-src 'none'; frame-ancestors 'none'")
         assert refused.header("X-Content-Type-Options") == .Some("nosniff")
     }
+    // A refused origin does not reach the app. So `Secured` has to wrap `Cors`.
+    provide { Closed, Cors([]), Secured } {
+        let foreign = http.call(.Get, "/", "Origin: https://app.example\r\n", "")
+        assert foreign.status == 403
+        assert foreign.header("Cache-Control") == .Some("no-store")
+    }
     provide { Cached, Secured } {
         let kept = http.call(.Get, "/")
         assert kept.headers.split("ache-").len() == 2
