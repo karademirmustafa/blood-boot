@@ -9,7 +9,7 @@ Reviewed on 2027-01-02. The goal is to offer what comparable frameworks offer, e
 ## Rules for every added feature
 
 - It is an optional package. A service that does not use it does not build it and gets no larger and no slower.
-- Where several products do the same job, such as message brokers, [decision 2](../docs/decisions/0002-providers.md) applies: an app adds only the package of the product it runs.
+- Where several products do the same job, such as message brokers, we follow the [proposal for providers](../docs/decisions/0002-providers.md): an app adds only the package of the product it runs.
 - We check Blood's own packages first and add only what is missing.
 - Its pull request records requests per second, latency, memory and binary size with and without the feature. Where Spring Boot has the same feature, it is measured on the same machine.
 - It works with several instances, or its documentation says that it does not.
@@ -45,6 +45,7 @@ Reviewed on 2027-01-02. The goal is to offer what comparable frameworks offer, e
 | Security headers | Spring Security, Django | Nothing | BB-061 |
 | Durable background work | Laravel queues, NestJS, Django tasks | `schedule` for retries | BB-062 |
 | Rules declared on fields | Bean Validation, NestJS, Laravel | Nothing | BB-110 |
+| Fixed tokens without the package for an identity provider | Our addition | `jwt`, which both share today | BB-099 |
 | Public routes beside protected ones | Spring Security, ASP.NET Core | A mark in the route description (`is_public`). We did not find how to set it. | BB-070 |
 | Readiness that checks the database | `health` endpoint, ASP.NET Core | Nothing | BB-071 |
 | Cached results | Spring Boot, Laravel, Django | `cache` | BB-072 |
