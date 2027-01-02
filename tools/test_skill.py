@@ -76,6 +76,10 @@ def add_resources(compiler, project):
     assert add("Task", "tasks", "title:text:sort", "done:bool:filter", "minutes:int:filter:sort") == 0
     assert add("Partner", "partner_api", "quantity:int") == 0
     assert add("OrderLine", "order_lines", "quantity:int:sort", "task:tasks", "note:notes") == 0
+    assert add("Category", "categories", "name:text:sort", "--writers", "admin") == 0
+    assert add("Shelf", "shelves", "category:categories", "size:int", "--writers", "shelf-keeper") == 0
+    assert add("Plan", "plans", "category:categories", "title:text") == 0
+    assert add("Step", "steps", "plan:plans", "category:categories:filter", "title:text:sort") == 0
     api = project / "app/api.blood"
     api.write_text(api.read_text() + "\n@derive(Copy, Eq)\nenum Priority { Low, High }\n")
     before = files()
@@ -101,10 +105,14 @@ def add_resources(compiler, project):
         ["Order", "schema_migrations", "total:int"],
         ["Order", "sqlite_stats", "total:int"],
         ["Owner", "tasks_owner", "total:int"],
+        ["Order", "orders", "task:tasks", "--writers", "admin"],
+        ["Order", "orders", "total:int", "--writers"],
+        ["Order", "orders", "total:int", "--writers", ""],
+        ["Order", "orders", "total:int", "--writers", 'a"b'],
     ):
         assert add(*refused) == 2, refused
         assert files() == before, refused
-    needs = "layer Api.Live: Api needs { Notes, Tasks, PartnerApi, OrderLines }"
+    needs = "layer Api.Live: Api needs { Notes, Tasks, PartnerApi, OrderLines, Categories, Shelves, Plans, Steps }"
     for old, new in (("fn migrations()", "fn changes()"), (needs, needs + " fails { X }")):
         assert old in before["api.blood"]
         api.write_text(before["api.blood"].replace(old, new))
@@ -112,6 +120,18 @@ def add_resources(compiler, project):
         assert add("Order", "orders", "total:int") == 2
         assert files() == changed
     api.write_text(before["api.blood"])
+    main = project / "app/main.blood"
+    main.write_text(before["main.blood"].replace(", boot.auth.Roles(boot.auth.roles(settings.roles)?)", ""))
+    changed = files()
+    assert changed != before and add("Order", "orders", "total:int", "--writers", "admin") == 2
+    assert files() == changed
+    # An identity provider can give the roles too.
+    main.write_text(changed["main.blood"].replace("boot.auth.Tokens(", "boot.auth.Provider("))
+    assert add("Order", "orders", "total:int", "--writers", "admin") == 0
+    for name in files().keys() - before.keys():
+        (project / "app" / name).unlink()
+    for name, text in before.items():
+        (project / "app" / name).write_text(text)
     notes = project / "app/notes.blood"
     notes.write_text(before["notes.blood"].replace("owner TEXT NOT NULL", "writer TEXT NOT NULL"))
     changed = files()
@@ -180,7 +200,7 @@ def serving(project, **options):
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
-    settings = {"PORT": str(port), "API_TOKENS": "ada=secret", "WEB_ORIGINS": "https://app.example"}
+    settings = {"PORT": str(port), "API_TOKENS": "ada=secret,bob=other", "API_ROLES": "ada=admin", "WEB_ORIGINS": "https://app.example"}
     server = subprocess.Popen([project / "server"], cwd=project, env={**os.environ, **settings}, **options)
     try:
         base = f"http://127.0.0.1:{port}"
@@ -304,16 +324,20 @@ def check_server(project):
         assert status(urllib.request.Request(f"{base}/tasks/1", headers=headers, method="DELETE")) == 409
         assert status(urllib.request.Request(f"{base}/order_lines/1", headers=headers, method="DELETE")) == 204
         assert status(urllib.request.Request(f"{base}/tasks/1", headers=headers, method="DELETE")) == 204
+        category, bob = b'{"name":"food"}', {**headers, "Authorization": "Bearer other"}
+        assert status(urllib.request.Request(f"{base}/categories", category, bob)) == 403
+        assert status(urllib.request.Request(f"{base}/categories", category, headers)) == 201
+        assert status(urllib.request.Request(f"{base}/categories/1", headers=bob)) == 200
         server.send_signal(signal.SIGTERM)
         assert server.wait(timeout=10) == 0
 
 
 def rebuild_notes(project):
     """SQLite changes some tables only by building a new one while foreign keys are off."""
-    api, last = project / "app/api.blood", "OrderLines.migration(4),\n"
+    api, last = project / "app/api.blood", "Steps.migration(8),\n"
     text = api.read_text()
     assert text.count(last) == 1
-    api.write_text(text.replace(last, last + """        sql.Migration { version: 5, name: "rebuild_notes", up: "PRAGMA foreign_keys = OFF; CREATE TABLE new_notes(id INTEGER PRIMARY KEY, owner TEXT NOT NULL, text TEXT NOT NULL); INSERT INTO new_notes SELECT * FROM notes; DROP TABLE notes; ALTER TABLE new_notes RENAME TO notes" },
+    api.write_text(text.replace(last, last + """        sql.Migration { version: 9, name: "rebuild_notes", up: "PRAGMA foreign_keys = OFF; CREATE TABLE new_notes(id INTEGER PRIMARY KEY, owner TEXT NOT NULL, text TEXT NOT NULL); INSERT INTO new_notes SELECT * FROM notes; DROP TABLE notes; ALTER TABLE new_notes RENAME TO notes" },
 """))
 
 

@@ -30,7 +30,7 @@ Reviewed on 2027-01-02. The goal is to offer what comparable frameworks offer, e
 | `opentelemetry` | `boot.otel`, [tested](../experiments/telemetry/README.md) with the collector |
 | `mappings` endpoint | `boot.describe`, as JSON and OpenAPI |
 | CORS, request log | `boot.web.Cors` and `boot.web.Logged` |
-| Roles (Spring Security, Django) | `boot.auth.user_with_role`, from a setting or the token of an identity provider |
+| Roles (Spring Security, Django) | `boot.auth.user_with_role`, from a setting or the token of an identity provider. The generator writes tables that all read and one role changes. |
 | Limit of requests per user (Quarkus, Laravel, ASP.NET Core) | `boot.auth.Limited`, per instance |
 | `test` | Blood's tests call the app without a socket, each on an empty database |
 | Executable jar, AOT cache, native image | One native binary. There is no JVM to start or warm up. |
@@ -45,7 +45,6 @@ Reviewed on 2027-01-02. The goal is to offer what comparable frameworks offer, e
 | Changes that break clients | [Moskito](MOSKITO.md) | Nothing | BB-054 |
 | Requests without a running server | [Moskito](MOSKITO.md) | Tests that call the app | BB-058 |
 | Pending migrations shown before they run | Django, Laravel | Nothing | BB-059 |
-| Tables that all users share | Our own trial of the guide | Nothing | BB-101 |
 | Security headers | Spring Security, Django | Nothing | BB-061 |
 | Durable background work | Laravel queues, NestJS, Django tasks | `schedule` for retries | BB-062 |
 | Rules declared on fields | Bean Validation, NestJS, Laravel | Nothing | BB-110 |
