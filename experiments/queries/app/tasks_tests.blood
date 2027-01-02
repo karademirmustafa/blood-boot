@@ -12,6 +12,7 @@ test "filters, order, joins and updates give the right rows" {
             let task = Task.c()
             assert sql"SELECT count(*) FROM tasks WHERE ${boot.query.eq(task.note, .None)}".scalar<i64>()? == 2
             assert sql"SELECT count(*) FROM tasks WHERE ${boot.query.eq(task.title, "' OR 1=1 --")}".scalar<i64>()? == 1
+            assert sql"SELECT count(*) FROM tasks WHERE ${boot.query.one_of(task.note, [Option.None, .Some("x")])}".scalar<i64>()? == 1
             let none: Vec<i64> = []
             assert sql"SELECT count(*) FROM tasks WHERE ${boot.query.one_of(task.id, none)}".scalar<i64>()? == 0
         }
@@ -26,9 +27,9 @@ test "a struct that does not fit the migrations is noticed" {
     provide { std.sys.Host } {
         provide { sql.sqlite.Memory } {
             fill()?
-            boot.query.exists(Project.table(), Project.cols())?
-            boot.query.exists(Task.table(), Task.cols())?
-            assert (try boot.query.exists(Renamed.table(), Renamed.cols())) is .Err(_)
+            boot.query.has_columns(Project.table(), Project.cols())?
+            boot.query.has_columns(Task.table(), Task.cols())?
+            assert (try boot.query.has_columns(Renamed.table(), Renamed.cols())) is .Err(_)
         }
     }
 }

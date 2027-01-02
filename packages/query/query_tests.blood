@@ -15,7 +15,7 @@ test "conditions name the table" {
     assert written(eq(task.title, "a"))? == r#""tasks"."title" = $1"#
     assert written(one_of(task.id, [1, 2]))? == r#""tasks"."id" IN ($1, $2)"#
     assert written(same(Step.c().task_id, task.id))? == r#""steps"."task_id" = "tasks"."id""#
-    assert written(desc(task.id))? == r#""tasks"."id" DESC NULLS LAST"#
+    assert written(desc(task.id))? == r#""tasks"."id" DESC"#
     assert written(set(task.title, "a"))? == r#""title" = $1"#
 }
 

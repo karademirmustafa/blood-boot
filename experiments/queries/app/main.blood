@@ -13,7 +13,11 @@ fn typed_row() -> u64 needs { sql.Db } fails { sql.Error } {
 
 fn plain_list() -> u64 needs { sql.Db } fails { sql.Error } {
     let (title, minutes) = ("milk", 5i64)
-    sql"SELECT id, project_id, title, minutes, note FROM tasks WHERE title = $title AND minutes > $minutes ORDER BY id LIMIT 100".query_as<Task>()?.len()
+    sql"SELECT id, project_id, title, minutes, note FROM tasks WHERE title = $title AND minutes > $minutes ORDER BY id ASC LIMIT 100".query_as<Task>()?.len()
+}
+
+fn typed_ids() -> u64 needs { sql.Db } fails { sql.Error } {
+    sql"SELECT id, project_id, title, minutes, note FROM tasks WHERE ${boot.query.one_of(Task.c().id, [1])}".query_as<Task>()?.len()
 }
 
 fn typed_list() -> u64 needs { sql.Db } fails { sql.Error } { list(.Some("milk"), .Some(5), .Oldest)?.len() }
@@ -25,6 +29,7 @@ pub fn main() fails { sql.Error } {
             for _ in 0..5 {
                 time<sql.Error>("plain row", || plain_row()?)?
                 time<sql.Error>("typed row", || typed_row()?)?
+                time<sql.Error>("typed ids", || typed_ids()?)?
                 time<sql.Error>("plain list", || plain_list()?)?
                 time<sql.Error>("typed list", || typed_list()?)?
             }

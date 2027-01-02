@@ -1,5 +1,6 @@
 /// Conditions whose value must have the type of the column. `sql.eq` and its relatives take any value.
 /// Columns come from `@derive(sql.Table)`, and each is written with its table, so joins stay clear.
+/// That rules out aliases: write a self-join with `Col.of`, or in plain SQL.
 namespace boot.query
 
 /// `.None` looks for NULL, which a plain `=` never finds.
@@ -12,24 +13,27 @@ pub fn ne<T: sql.ToVal>(column: sql.Col<T>, value: T) -> sql.Query {
     match try sql.ToVal.to_val(value) { .Ok(.Null) => sql.is_not_null(full(column)), _ => sql.ne(full(column), value) }
 }
 
+/// Here and in the next four, `.None` matches nothing, as in SQL.
 pub fn lt<T: sql.ToVal>(column: sql.Col<T>, value: T) -> sql.Query { sql.lt(full(column), value) }
 pub fn le<T: sql.ToVal>(column: sql.Col<T>, value: T) -> sql.Query { sql.le(full(column), value) }
 pub fn gt<T: sql.ToVal>(column: sql.Col<T>, value: T) -> sql.Query { sql.gt(full(column), value) }
 pub fn ge<T: sql.ToVal>(column: sql.Col<T>, value: T) -> sql.Query { sql.ge(full(column), value) }
 
+/// The database prepares such a query again each time, because the length varies.
 pub fn one_of<T: sql.ToVal>(column: sql.Col<T>, values: [T]) -> sql.Query { sql.in_list(full(column), values) }
 
-/// For a join: both columns must have the same type.
+/// For a join. Both columns must have the same type, so a link that can be missing needs plain SQL.
 pub fn same<T>(left: sql.Col<T>, right: sql.Col<T>) -> sql.Query { sql"${full(left)} = ${full(right)}" }
 
-pub fn asc<T>(column: sql.Col<T>) -> sql.Query { sql.asc(full(column)) }
-pub fn desc<T>(column: sql.Col<T>) -> sql.Query { sql.desc(full(column)) }
+/// Unlike `sql.asc` and `sql.desc`, these leave the place of NULL to the database, so that PostgreSQL can use an ordinary index.
+pub fn asc<T>(column: sql.Col<T>) -> sql.Query { sql"${full(column)} ASC" }
+pub fn desc<T>(column: sql.Col<T>) -> sql.Query { sql"${full(column)} DESC" }
 
 /// A new value for `UPDATE`, to use in `sql.set_all`.
 pub fn set<T: sql.ToVal>(column: sql.Col<T>, value: T) -> sql.Query { sql.assign(column, value) }
 
 /// Fails if the database lacks the table or a column of `table`. Put it in a test after the migrations.
-pub fn exists(table: sql.Query, columns: sql.Query) needs { sql.Db } fails { sql.Error } {
+pub fn has_columns(table: sql.Query, columns: sql.Query) needs { sql.Db } fails { sql.Error } {
     let _ = sql"SELECT $columns FROM $table WHERE 1 = 0".exec()?
 }
 
