@@ -26,8 +26,8 @@ pub fn openapi(contract: http.ApiContract, types: Types, version: str) -> str fa
         paths.push(first.path, std.json.ObjectBuilder.finish(move methods))
     }
     let schemas = std.json.object()
-    let named: Vec<str> = []
-    push_schemas(types, mut named, mut schemas)
+    let named: Vec<(str, str)> = []
+    push_schemas(types, mut named, mut schemas)?
     let bearer = object([("type", string("http")), ("scheme", string("bearer"))])
     std.json.encode(object([
         ("openapi", string("3.1.0")),
@@ -40,15 +40,20 @@ pub fn openapi(contract: http.ApiContract, types: Types, version: str) -> str fa
     ]))
 }
 
-fn push_schemas(types: Types, mut named: Vec<str>, mut out: std.json.ObjectBuilder) {
+/// A type is named without the namespace of its service, so two services can have different types with one name.
+fn push_schemas(types: Types, mut named: Vec<(str, str)>, mut out: std.json.ObjectBuilder) fails { Unsupported } {
     for o in types.operations {
         for t in o.types {
-            if t.name.len() == 0 || named.contains(t.name) { continue }
-            named.push(t.name.clone())
+            if t.name.len() == 0 { continue }
+            let text = std.json.encode(t.schema)
+            let same = [n.1 == text for n in named if n.0 == t.name]
+            if same.contains(false) { fail Unsupported { reason: "two different types are called ${t.name}" } }
+            if same.len() > 0 { continue }
+            named.push((t.name.clone(), text))
             out.push(t.name, t.schema)
         }
     }
-    for m in types.mounted { push_schemas(m.types, mut named, mut out) }
+    for m in types.mounted { push_schemas(m.types, mut named, mut out)? }
 }
 
 fn method(e: http.EndpointContract) -> str fails { Unsupported } {
@@ -74,7 +79,7 @@ fn operation(e: http.EndpointContract, types: Types, mut ids: Vec<str>) -> std.j
             .Form => op.push("requestBody", body("application/x-www-form-urlencoded", schema(p.type_name, type_of(e, known, p.name)?))),
             // With `@http.body` or `@http.form` beside it, that one says more.
             .RawBody => if !e.params.any({ q => q.location is .Body | .Form }) { op.push("requestBody", body("application/octet-stream", object([]))) },
-            _ => push_parameters(mut parameters, p, type_of(e, known, p.name)?),
+            _ => push_parameters(mut parameters, e, p, type_of(e, known, p.name)?)?,
         }
     }
     // The contract leaves out what stands in the path of a mount. The service that mounts checks it.
@@ -110,14 +115,22 @@ fn type_of(e: http.EndpointContract, known: Operation, input: str) -> view Type 
     fail unsupported(e, NO_TYPES)
 }
 
-fn push_parameters(mut out: Vec<std.json.Value>, p: http.ParamContract, t: Type) {
-    if p.location is .Query && t.schema.get_view("properties") is .Some(.Object { keys, values }) {
-        for i in 0..keys.len() {
-            out.push(parameter(keys.get(i), p.location, without_null(values.get(i)), is_required(t.schema, keys.get(i))))
-        }
+fn push_parameters(mut out: Vec<std.json.Value>, e: http.EndpointContract, p: http.ParamContract, t: Type) fails { Unsupported } {
+    let optional = inside(p.type_name, "Option<")
+    let .Some(.Object { keys, values }) = t.schema.get_view("properties") else {
+        out.push(parameter(p.wire_name, p.location, schema(optional ?? p.type_name.clone(), t), p.required))
         return
     }
-    out.push(parameter(p.wire_name, p.location, schema(inside(p.type_name, "Option<") ?? p.type_name.clone(), t), p.required))
+    // The contract marks a query struct only by this. Any other struct is one value with a text form of its own.
+    if !(p.location is .Query) || p.required || optional is .Some(_) || inside(p.type_name, "Vec<") is .Some(_) {
+        fail unsupported(e, "reads ${p.wire_name} as a struct, whose text form is not known")
+    }
+    for i in 0..keys.len() {
+        let field = without_null(values.get(i))
+        // A missing list is an empty one.
+        let list = field.get_view("type") is .Some(.Str { value }) && value == "array"
+        out.push(parameter(keys.get(i), p.location, field, !list && is_required(t.schema, keys.get(i))))
+    }
 }
 
 fn parameter(name: str, location: http.ParamIn, move schema: std.json.Value, required: bool) -> std.json.Value {
@@ -127,6 +140,7 @@ fn parameter(name: str, location: http.ParamIn, move schema: std.json.Value, req
 /// A parameter is missing or has a value. It is never `null`.
 fn without_null(schema: std.json.Value) -> std.json.Value {
     let .Object { keys, values } = schema else { return schema.clone() }
+    if schema.get_view("anyOf") is .Some(.List { items }) { return items.get(0).clone() }
     let out = std.json.object()
     for i in 0..keys.len() {
         let value = match values.get(i) {
@@ -162,7 +176,8 @@ fn responses(e: http.EndpointContract, known: Operation) -> std.json.Value fails
         }
     }
     let out = std.json.object()
-    if e.response_type != "Response" { out.push("${e.status}", success(e, known)?) }
+    // `http.Response` has no type in `known`. A type of the service with that name does.
+    if e.response_type != "Response" || known.types.any({ t => t.input == "" }) { out.push("${e.status}", success(e, known)?) }
     for (status, names) in statuses { out.push("$status", object([("description", string(names))])) }
     out.push("default", object([("description", string("Any other answer"))]))
     std.json.ObjectBuilder.finish(move out)

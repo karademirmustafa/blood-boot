@@ -97,7 +97,7 @@ fn innermost(s: std.meta.Schema, ty: std.meta.Ty) -> std.meta.Ty {
     ty
 }
 
-/// `Note.Input` beside the service and `other.Note` elsewhere, so that two types never share a name.
+/// `Note.Input` beside the service and `other.Note` elsewhere. The contract would call the first one only `Input`.
 /// Empty for a type without a name of its own, and nothing for one that holds a whole request or answer.
 fn type_name(s: std.meta.Schema, ty: std.meta.Ty, home: str) -> Option<str> {
     match std.meta.ty_node(s, ty) {
