@@ -101,7 +101,7 @@ test "only the owner can work with @table@" {
             assert http.call(.Get, "/@table@/1", bob).status == 404
             assert http.call(.Put, "/@table@/1", bob, input).status == 404
             assert http.call(.Delete, "/@table@/1", bob).status == 404
-@link_tests@            assert http.call(.Post, "/@table@", ada, "{}").status == 422
+@link_tests@@blank_test@            assert http.call(.Post, "/@table@", ada, "{}").status == 422
             assert http.call(.Get, "/@table@").status == 401
             assert http.call(.Delete, "/@table@/1", ada).status == 204
             assert http.call(.Get, "/@table@/1", ada).status == 404
@@ -306,6 +306,13 @@ fn cleaned(fields: Vec<Field>) -> str {
     "        let problems = boot.data.Problems.new()\n$lines        problems.done()?\n"
 }
 
+fn blank_test(table: str, fields: Vec<Field>) -> str {
+    let named = list(fields, "", |f| if f.kind == .Text { "            assert blank.contains(\"#/${f.name}\")\n" } else { "" })
+    if named.is_empty() { return "" }
+    let input = list(fields, ",", |f| sample(f, " ", "1"))
+    "            let blank = http.call(.Put, \"/$table/1\", ada, r#\"{$input}\"#).body.as_bytes().to_str()?\n$named"
+}
+
 fn sample(f: Field, text: str, link: str) -> str {
     let value = match f.kind { .Text => "\"$text\"", .Int => "7", .Bool => "true", .Link => link }
     "\"${f.name}\":$value"
@@ -401,6 +408,7 @@ fn add(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { Refused, std.
         ("clean", cleaned(fields)),
         ("input", list(fields, ",", |f| sample(f, " x ", "1"))),
         ("output", list(fields, ",", |f| sample(f, "x", "1"))),
+        ("blank_test", blank_test(table, fields)),
         ("wrong", list(fields, ",", |f| sample(f, "x", "2"))),
         ("layers", others),
     ]

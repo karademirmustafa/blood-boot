@@ -60,8 +60,8 @@ def main(compiler):
                 source = project / "app/main.blood"
                 text = source.read_text()
                 # The longest note changes from 200 to 300 characters, which the handler and its test both use.
-                assert text.count("boot.data.text(input.text, 200)") == 1
-                source.write_text(text.replace("boot.data.text(input.text, 200)", "boot.data.text(input.text, 300)"))
+                assert text.count('problems.text("text", input.text, 200)') == 1
+                source.write_text(text.replace('problems.text("text", input.text, 200)', 'problems.text("text", input.text, 300)'))
                 timed("one line", after_edit)
                 shutil.rmtree(work)
             results.append({kind: [round(value, 3) for value in values] for kind, values in times.items()})
