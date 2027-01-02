@@ -1,4 +1,4 @@
-# Only for the test: the data is gone when the pod is deleted.
+# Only for the test: the data stays on one node, without a backup.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -15,7 +15,7 @@ spec:
           ports: [{ containerPort: 5432 }]
           readinessProbe: { exec: { command: [pg_isready, -U, postgres, -h, 127.0.0.1] }, periodSeconds: 1 }
           volumeMounts: [{ name: data, mountPath: /var/lib/postgresql/data }]
-      volumes: [{ name: data, emptyDir: {} }]
+      volumes: [{ name: data, hostPath: { path: /var/postgres, type: DirectoryOrCreate } }]
 ---
 apiVersion: v1
 kind: Service

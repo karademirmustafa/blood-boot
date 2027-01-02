@@ -9,15 +9,20 @@ import sys
 import tempfile
 import threading
 import time
+import uuid
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-CLUSTER = "blood-boot-test"
+# The name of the cluster and the images. New each time, so that nothing of yours is replaced or deleted.
+NAME = f"blood-boot-{uuid.uuid4().hex[:8]}"
 POSTGRES = "postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93"
 CLIENTS = 16
+# Long enough for the readiness probe to give up.
+OUTAGE = 15
+IMAGES = [f"{NAME}:{tag}" for tag in (1, 2, "postgres")]
 
 
 def run(*command, cwd=None, text=None, timeout=300):
@@ -48,13 +53,13 @@ def build(compiler, work):
     subprocess.run([compiler, "build", "app.main", "-o", work / "server"], cwd=project, check=True, timeout=300,
                    env={**os.environ, "BLOOD_CPU": "generic"})
     for version in (1, 2):
-        run("docker", "build", "-q", "-f", HERE / "Dockerfile", "--label", f"version={version}", "-t", f"my-api:{version}", work)
+        run("docker", "build", "-q", "-f", HERE / "Dockerfile", "--label", f"version={version}", "-t", f"{NAME}:{version}", work)
     # Built, not tagged: kind cannot load an image for several platforms of which only one is here.
-    run("docker", "build", "-q", "-t", "postgres:test", "-", text=f"FROM {POSTGRES}")
+    run("docker", "build", "-q", "-t", f"{NAME}:postgres", "-", text=f"FROM {POSTGRES}")
 
 
 def manifest(name, version):
-    return (HERE / name).read_text().replace("my-api:1", f"my-api:{version}").replace("migrate-1", f"migrate-{version}")
+    return (HERE / name).read_text().replace("image: my-api:1", f"image: {NAME}:{version}").replace("migrate-1", f"migrate-{version}")
 
 
 def release(version):
@@ -103,6 +108,12 @@ class Load:
         self.pool = ThreadPoolExecutor(CLIENTS)
         self.jobs = [self.pool.submit(self.client, number % 2 == 1) for number in range(CLIENTS)]
 
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.stop.set()
+
     def client(self, keep):
         seen, client = Counter(), http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
         while not self.stop.is_set():
@@ -131,8 +142,8 @@ class Load:
 
 def check(port):
     kubectl("create", "secret", "generic", "my-api", "--from-literal=API_TOKENS=ada=secret",
-            "--from-literal=DATABASE_URL=postgres://postgres:local-test@postgres:5432/postgres?sslmode=disable")
-    kubectl("apply", "-f", str(HERE / "postgres.yaml"))
+            "--from-literal=DATABASE_URL=postgres://postgres:local-test@postgres:5432/postgres?sslmode=disable&connect_timeout=3")
+    kubectl("apply", "-f", "-", text=(HERE / "postgres.yaml").read_text().replace("postgres:test", f"{NAME}:postgres"))
     kubectl("rollout", "status", "deployment/postgres", "--timeout=120s")
     release(1)
     kubectl("patch", "service", "my-api", "-p", '{"spec":{"type":"NodePort","ports":[{"port":80,"nodePort":30080}]}}')
@@ -143,25 +154,33 @@ def check(port):
     expect("first note", (status, json.loads(note)), (201, {"id": 1, "text": "milk"}))
     client.close()
 
-    load, started = Load(port), time.monotonic()
-    release(2)
-    rolled_out()
-    wait_until("the end of the old pods", lambda: len(pods(".metadata.name")) == 2)
-    print(f"release took {time.monotonic() - started:.0f} s")
-    load.report("a release")
-    expect("images", set(pods(".spec.containers[0].image")), {"my-api:2"})
+    failing = manifest("migrate.yaml", 2).replace("backoffLimit: 3", "backoffLimit: 0").replace("[migrate]", "[wrong]")
+    kubectl("apply", "-f", "-", text=failing)
+    kubectl("wait", "--for=condition=failed", "--timeout=60s", "job/my-api-migrate-2")
+    kubectl("delete", "job", "my-api-migrate-2")
+    with Load(port) as load:
+        started = time.monotonic()
+        release(2)
+        rolled_out()
+        wait_until("the end of the old pods", lambda: len(pods(".metadata.name")) == 2)
+        print(f"release took {time.monotonic() - started:.0f} s")
+        load.report("a release")
+    expect("images", set(pods(".spec.containers[0].image")), {f"{NAME}:2"})
 
-    load = Load(port)
-    kubectl("apply", "-f", "-", text=manifest("app.yaml", 3))
-    wait_until("the pod without an image", lambda: "my-api:3" in pods(".spec.containers[0].image"))
-    time.sleep(5)
-    expect("pods that serve", pods(".status.containerStatuses[0].ready").count("true"), 2)
-    kubectl("rollout", "undo", "deployment/my-api")
-    rolled_out()
-    load.report("a version that does not start")
+    with Load(port) as load:
+        kubectl("apply", "-f", "-", text=manifest("app.yaml", 2).replace("          envFrom", "          args: [wrong]\n          envFrom"))
+        wait_until("the second crash of the new pod", lambda: set(pods(".status.containerStatuses[0].restartCount")) - {"0", "1"})
+        expect("pods that serve", pods(".status.containerStatuses[0].ready").count("true"), 2)
+        kubectl("rollout", "undo", "deployment/my-api")
+        rolled_out()
+        load.report("a version that crashes")
 
-    kubectl("exec", "deployment/postgres", "--", "sh", "-c", "kill -INT 1")
+    kubectl("scale", "deployment/postgres", "--replicas=0")
     wait_until("the database stop", lambda: answers(port) == 503)
+    time.sleep(OUTAGE)
+    expect(f"answer after {OUTAGE} s without the database", answers(port), 503)
+    expect("pods that are ready", pods(".status.containerStatuses[0].ready").count("true"), 2)
+    kubectl("scale", "deployment/postgres", "--replicas=1")
     wait_until("the first read after the database is back", lambda: answers(port) == 200)
     expect("restarts of the app", set(pods(".status.containerStatuses[0].restartCount")), {"0"})
 
@@ -172,16 +191,17 @@ def main(compiler):
         os.environ["KUBECONFIG"] = str(work / "kubeconfig")
         build(compiler, work)
         try:
-            run("kind", "create", "cluster", "--name", CLUSTER, "--config", HERE / "kind.yaml", "--wait", "120s")
-            run("kind", "load", "docker-image", "--name", CLUSTER, "my-api:1", "my-api:2", "postgres:test")
-            address = run("docker", "port", f"{CLUSTER}-control-plane", "30080")
+            run("kind", "create", "cluster", "--name", NAME, "--config", HERE / "kind.yaml", "--wait", "120s")
+            run("kind", "load", "docker-image", "--name", NAME, *IMAGES)
+            address = run("docker", "port", f"{NAME}-control-plane", "30080")
             check(int(address.rsplit(":", 1)[1]))
         except BaseException:
             for what in (["get", "pods,jobs"], ["describe", "pods"], ["logs", "-l", "app=my-api", "--tail=20"]):
                 print(subprocess.run(["kubectl", *what], capture_output=True, text=True).stdout[-3000:])
             raise
         finally:
-            subprocess.run(["kind", "delete", "cluster", "--name", CLUSTER], timeout=120)
+            subprocess.run(["kind", "delete", "cluster", "--name", NAME], timeout=120)
+            subprocess.run(["docker", "rmi", *IMAGES], stdout=subprocess.DEVNULL, timeout=60)
 
 
 if __name__ == "__main__":
