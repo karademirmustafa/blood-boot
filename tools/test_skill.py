@@ -74,7 +74,7 @@ def add_resources(tool, project):
     """Several resources, so that each one finds those before it. cli/main_tests.blood covers what the tool refuses."""
     run(tool, "add", "Task", "tasks", "title:text:sort:max=80", "done:bool:filter", "minutes:int:filter:sort:min=1:max=5", cwd=project)
     run(tool, "add", "Partner", "partner_api", "quantity:int", cwd=project)
-    run(tool, "add", "OrderLine", "order_lines", "quantity:int:sort:min=10", "task:tasks", "note:notes:optional", "code:text:unique:filter", "remark:text:optional:max=500", cwd=project)
+    run(tool, "add", "OrderLine", "order_lines", "quantity:int:sort:min=10", "task:tasks", "note:notes:optional", "code:text:unique:filter", "belongs_to:text:optional:max=80", cwd=project)
     run(tool, "add", "Category", "categories", "name:text:sort:unique", "--writers", "admin", cwd=project)
     run(tool, "add", "Shelf", "shelves", "category:categories", "co_owner:text", "size:int", "--writers", "shelf-keeper", cwd=project)
     run(tool, "add", "Plan", "plans", "shelf:shelves", "title:text", cwd=project)
