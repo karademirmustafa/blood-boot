@@ -75,8 +75,8 @@ def add_resources(tool, project):
     run(tool, "add", "Partner", "partner_api", "quantity:int", cwd=project)
     run(tool, "add", "OrderLine", "order_lines", "quantity:int:sort", "task:tasks", "note:notes", cwd=project)
     run(tool, "add", "Category", "categories", "name:text:sort", "--writers", "admin", cwd=project)
-    run(tool, "add", "Shelf", "shelves", "category:categories", "size:int", "--writers", "shelf-keeper", cwd=project)
-    run(tool, "add", "Plan", "plans", "category:categories", "title:text", cwd=project)
+    run(tool, "add", "Shelf", "shelves", "category:categories", "co_owner:text", "size:int", "--writers", "shelf-keeper", cwd=project)
+    run(tool, "add", "Plan", "plans", "shelf:shelves", "title:text", cwd=project)
     run(tool, "add", "Step", "steps", "plan:plans", "category:categories:filter", "title:text:sort", cwd=project)
 
 

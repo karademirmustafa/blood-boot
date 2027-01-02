@@ -116,7 +116,9 @@ test "add refuses what does not fit" {
         refuses("add Order orders total:int --writers admin", "gives nobody a role")?
         edit("app/main.blood", "boot.auth.Tokens(", "boot.auth.Provider(")?
         assert boot("add Order orders total:int --writers admin")? == ""
+        // A check of a role alone does not make a table shared.
         edit("app/notes.blood", "owner TEXT NOT NULL", "writer TEXT NOT NULL")?
+        edit("app/notes.blood", "namespace app\n", "namespace app\n// boot.auth.user_with_role(\n")?
         refuses("add Photo photos note:notes", "has no `owner` column")?
     }
 }
@@ -126,6 +128,10 @@ test "remove takes back what add wrote" {
         refuses("remove notes", "There is no app/notes.blood here")?
         write_project(false)?
         refuses("remove notes", "only resource")?
+        let route = "    @http.get(path: \"/version\")\n    fn version() -> str\n\n"
+        edit("app/api.blood", "service Api {\n", "service Api {\n$route")?
+        refuses("remove notes", "needs only `Notes`")?
+        edit("app/api.blood", route, "")?
         assert boot("add Task tasks title:text")? == ""
         let one = files()?
         assert boot("add Link links note:notes")? == ""
@@ -134,10 +140,11 @@ test "remove takes back what add wrote" {
         let mark = "        // version: 3 was removed. Databases may have it, so do not use it again.\n"
         assert files()?.contains(mark)
         assert files()?.replace(mark, "") == one
-        assert boot("add Tag tags name:text")? == ""
+        assert boot("add Tag tags name:text --writers admin")? == ""
         assert files()?.contains("Tags.migration(4),")
         std.sys.Fs.make_dir_all("app/reports")?
-        for use in ["const MOST: str = \"SELECT count(*) FROM notes\"", "fn short(note: Note) -> str { note.text }", "fn first() -> sql.Migration { Notes.migration(1) }"] {
+        edit("app/notes.blood", "namespace app\n", "namespace app\n\nshareable struct Shelf {}\n")?
+        for use in ["const MOST: str = \"SELECT count(*) FROM notes\"", "fn short(note: Note) -> str { note.text }", "fn first() -> sql.Migration { Notes.migration(1) }", "fn shelf() -> Shelf { Shelf {} }"] {
             std.sys.write_text("app/reports/other.blood", "namespace app\n\n$use\n")?
             refuses("remove notes", use)?
         }
