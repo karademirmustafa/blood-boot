@@ -82,6 +82,16 @@ jobs:
           persist-credentials: false
       - run: docker build -f experiments/addresses/Dockerfile -t customers .
       - run: python3 experiments/addresses/container.py customers
+  kubernetes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: python3 tools/toolchain.py install .blood-toolchain
+      - run: go install sigs.k8s.io/kind@v0.33.0
+      - run: PATH="$(go env GOPATH)/bin:$PATH" python3 experiments/kubernetes/verify.py .blood-toolchain/blood
   postgres:
     runs-on: ubuntu-24.04
     timeout-minutes: 10

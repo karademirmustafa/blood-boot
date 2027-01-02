@@ -27,6 +27,7 @@ Add address management to an existing customer API. Check validation, permission
 - [One job, several instances](experiments/scheduled-jobs/README.md) runs scheduled work once, also when the working instance dies.
 - [Tokens of an identity provider](experiments/identity-provider/README.md) lets users sign in with a service such as Auth0 or Keycloak.
 - [One service calls another](experiments/service-call/README.md) shows time limits, retries and one trace across both.
+- [Kubernetes](experiments/kubernetes/README.md) runs the template and replaces its version under load.
 - [A client in another language](experiments/openapi/README.md) generates one from the service's OpenAPI document.
 - [How long a change takes](experiments/build-latency/README.md) times checks, tests and builds after an edit.
 - [Which code a change breaks](experiments/change-impact/README.md) compares the compiler's list of users with what really breaks.
