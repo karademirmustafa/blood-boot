@@ -12,16 +12,21 @@ You need Git, curl, and Clang 16 or newer (18 or newer on Linux arm64, Apple Cla
 curl -fsSL https://blood-lang.org/install.sh | sh
 export PATH="$HOME/.blood/bin:$PATH"
 blood toolchain install 0.0.30
-
-file="boot-$(uname -s)-$(uname -m).tar.gz"
-from=https://github.com/karademirmustafa/blood-boot/releases/download/v0.1.0-alpha.1
-curl -fsSLO "$from/$file" && curl -fsSLO "$from/SHA256SUMS"
-grep "$file" SHA256SUMS | shasum -a 256 -c && tar -xzf "$file" -C ~/.blood/bin boot
-
-boot new my-api
 ```
 
-Then follow [Build your first API](https://github.com/karademirmustafa/blood-boot/blob/v0.1.0-alpha.1/docs/guide/first-api.md).
+```sh
+(
+  set -e
+  file="boot-$(uname -s)-$(uname -m).tar.gz"
+  from=https://github.com/karademirmustafa/blood-boot/releases/download/v0.1.0-alpha.1
+  cd "$(mktemp -d)"
+  curl -fsSLO "$from/$file" -O "$from/SHA256SUMS"
+  grep "$file" SHA256SUMS | shasum -a 256 -c
+  tar -xzf "$file" -C ~/.blood/bin boot
+)
+```
+
+Then start a project with `boot new my-api`, and follow [Build your first API](https://github.com/karademirmustafa/blood-boot/blob/v0.1.0-alpha.1/docs/guide/first-api.md).
 
 ### What works
 
@@ -31,7 +36,9 @@ Then follow [Build your first API](https://github.com/karademirmustafa/blood-boo
 - Request logs, `/healthz`, `/readyz` with PostgreSQL, metrics, and traces, logs and metrics over OTLP.
 - Scheduled jobs in one of several instances, an OpenAPI document, and examples for containers and Kubernetes.
 
-Tested on Linux x86-64, Linux arm64 and macOS on Apple silicon. Needs macOS 15, or a Linux with glibc 2.34 such as Ubuntu 22.04 or Debian 12, or newer.
+The limit per user, identity providers, metrics, OTLP, jobs and OpenAPI are not part of a new project. The [skill](https://github.com/karademirmustafa/blood-boot/blob/v0.1.0-alpha.1/skills/blood-boot/SKILL.md) shows how to add each one. Jobs need PostgreSQL.
+
+Tested on Linux x86-64, Linux arm64 and macOS on Apple silicon. Needs macOS 15, or a Linux with glibc 2.34 such as Debian 12, or newer. Blood also asks for a [CPU from recent years](https://github.com/anomalyco/blood#get-started).
 
 ### Missing until 0.1.0
 
@@ -45,7 +52,7 @@ Tested on Linux x86-64, Linux arm64 and macOS on Apple silicon. Needs macOS 15, 
 - Projects need Blood 0.0.30. A later move to Blood 2027.1.1 changes `main` and every layer of your own.
 - Blood's TLS and JWT packages say themselves that nobody has audited them. Put a proxy in front of a public service.
 - Run the server under something that restarts it, such as systemd, Docker or Kubernetes. A bug such as an index out of range ends the whole process, not only its request.
-- On PostgreSQL, add `&options=-c%20statement_timeout%3D5000` to `DATABASE_URL`. Without a limit, one query that waits for a lock also holds up other requests on its thread.
+- On PostgreSQL, one query that waits for a lock also holds up other requests on its thread. Add `&options=-c%20statement_timeout%3D5000` to the `DATABASE_URL` of the server to end such a query after 5 seconds. Leave it out for `server migrate` and for jobs, which may need longer. We have not tried it through PgBouncer.
 - `boot new` writes no Dockerfile and no CI workflow yet. The [skill](https://github.com/karademirmustafa/blood-boot/blob/v0.1.0-alpha.1/skills/blood-boot/SKILL.md#deploy) links to examples.
 - `boot add` and `boot remove` expect the files as the template writes them. Windows is not tested.
 - To move to a newer release, change `tag` in `app/package.blood` and run `blood pkg update`.

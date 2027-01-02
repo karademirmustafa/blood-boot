@@ -56,10 +56,13 @@ class Reader:
     def install(self, block):
         """The program of this checkout in place of the released one."""
         assert RELEASE in block, "the guide installs another version than version.txt"
+        for copy in ("CHANGELOG.md", "skills/blood-boot/SKILL.md"):
+            lines = [line.strip() for line in (ROOT / copy).read_text().splitlines()]
+            assert "\n".join(line.strip() for line in block.splitlines()) in "\n".join(lines), f"{copy} installs in another way than the guide"
         compiler = (self.folder / ".blood/bin/blood").resolve()
         test_skill.run(ROOT / "tools/release.sh", compiler.parent, cwd=ROOT)
         self.run(f"cd {ROOT}/dist && shasum -a 256 boot-*.tar.gz > SHA256SUMS")
-        self.run("set -e\n" + block.replace(RELEASE, (ROOT / "dist").as_uri()))
+        self.run(block.replace(RELEASE, (ROOT / "dist").as_uri()))
 
     def shell(self, block):
         for command in block.splitlines():
@@ -127,7 +130,7 @@ def main(compiler):
             for kind, block in blocks[1:]:
                 if kind == "blood":
                     edits.pop(0)(block)
-                elif block.startswith("file="):
+                elif "/releases/download/" in block:
                     reader.install(block)
                 elif kind == "sh":
                     reader.shell(block)

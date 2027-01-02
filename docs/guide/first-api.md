@@ -17,10 +17,15 @@ blood toolchain install 0.0.30
 The `export` lasts until you close the terminal. Then download `boot`, the command line tool of Blood Boot. It is one file, and projects that it starts use the modules of the same version:
 
 ```sh
-file="boot-$(uname -s)-$(uname -m).tar.gz"
-from=https://github.com/karademirmustafa/blood-boot/releases/download/v0.1.0-alpha.1
-curl -fsSLO "$from/$file" && curl -fsSLO "$from/SHA256SUMS"
-grep "$file" SHA256SUMS | shasum -a 256 -c && tar -xzf "$file" -C ~/.blood/bin boot
+(
+  set -e
+  file="boot-$(uname -s)-$(uname -m).tar.gz"
+  from=https://github.com/karademirmustafa/blood-boot/releases/download/v0.1.0-alpha.1
+  cd "$(mktemp -d)"
+  curl -fsSLO "$from/$file" -O "$from/SHA256SUMS"
+  grep "$file" SHA256SUMS | shasum -a 256 -c
+  tar -xzf "$file" -C ~/.blood/bin boot
+)
 ```
 
 ## 2. Start a service
