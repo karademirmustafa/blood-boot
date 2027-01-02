@@ -43,17 +43,22 @@ struct Storage { @config.Config(env: "DATABASE_PATH") path: str = "app.db" }
 @derive(Copy)
 struct UnknownCommand {}
 
-/// `app migrate` updates the database once per release. `app` serves.
-pub fn main() fails { UnknownCommand, boot.auth.InvalidTokens, boot.auth.InvalidRoles, boot.web.InvalidOrigins, config.Error, std.Malformed, std.sys.IoError, http.RouteConflict, sql.Error } {
+/// `app migrate` updates the database once per release, and `app pending` shows what it would do. `app` serves.
+pub fn main() fails { UnknownCommand, boot.data.Pending, boot.auth.InvalidTokens, boot.auth.InvalidRoles, boot.web.InvalidOrigins, config.Error, std.Malformed, std.sys.IoError, http.RouteConflict, sql.Error } {
     provide { std.sys.Host } {
         let args = std.os.args()
-        if args.len() > 0 && args != ["migrate"] { fail UnknownCommand {} }
+        if args.len() > 0 && args != ["migrate"] && args != ["pending"] { fail UnknownCommand {} }
         let storage = config.Loader.new().with_env_keys(["DATABASE_PATH"]).decode<Storage>()?
         provide { std.Log.Null, log.Stderr(.{}), sql.sqlite.Open(storage.path, .{}), boot.data.Logged } {
+            if args == ["pending"] {
+                std.sys.Stdio.write_out(boot.data.plan(boot.data.pending(migrations())?))?
+                return
+            }
             if args.len() > 0 {
                 let _ = boot.data.migrate(migrations())?
                 return
             }
+            boot.data.migrated(migrations())?
             let settings = config.Loader.new().with_env_keys(["HOST", "PORT", "API_TOKENS", "API_ROLES", "WEB_ORIGINS"]).decode<Settings>()?
             provide { boot.auth.Tokens(settings.tokens.clone()), boot.auth.Roles(boot.auth.roles(settings.roles)?), Notes.Live, Api.Live, Api.Http.App, boot.auth.GuardUnlessPublic(Api.Http.contract()), boot.web.Cors(boot.web.origins(settings.web_origins)?), boot.web.Secured, boot.web.Logged, boot.web.Health } {
                 boot.web.serve(settings.host, settings.port)?
@@ -318,17 +323,24 @@ fn worker(pool: sql.pg.Pool, origins: Vec<str>, run: boot.web.Run) needs { boot.
 @derive(Copy)
 struct UnknownCommand {}
 
-/// `app migrate` updates the database once per release. `app` serves.
-pub fn main() fails { UnknownCommand, SslModeIsNotSet, tls.Error, pg.Error, boot.auth.InvalidTokens, boot.auth.InvalidRoles, boot.web.InvalidOrigins, boot.web.ThreadFailed, config.Error, std.Malformed, std.sys.IoError, sql.Error } {
+/// `app migrate` updates the database once per release, and `app pending` shows what it would do. `app` serves.
+pub fn main() fails { UnknownCommand, boot.data.Pending, SslModeIsNotSet, tls.Error, pg.Error, boot.auth.InvalidTokens, boot.auth.InvalidRoles, boot.web.InvalidOrigins, boot.web.ThreadFailed, config.Error, std.Malformed, std.sys.IoError, sql.Error } {
     provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, log.Stderr(.{}), crypto.awslc.Sys, crypto.awslc.Live, tls.awslc.Sys, tls.awslc.Live } {
         let args = std.os.args()
-        if args.len() > 0 && args != ["migrate"] { fail UnknownCommand {} }
+        if args.len() > 0 && args != ["migrate"] && args != ["pending"] { fail UnknownCommand {} }
         let storage = config.Loader.new().with_env_keys(["DATABASE_URL", "DATABASE_CA_FILE"]).decode<Storage>()?
         let pool = open_database(storage)?
         defer pool.close()
-        if args.len() > 0 {
-            provide { sql.pg.Pooled(pool), boot.data.Logged } { let _ = boot.data.migrate(migrations())? }
-            return
+        provide { sql.pg.Pooled(pool), boot.data.Logged } {
+            if args == ["pending"] {
+                std.sys.Stdio.write_out(boot.data.plan(boot.data.pending(migrations())?))?
+                return
+            }
+            if args.len() > 0 {
+                let _ = boot.data.migrate(migrations())?
+                return
+            }
+            boot.data.migrated(migrations())?
         }
         let settings = config.Loader.new().with_env_keys(["HOST", "PORT", "THREADS", "STOP_DELAY", "API_TOKENS", "API_ROLES", "WEB_ORIGINS"]).decode<Settings>()?
         let origins = boot.web.origins(settings.web_origins)?

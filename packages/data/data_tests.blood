@@ -137,6 +137,23 @@ fn checked(title: str, minutes: i64) -> str fails { http.Answered } {
     clean
 }
 
+test "a plan warns of SQL that can lose data" {
+    for safe in [
+        "CREATE TABLE a(id BIGINT PRIMARY KEY, type TEXT, b BIGINT REFERENCES b(id) ON DELETE CASCADE ON UPDATE CASCADE); CREATE INDEX a_b ON a(b)",
+        "ALTER TABLE a ADD COLUMN type TEXT, ADD COLUMN updated BIGINT; ALTER TABLE a ALTER COLUMN b DROP NOT NULL; DROP INDEX a_b",
+        "CREATE TYPE mood AS ENUM ('ok')",
+    ] { assert losses(safe).is_empty() }
+    for (risky, word) in [
+        ("DROP TABLE a", "DROP"), ("ALTER TABLE a\n drop column b", "drop"), ("ALTER TABLE a DROP b", "DROP"), ("DELETE FROM a", "DELETE"), ("TRUNCATE a", "TRUNCATE"),
+        ("UPDATE a SET b = 1", "UPDATE"), ("INSERT OR REPLACE INTO a VALUES(1)", "REPLACE"), ("ALTER TABLE a ALTER COLUMN b TYPE INT", "TYPE"), ("ALTER TABLE a ALTER b SET DATA TYPE INT", "TYPE"),
+        ("PRAGMA foreign_keys = ON; DELETE FROM a", "DELETE"), ("SET LOCAL row_security = on;UPDATE a SET b = 1", "UPDATE"), ("-- to go on\nDELETE FROM a", "DELETE"), ("/* on */ DELETE FROM a", "DELETE"),
+        ("ALTER TABLE a DROP view", "DROP"), ("ALTER TABLE a DROP \"index\"", "DROP"),
+    ] { assert losses(risky) == [word.clone()] }
+    assert plan([]) == "Nothing to migrate\n"
+    let change = sql.Migration { version: 2, name: "less", up: "ALTER TABLE a DROP COLUMN b; DROP TABLE c; DELETE FROM d" }
+    assert plan([change]) == "-- 2 less\n-- CAN LOSE DATA: DROP, DELETE\nALTER TABLE a DROP COLUMN b; DROP TABLE c; DELETE FROM d\n\n"
+}
+
 test "all problems of an input are answered at once" {
     assert (try checked(" milk ", 1)) is .Ok("milk")
     match try checked("", 0) {
