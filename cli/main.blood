@@ -52,7 +52,7 @@ fn run(command: Command) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fa
 
 pub fn main() -> u8 {
     provide { std.sys.Host } {
-        cli.run<Command>() { command =>
+        cli.run_as<Command>("boot", VERSION) { command =>
             try {
                 run(command)?
                 0
