@@ -4,8 +4,9 @@ namespace boot.settings
 /// The settings called `names`. An environment variable wins over `settings.<APP_ENV>.toml`, and that one over `settings.toml`. Both
 /// files are looked for in the current folder and use the same names, such as `PORT = 8080`. Without `APP_ENV`, only the second is read.
 /// Secrets stay out of both, because they belong into Git. `API_TOKENS_FILE=/run/secrets/tokens` reads `API_TOKENS` from that file, as
-/// Docker and Kubernetes provide it, without the line break at its end. This works for every name. On your own machine, a file `.env`
-/// that Git ignores can hold them as `API_TOKENS=ada=secret`. It wins over the other files, and an environment variable over it.
+/// Docker and Kubernetes provide it, without the line break at its end. This works for every name. Setting both forms is an
+/// error. On your own machine, a file `.env` can hold them as `API_TOKENS=ada=secret`. List it in `.gitignore`. It wins over the TOML
+/// files, and both kinds of variable win over it.
 /// An empty variable counts as set. One that is not in `names` is ignored, so list every setting of the app.
 /// Fails if a TOML file has another name, which is usually a typing mistake, and if the file for `APP_ENV` is missing. Writes each problem to
 /// standard error, without the value, because `main` itself only shows the name of a failure.
@@ -59,7 +60,7 @@ priv fn secret_file(name: str, names: [str], mut problems: config.Error) -> Opti
     let variable = "${name}_FILE"
     // Such as `DATABASE_CA_FILE` next to a setting `DATABASE_CA`.
     if names.any(|known| known == variable) { return .None }
-    let path = std.sys.Env.var_non_empty(variable)?
+    let path = std.sys.Env.var(variable)?
     let content: Option<str> = try std.sys.Fs.read_text(path)
     // Without the path, because someone may have put the secret itself there.
     let problem = if std.sys.Env.var(name) is .Some(_) {
