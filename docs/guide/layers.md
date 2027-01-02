@@ -124,6 +124,8 @@ Each write forgets the key, also when it seems to have failed, because a connect
 
 Name everything in the key that the result depends on. For data of one user, that includes the user.
 
+With several instances, each has a memory of its own, and a write in one of them shows in the others only when the time is over. The optional [`boot.redis`](../../providers/redis/README.md) changes that. Only the layer in `main` is another one, and the calls above stay the same.
+
 ## Putting it together
 
 `main` lists the layers. Each one uses those to its left:

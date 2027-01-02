@@ -1,0 +1,12 @@
+Package {
+    name: "boot.redis"
+    caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
+    test_caps: [.Env]
+    // `boot.cache` has no `source`: Blood refuses a path in a package that was fetched through Git.
+    deps: [
+        Dep { name: "boot.cache", caps: [.Clock, .Scheduler] }
+        Dep { name: "metrics", source: .Blood }
+        Dep { name: "redis", source: .Blood, caps: [.Clock, .Fs, .Net, .Random] }
+        Dep { name: "tls", source: .Blood, caps: [.Fs] }
+    ]
+}
