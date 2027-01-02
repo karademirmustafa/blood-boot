@@ -133,6 +133,11 @@ jobs:
         env:
           SERVER: postgres://boot:local-test@127.0.0.1:5432
           DATABASE_URL: postgres://boot:local-test@127.0.0.1:5432/jobs?sslmode=disable
+      - if: matrix.os == 'ubuntu-24.04'
+        run: psql "$SERVER/demo" -c 'CREATE DATABASE spring' && JAVA_HOME="$JAVA_HOME_21_X64" PATH="$JAVA_HOME_21_X64/bin:$PATH" python3 experiments/spring-boot/compare.py .blood-toolchain/blood
+        env:
+          SERVER: postgres://boot:local-test@127.0.0.1:5432
+          DATABASE_URL: postgres://boot:local-test@127.0.0.1:5432/spring?sslmode=disable
       - run: sudo apt-get update -q && sudo apt-get install -yq pgbouncer
       - run: psql "$SERVER/demo" -c 'CREATE DATABASE skill' && python3 tools/test_skill.py .blood-toolchain/blood --postgres
         env:

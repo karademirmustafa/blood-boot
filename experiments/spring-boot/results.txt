@@ -1,0 +1,25 @@
+2027-01-02, 4 vCPU Intel Xeon 2.10 GHz, 16 GB, Linux 6.18, Blood 0.0.30, Spring Boot 4.2.1, OpenJDK 25.0.5
+PostgreSQL 16.16 with its default settings and wrk 4.1.0 on the same machine
+Median of three rounds (lowest to highest). Output of compare.py --measure, with the builds from a run of their own:
+
+Blood Boot: first build 14.8 s (14.7 to 15.0), build after an edit 2.3 s (2.3 to 2.3)
+Spring Boot: first build 3.1 s (3.1 to 3.1), build after an edit 3.1 s (3.1 to 3.2)
+22 requests get the same statuses and successful answers from all of them
+start_ms | Blood Boot: 13.8 (13.0 to 15.5) | Spring Boot: 2,780.5 (2,631.2 to 3,053.1) | virtual threads: 2,585.3 (2,555.5 to 2,738.9) | AOT cache: 1,062.1 (1,017.9 to 1,090.2) | AOT cache, small heap: 1,060.9 (986.7 to 1,120.6)
+idle_mb | Blood Boot: 5.7 (5.6 to 5.7) | Spring Boot: 223.4 (223.2 to 241.5) | virtual threads: 217.9 (217.8 to 223.8) | AOT cache: 226.3 (218.6 to 232.6) | AOT cache, small heap: 223.0 (222.0 to 224.0)
+cold_read_rps | Blood Boot: 54,054.7 (49,688.6 to 55,385.3) | Spring Boot: 2,324.7 (2,229.6 to 2,379.7) | virtual threads: 2,993.3 (2,928.1 to 3,423.3) | AOT cache: 2,323.0 (2,238.6 to 2,391.2) | AOT cache, small heap: 2,175.1 (2,164.7 to 2,306.1)
+cold_read_p99_ms | Blood Boot: 1.2 (1.2 to 1.7) | Spring Boot: 50.4 (44.8 to 51.1) | virtual threads: 131.4 (111.8 to 134.2) | AOT cache: 47.4 (45.5 to 53.9) | AOT cache, small heap: 50.7 (47.4 to 65.9)
+cold_read_cpu_us | Blood Boot: 29.8 (29.1 to 31.3) | Spring Boot: 1,565.5 (1,528.0 to 1,637.3) | virtual threads: 1,200.1 (1,037.5 to 1,214.4) | AOT cache: 1,562.0 (1,538.8 to 1,640.0) | AOT cache, small heap: 1,618.7 (1,587.7 to 1,645.3)
+cold_read_machine_busy_% | Blood Boot: 79.1 (78.4 to 79.9) | Spring Boot: 100.0 (99.1 to 103.5) | virtual threads: 98.3 (97.6 to 102.7) | AOT cache: 99.6 (99.3 to 99.6) | AOT cache, small heap: 98.9 (98.2 to 100.0)
+cold_read_wrk_busy_% | Blood Boot: 38.3 (38.0 to 38.5) | Spring Boot: 5.9 (5.7 to 6.3) | virtual threads: 9.8 (9.7 to 10.2) | AOT cache: 5.9 (5.5 to 5.9) | AOT cache, small heap: 5.2 (5.2 to 5.7)
+read_rps | Blood Boot: 54,240.1 (52,454.5 to 54,314.1) | Spring Boot: 31,542.0 (30,199.1 to 34,463.0) | virtual threads: 26,110.5 (25,924.5 to 26,326.0) | AOT cache: 33,271.7 (32,791.0 to 33,593.7) | AOT cache, small heap: 31,155.2 (29,481.9 to 32,489.2)
+read_p99_ms | Blood Boot: 1.4 (1.3 to 1.4) | Spring Boot: 4.0 (3.8 to 4.3) | virtual threads: 3.9 (3.8 to 3.9) | AOT cache: 3.7 (3.6 to 3.8) | AOT cache, small heap: 4.0 (3.9 to 4.4)
+read_cpu_us | Blood Boot: 29.6 (29.5 to 30.5) | Spring Boot: 72.0 (65.8 to 74.2) | virtual threads: 94.4 (94.1 to 95.7) | AOT cache: 67.8 (66.4 to 68.0) | AOT cache, small heap: 72.0 (69.8 to 76.0)
+read_machine_busy_% | Blood Boot: 78.8 (78.5 to 79.4) | Spring Boot: 86.4 (86.2 to 86.5) | virtual threads: 93.0 (91.7 to 93.1) | AOT cache: 86.5 (83.5 to 86.9) | AOT cache, small heap: 85.1 (85.1 to 87.2)
+read_wrk_busy_% | Blood Boot: 40.0 (39.9 to 41.4) | Spring Boot: 29.6 (27.9 to 30.8) | virtual threads: 24.6 (23.8 to 25.1) | AOT cache: 29.7 (28.7 to 29.7) | AOT cache, small heap: 28.3 (27.3 to 29.5)
+write_rps | Blood Boot: 13,496.1 (13,480.5 to 16,296.6) | Spring Boot: 13,194.0 (12,846.2 to 14,508.9) | virtual threads: 12,394.6 (11,600.0 to 12,715.8) | AOT cache: 13,962.4 (13,626.6 to 14,140.2) | AOT cache, small heap: 12,829.9 (12,815.1 to 13,342.5)
+write_p99_ms | Blood Boot: 5.8 (3.7 to 6.0) | Spring Boot: 8.2 (6.7 to 8.4) | virtual threads: 7.7 (7.6 to 8.9) | AOT cache: 7.0 (6.9 to 7.4) | AOT cache, small heap: 7.9 (7.8 to 8.2)
+write_cpu_us | Blood Boot: 52.2 (45.8 to 52.6) | Spring Boot: 137.5 (128.0 to 143.6) | virtual threads: 147.4 (135.4 to 149.8) | AOT cache: 134.3 (133.0 to 138.6) | AOT cache, small heap: 143.3 (140.2 to 146.0)
+write_machine_busy_% | Blood Boot: 48.8 (47.7 to 51.6) | Spring Boot: 89.3 (88.8 to 89.5) | virtual threads: 80.3 (78.8 to 80.5) | AOT cache: 90.3 (88.6 to 91.2) | AOT cache, small heap: 87.7 (86.1 to 89.7)
+write_wrk_busy_% | Blood Boot: 12.5 (12.4 to 13.5) | Spring Boot: 13.8 (13.7 to 14.3) | virtual threads: 14.9 (14.7 to 14.9) | AOT cache: 14.1 (13.8 to 14.4) | AOT cache, small heap: 13.5 (13.4 to 14.0)
+loaded_mb | Blood Boot: 5.9 (5.9 to 6.0) | Spring Boot: 430.2 (399.6 to 435.0) | virtual threads: 432.8 (419.1 to 465.9) | AOT cache: 394.5 (386.9 to 396.5) | AOT cache, small heap: 303.1 (284.7 to 311.7)
