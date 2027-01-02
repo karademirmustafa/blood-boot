@@ -75,8 +75,8 @@ fn open_database(storage: Storage) -> sql.pg.Pool needs { std.sys.Fs } fails { S
 }
 
 /// Each thread runs this, and all of them share the pool.
-fn worker(pool: sql.pg.Pool, origins: Vec<str>, run: boot.web.Run) needs { boot.auth.Auth, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, crypto.Crypto, tls.Tls } {
-    provide { sql.pg.Pooled(pool), Api.Live, Api.Http.App, boot.auth.Guard, boot.web.Cors(origins), boot.web.Health } { boot.web.serve_thread(run) }
+fn worker(pool: sql.pg.Pool, origins: Vec<str>, run: boot.web.Run) needs { boot.auth.Auth, std.Log, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, crypto.Crypto, tls.Tls } {
+    provide { sql.pg.Pooled(pool), boot.data.Logged, Api.Live, Api.Http.App, boot.auth.Guard, boot.web.Cors(origins), boot.web.Health } { boot.web.serve_thread(run) }
 }
 
 @derive(Copy)
@@ -84,14 +84,14 @@ struct UnknownCommand {}
 
 /// `app migrate` updates the database once per release. `app` serves.
 pub fn main() fails { UnknownCommand, SslModeIsNotSet, tls.Error, pg.Error, boot.auth.InvalidTokens, boot.web.InvalidOrigins, boot.web.ThreadFailed, config.Error, std.Malformed, std.sys.IoError, sql.Error } {
-    provide { std.sys.Host, std.tasks.PoolTasks, crypto.awslc.Sys, crypto.awslc.Live, tls.awslc.Sys, tls.awslc.Live } {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, log.Stderr(.{}), crypto.awslc.Sys, crypto.awslc.Live, tls.awslc.Sys, tls.awslc.Live } {
         let args = std.os.args()
         if args.len() > 0 && args != ["migrate"] { fail UnknownCommand {} }
         let storage = config.Loader.new().with_env_keys(["DATABASE_URL", "DATABASE_CA_FILE"]).decode<Storage>()?
         let pool = open_database(storage)?
         defer pool.close()
         if args.len() > 0 {
-            provide { sql.pg.Pooled(pool) } { let _ = sql.migrate(migrations())? }
+            provide { sql.pg.Pooled(pool), boot.data.Logged } { let _ = sql.migrate(migrations())? }
             return
         }
         let settings = config.Loader.new().with_env_keys(["HOST", "PORT", "THREADS", "API_TOKENS", "WEB_ORIGINS"]).decode<Settings>()?
