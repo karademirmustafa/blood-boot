@@ -17,7 +17,7 @@ Blood Boot is a set of small, independent modules on top of Blood's own `http` a
 
 1. `blood -V` must work. If it does not, ask the user to install [Blood](https://github.com/anomalyco/blood). Do not pipe an installer into a shell yourself. If it prints another version than 0.0.30, run `blood toolchain install 0.0.30` once. Building needs Clang 16 or newer, or 18 or newer on arm64 (Apple Clang 17 or newer).
 2. Do not guess Blood syntax. Run `blood guide` once, and `blood guide http` for routes. Search them instead of reading them whole.
-3. Read signatures from the version the project uses, not from memory: `blood map --sig 'boot.*'` or `blood show boot.web.serve`.
+3. Read signatures from the version the project uses, not from memory: `blood map --sig 'boot.*'` or `blood show boot.web.serve`. Before you change a definition, list what depends on it with `blood show --callers --all app.Note`.
 
 ## Start a project
 

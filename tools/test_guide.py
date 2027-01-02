@@ -25,7 +25,7 @@ SHORT_LOOPS = {
     "blood check": r"ok: check",
     'blood test -k "work with tasks"': r"picked=1 .*passed=1 ",
     "blood map app/tasks.blood --sig": r"service app\.Tasks\n",
-    "blood show --callers app.Tasks.migration": r"app\.migrations +app/main\.blood:\d+",
+    "blood show --callers --all app.Tasks.migration": r"app\.migrations +app/main\.blood:\d+ \(depth 1\)",
     "blood show --sig --docs boot.data.found": r"pub fn boot\.data\.found",
     "blood guide http": r"# HTTP",
 }
