@@ -4,9 +4,11 @@ on:
     paths:
       - .github/workflows/toolchain.yml
       - experiments/**
+      - docs/guide/**
       - packages/**
       - skills/**
       - tools/test_skill.py
+      - tools/test_guide.py
       - tools/test_tls.py
       - workspace.blood
       - package.lock
@@ -16,9 +18,11 @@ on:
     paths:
       - .github/workflows/toolchain.yml
       - experiments/**
+      - docs/guide/**
       - packages/**
       - skills/**
       - tools/test_skill.py
+      - tools/test_guide.py
       - tools/test_tls.py
       - workspace.blood
       - package.lock
@@ -37,7 +41,7 @@ jobs:
         # Pull requests also run on macOS. Its runners can take long to start, so main does not repeat it.
         os: ${{ fromJSON(github.event_name == 'push' && '["ubuntu-24.04"]' || '["ubuntu-24.04", "macos-15"]') }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -61,6 +65,7 @@ jobs:
       - run: python3 experiments/http/verify.py .blood-toolchain/blood
       - run: python3 experiments/addresses/run.py .blood-toolchain/blood
       - run: python3 tools/test_skill.py .blood-toolchain/blood
+      - run: python3 tools/test_guide.py .blood-toolchain/blood
   container:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
