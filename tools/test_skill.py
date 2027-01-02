@@ -79,6 +79,8 @@ def add_resources(tool, project):
     run(tool, "add", "Shelf", "shelves", "category:categories", "co_owner:text", "size:int", "--writers", "shelf-keeper", cwd=project)
     run(tool, "add", "Plan", "plans", "shelf:shelves", "title:text", cwd=project)
     run(tool, "add", "Step", "steps", "plan:plans", "category:categories:filter:optional", "due:int:optional:filter:min=0", "urgent:bool:optional", "title:text:sort", cwd=project)
+    run(tool, "extend", "order_lines", "remark:text:optional", "level:int:default=3:max=9", cwd=project)
+    run(tool, "extend", "shelves", "locked:bool:default=false", "state:text:default=in use", cwd=project)
 
 
 def check_removal(tool, compiler, project, source, options):
@@ -339,10 +341,10 @@ def open_list(project):
 
 def rebuild_notes(project):
     """SQLite changes some tables only by building a new one while foreign keys are off."""
-    api, last = project / "app/api.blood", "Steps.migration(8),\n"
+    api, last = project / "app/api.blood", "Shelves.state_migration(12),\n"
     text = api.read_text()
     assert text.count(last) == 1
-    api.write_text(text.replace(last, last + """        sql.Migration { version: 9, name: "rebuild_notes", up: "PRAGMA foreign_keys = OFF; CREATE TABLE new_notes(id INTEGER PRIMARY KEY, owner TEXT NOT NULL, text TEXT NOT NULL); INSERT INTO new_notes SELECT * FROM notes; DROP TABLE notes; ALTER TABLE new_notes RENAME TO notes" },
+    api.write_text(text.replace(last, last + """        sql.Migration { version: 13, name: "rebuild_notes", up: "PRAGMA foreign_keys = OFF; CREATE TABLE new_notes(id INTEGER PRIMARY KEY, owner TEXT NOT NULL, text TEXT NOT NULL); INSERT INTO new_notes SELECT * FROM notes; DROP TABLE notes; ALTER TABLE new_notes RENAME TO notes" },
 """))
 
 

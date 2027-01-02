@@ -1,0 +1,343 @@
+/// Adds a field to a resource that exists, also if somebody changed it since `boot add` wrote it.
+namespace boot.cli
+
+const MIGRATION: str = r#"
+fn @Service@.@name@_migration(version: i64) -> sql.Migration {
+    sql.Migration {
+        version,
+        name: "add_@name@_to_@table@",
+        up: "@wait@ALTER TABLE @table@ ADD COLUMN @definition@",
+    }
+}
+"#
+
+fn unclear(path: str, text: str, why: str) -> Refused { Refused { reason: "$path has `${text.trim().split("\n")[0]}`, $why. Add the field by hand. Nothing was changed" } }
+
+/// Where the bracket that is open at `from` closes.
+fn closing(text: str, from: u64, open: u8, close: u8) -> Option<u64> {
+    let depth: i64 = 1
+    for at in from..text.len() {
+        if text.byte(at) == open { depth += 1 }
+        if text.byte(at) == close { depth -= 1 }
+        if depth == 0 { return .Some(at) }
+    }
+    .None
+}
+
+/// Where `word` starts outside of all brackets.
+fn outside(text: str, word: str, from: u64) -> Option<u64> {
+    let depth: i64 = 0
+    for at in from..text.len() {
+        let b = text.byte(at)
+        if depth == 0 && text[at..text.len()].starts_with(word) { return .Some(at) }
+        if b == '(' || b == '{' { depth += 1 }
+        if b == ')' || b == '}' { depth -= 1 }
+    }
+    .None
+}
+
+/// Whether a text in the SQL has something that the functions above would take for SQL.
+fn misleading(statement: str) -> bool {
+    let parts = statement.split("'")
+    for i in 0..parts.len() { if i % 2 == 1 && ["(", ")", "{", "}", " FROM ", " WHERE "].any(|word| parts[i].contains(word)) { return true } }
+    false
+}
+
+/// Where the string that starts at `from` ends. `${...}` can have strings of its own.
+fn end_of_string(text: str, from: u64) -> u64 {
+    let depth: i64 = 0
+    let at = from
+    while at < text.len() {
+        let b = text.byte(at)
+        if b == '\\' { at += 2; continue }
+        if b == '"' && depth == 0 { return at }
+        if b == '{' && (depth > 0 || at > from && text.byte(at - 1) == '$') { depth += 1 }
+        if b == '}' && depth > 0 { depth -= 1 }
+        at += 1
+    }
+    text.len()
+}
+
+/// What an old row and a request without the field get, as JSON.
+fn initial(f: Field) -> str { match f.default { .None => "null", .Some(value) => if f.kind == .Text { "\"$value\"" } else { value.clone() } } }
+
+/// `text` with `field` at the end of the struct that starts with `header`, and `gone` and `also` taken from and added to what it derives.
+fn in_struct(path: str, text: str, header: str, field: str, spread: bool, gone: str, also: str) -> str fails { Refused } {
+    let parts = text.split(header)
+    if parts.len() != 2 { fail Refused { reason: "$path does not have `$header` exactly once, as `boot add` writes it. Nothing was changed" } }
+    let lines = parts[0].split("\n")
+    let derive = lines[if lines.len() > 1 { lines.len() - 2 } else { 0 }].clone()
+    let derived = derive.replace(gone, "")
+    if also != "" && !derive.contains(also) {
+        if !derive.starts_with("@derive(") || !derive.ends_with(")") { fail unclear(path, derive, "where `boot add` writes what `$header` derives") }
+        derived = "${derived[0..derived.len() - 1]}, $also)"
+    }
+    let before = "${parts[0][0..parts[0].len() - derive.len() - 1]}$derived\n"
+    let end = closing(parts[1], 0, '{', '}') ?? fail unclear(path, header, "which does not end")
+    let body = parts[1][0..end].trim().clone()
+    let rest = parts[1][end..parts[1].len()].clone()
+    if !parts[1][0..end].contains("\n") {
+        if !spread { return "$before$header $body, $field $rest" }
+        body = body.replace(", ", ",\n    ")
+    }
+    "$before$header\n    $body${if body.ends_with(",") { "" } else { "," }}\n    $field,\n$rest"
+}
+
+/// The path that `text` ends with, such as `std.tasks.` or the `n.` of a column.
+fn path_before(text: str) -> str {
+    let start = text.len()
+    while start > 0 && (part_of_name(text.byte(start - 1)) || text.byte(start - 1) == '.') { start -= 1 }
+    text[start..text.len()].clone()
+}
+
+/// A statement that reads the fields up to `last` from the table, with one more column behind them.
+/// Only what `boot add` writes, with another alias, condition or order.
+fn with_column(path: str, statement: str, table: str, last: str, name: str) -> str fails { Refused } {
+    let why = "where `boot` is not sure how to read the field"
+    let words = statement.upper()
+    let returning = statement.split(" RETURNING ")
+    let reads = returning.len() == 1
+    if misleading(statement) || returning.len() > 2 || [" UNION", " EXCEPT", " INTERSECT", " GROUP BY ", " DISTINCT "].any(|word| words.contains(word)) { fail unclear(path, statement, why) }
+    if if reads { !statement.starts_with("SELECT ") } else { !writes_to(statement, table) } { fail unclear(path, statement, why) }
+    let start = if reads { 0 } else { statement.len() - returning[1].len() }
+    let end = if reads { outside(statement, " FROM $table", 0) ?? fail unclear(path, statement, why) } else { statement.len() }
+    if reads && (outside(statement, " FROM ", 0) ?? 0) != end { fail unclear(path, statement, why) }
+    let columns = statement[start..end].clone().split(",")
+    let column = columns[columns.len() - 1].trim().clone()
+    let alias = column[0..column.len() - if column.ends_with(last) { last.len() } else { 0 }].clone()
+    let source = if reads { statement[end + " FROM $table".len()..statement.len()].clone() } else { "" }
+    // Without an alias, no other table may be there. With one, it must be the alias of this table.
+    let known = if alias == "" { column == last && (source == "" || [" WHERE ", " ORDER ", " LIMIT "].any(|next| source.starts_with(next))) } else { alias == "$table." && reads && source.starts_with(" ") || source.starts_with(" ${alias[0..alias.len() - 1]} ") || source.starts_with(" AS ${alias[0..alias.len() - 1]} ") }
+    if !known || path_before(alias) != alias || columns.len() < 2 { fail unclear(path, statement, why) }
+    insert(statement, end, ", $alias$name")
+}
+
+fn writes_to(statement: str, table: str) -> bool { statement.starts_with("INSERT INTO $table(") || statement.starts_with("UPDATE $table SET ") }
+
+/// The same for the statement that writes what a request sent. It must store `last` in the way of `boot add`.
+fn with_value(path: str, statement: str, table: str, last: str, input: str, name: str, value: str) -> str fails { Refused } {
+    let why = "where `boot` is not sure how to write the field"
+    let stored = ["$$$last", "$${$input.$last}"]
+    if !writes_to(statement, table) || misleading(statement) || statement.upper().contains(" ON CONFLICT") { fail unclear(path, statement, why) }
+    if statement.starts_with("UPDATE ") {
+        let end = outside(statement, " WHERE ", 0) ?? fail unclear(path, statement, why)
+        if !stored.any(|last_value| ["SET ", ", "].any(|before| statement[0..end].ends_with("$before$last = $last_value"))) { fail unclear(path, statement, why) }
+        return insert(statement, end, ", $name = $value")
+    }
+    let close = closing(statement, "INSERT INTO $table(".len(), '(', ')') ?? fail unclear(path, statement, why)
+    let rest = statement[close + 1..statement.len()].clone()
+    let values = rest.starts_with(" VALUES(")
+    let end = if values { closing(rest, " VALUES(".len(), '(', ')') ?? 0 } else if rest.starts_with(" SELECT ") { outside(rest, " WHERE ", 0) ?? 0 } else { 0 }
+    let after = rest[end..rest.len()].clone()
+    let known = end > 0 && (!values || after == ")" || after.starts_with(") RETURNING ")) && ["(", ", "].any(|before| statement[0..close].ends_with("$before$last"))
+    if !known || !stored.any(|last_value| ["(", ", ", " SELECT "].any(|before| rest[0..end].ends_with("$before$last_value"))) { fail unclear(path, statement, why) }
+    "${statement[0..close]}, $name)${insert(rest, end, ", $value")}"
+}
+
+/// Every query of the app that reads `kind` gets the column.
+fn in_queries(file: File, table: str, kind: str, last: str, name: str) -> str fails { Refused } {
+    for call in [".query_as(", ".query_opt(", ".query_one(", ".returning_one(", ".returning_opt("] {
+        if file.text.contains(call) && use_of(file.text, kind) is .Some(_) { fail unclear(file.path, call, "which does not say what it reads") }
+    }
+    let text = ""
+    let from: u64 = 0
+    let found: u64 = 0
+    while from < file.text.len() {
+        let start = (file.text.find_from("sql\"", from) catch { NotFound {} => break }) + 4
+        let end = end_of_string(file.text, start)
+        let statement = file.text[start..end].clone()
+        let call = file.text[end..file.text.find_from("(", end) ?? end].clone()
+        text.push(file.text[from..start])
+        if call.starts_with("\".") && (call.ends_with("<$kind>") || call.ends_with("<app.$kind>")) {
+            found += 1
+            text.push(with_column(file.path, statement, table, last, name)?)
+        } else { text.push(statement) }
+        from = end
+    }
+    text.push(file.text[from..file.text.len()])
+    if !file.path.ends_with("_tests.blood") && file.text.split("$kind>(").len() != found + 1 {
+        fail Refused { reason: "${file.path} reads `$kind` in a way that `boot` does not know. Add the field by hand. Nothing was changed" }
+    }
+    text
+}
+
+/// The operations that take an input check it, trim a text and store the field.
+fn in_writes(path: str, text: str, table: str, kind: str, last: str, f: Field) -> str fails { Refused } {
+    let parts = text.split("\n    fn ")
+    let changed = parts[0].clone()
+    let uses: u64 = 1
+    for i in 1..parts.len() {
+        let part = parts[i].clone()
+        let block = part.split("\n\n")[0].clone()
+        let head = block.split(" {\n")[0].clone()
+        if head.contains(": $kind.Input") {
+            uses += 1
+            if head.contains("} { ") { fail unclear(path, "fn $head", "all on one line") }
+            if head != block { part = in_operation(path, part, head, table, kind, last, f)? }
+        }
+        changed.push("\n    fn $part")
+    }
+    if text.split("$kind.Input").len() != uses + 1 { fail unclear(path, "$kind.Input", "also where `boot add` does not use it") }
+    changed
+}
+
+fn in_operation(path: str, operation: str, head: str, table: str, kind: str, last: str, f: Field) -> str fails { Refused } {
+    let words = head.split(": $kind.Input")[0].split("(")
+    let params = words[words.len() - 1].split(",")
+    let input = params[params.len() - 1].trim().clone()
+    let end = operation.find("\n    }") ?? operation.len()
+    let at: u64 = head.len() + 3
+    let prepared = false
+    let lines: Vec<str> = []
+    for line in operation[at..end].clone().split("\n") {
+        if ["let ${f.name} ", "let ${f.name}:"].any(|start| line.trim().starts_with(start)) { fail unclear(path, line, "and the field needs that name") }
+        lines.push(line.clone())
+    }
+    // After the sign-in, the check and the other texts, where `boot add` has it too.
+    let place: u64 = 0
+    let checked = "        boot.data.checked($input)?"
+    for i in 0..lines.len() {
+        let line = lines[i].clone()
+        if line == checked { prepared = true }
+        if line == checked || line.starts_with("        let ") && (line.contains("boot.auth.user") || line.contains(" $input.") && line.contains(".trim()")) { place = i + 1 }
+    }
+    let added = ""
+    if !rule(f).is_empty() {
+        if !prepared { added.push("$checked\n") }
+        added.push(trimmed(f, input))
+    }
+    let body = ""
+    for i in 0..lines.len() {
+        if i == place { body.push(added) }
+        body.push("${lines[i]}${if i + 1 < lines.len() { "\n" } else { "" }}")
+    }
+    let value = if f.kind == .Text { "$$${f.name}" } else { "$${$input.${f.name}}" }
+    let text = ""
+    let from: u64 = 0
+    let writes: u64 = 0
+    let around = ""
+    while from < body.len() {
+        let start = (body.find_from("sql\"", from) catch { NotFound {} => break }) + 4
+        let stop = end_of_string(body, start)
+        let statement = body[start..stop].clone()
+        text.push(body[from..start])
+        around.push(body[from..start])
+        if !statement.starts_with("SELECT ") && use_of(statement, table) is .Some(_) {
+            writes += 1
+            text.push(with_value(path, statement, table, last, input, f.name, value)?)
+        } else { text.push(statement) }
+        from = stop
+    }
+    text.push(body[from..body.len()])
+    around.push(body[from..body.len()])
+    if use_of(around, table) is .Some(line) { fail unclear(path, line, "which `boot` does not know") }
+    if writes != 1 { fail unclear(path, "fn $head", "which does not write `$table` exactly once") }
+    "${operation[0..at]}$text${operation[end..operation.len()]}"
+}
+
+/// The tests expect the field in every row, and try it.
+fn in_tests(path: str, text: str, table: str, last: str, f: Field) -> str fails { Refused } {
+    let line = "            assert http.call(.Put, \"/$table/1\", ada, input).body.as_bytes().to_str()? == row\n"
+    let given: Vec<str> = []
+    for mark in ["let input = r#\"{", "let row = r#\"{"] {
+        let parts = text.split(mark)
+        if parts.len() != 2 || text.split(line).len() != 2 { fail Refused { reason: "$path does not have `${(if parts.len() != 2 { mark } else { line }).trim()}` exactly once, where the test of the field belongs. Nothing was changed" } }
+        given.push(parts[1].split("}\"#\n")[0].clone())
+    }
+    let (sent, stored) = match f.kind {
+        .Text => ("\" x \"", "\"x\""),
+        .Bool => if initial(f) == "true" { ("false", "false") } else { ("true", "true") },
+        _ => ("${number(f)}", "${number(f)}"),
+    }
+    let put = "            assert http.call(.Put, \"/$table/1\", ada, r#\"{${given[0]},\"${f.name}\":"
+    let tries = "$put$sent}\"#).body.as_bytes().to_str()? == r#\"{${given[1]},\"${f.name}\":$stored}\"#\n"
+    if f.kind == .Text {
+        tries.push("$put\" \"}\"#).status == 422\n")
+        tries.push("$put\"LONG\"}\"#.replace(\"LONG\", std.text.repeat(\"x\", ${(f.high ?? 200) + 1}))).status == 422\n")
+    } else {
+        if f.low is .Some(low) { tries.push("$put${low - 1}}\"#).status == 422\n") }
+        if f.high is .Some(high) { tries.push("$put${high + 1}}\"#).status == 422\n") }
+    }
+    let changed = ""
+    let from: u64 = 0
+    while from < text.len() {
+        let start = (text.find_from("{\"id\":", from) catch { NotFound {} => break }) + 1
+        let end = closing(text, start, '{', '}') ?? break
+        changed.push(text[from..end])
+        if text[start..end].contains("\"$last\":") { changed.push(",\"${f.name}\":${initial(f)}") }
+        from = end
+    }
+    changed.push(text[from..text.len()])
+    changed.replace(line, "$tries$line")
+}
+
+fn extend(table: str, field_args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { Refused, std.sys.IoError, std.Malformed } {
+    if field_args.is_empty() { fail Refused { reason: "Name at least one field, such as due:int:optional" } }
+    let own = "app/${snake(table)?}.blood"
+    for path in [own.clone(), "app/${table}_tests.blood"] { if !std.sys.Fs.exists(path)? { fail Refused { reason: "There is no $path here. Run this in the project folder, for a resource that `boot add` wrote" } } }
+    let files: Vec<File> = []
+    for entry in std.fs_ops.walk_dir("app")? {
+        if !entry.is_dir && entry.path.ends_with(".blood") { files.push(File { path: entry.path.clone(), text: std.sys.Fs.read_text(entry.path)? }) }
+    }
+    let before = [file.text.clone() for file in files]
+    for arg in field_args { add_field(mut files, own, table, parse_field(arg)?)? }
+    for i in 0..files.len() {
+        if files[i].text == before[i] { continue }
+        std.sys.Fs.write_atomic(files[i].path, std.bytes.of_str(files[i].text).view_of())?
+        std.sys.Stdio.eprintln("changed ${files[i].path}")
+    }
+}
+
+fn add_field(mut files: Vec<File>, own: str, table: str, f: Field) fails { Refused } {
+    if f.kind == .Link || f.filter || f.sort || f.unique { fail Refused { reason: "`${f.name}` can only be text, int or bool with optional, default, min or max here. Add links, filter, sort and unique by hand" } }
+    if !f.optional && f.default is .None { fail Refused { reason: "The rows that exist have no `${f.name}`. Add :optional, or a value for them such as :default=${if f.kind == .Text { "open" } else if f.kind == .Bool { "false" } else { "0" }}" } }
+    let source = ""
+    for file in files { if file.path == own { source = file.text.clone() } }
+    let inputs = source.split(".Input {")
+    let before = inputs[0].split("struct ")
+    let kind = before[before.len() - 1].clone()
+    if inputs.len() != 2 || kind.contains(" ") { fail Refused { reason: "$own does not have one type such as `struct Task.Input {`. Nothing was changed" } }
+    let shape = source.split("struct $kind {")
+    if shape.len() != 2 { fail Refused { reason: "$own does not have `struct $kind {` exactly once. Nothing was changed" } }
+    let body = std.text.join([line.trim().clone() for line in shape[1].split("}")[0].split("\n") if !line.trim().starts_with("//")], " ").trim().clone()
+    if body.ends_with(",") { body = body[0..body.len() - 1].clone() }
+    let pieces = body.split(",")
+    let last = pieces[pieces.len() - 1].split(":")[0].trim().clone()
+    let columns = definition(files, table) ?? fail Refused { reason: "app/ has no `CREATE TABLE $table(`. Nothing was changed" }
+    if "$columns,".split(",").any(|column| column.trim().starts_with("${f.name} ")) || " $body".contains(" ${f.name}:") || files.any(|file| file.text.contains("ALTER TABLE $table ADD COLUMN ${f.name} ")) {
+        fail Refused { reason: "`$table` already has `${f.name}`. Nothing was changed" }
+    }
+    let ruled = !rule(f).is_empty()
+    if ruled { needs_rules(files)? }
+    let service = pascal(table)
+    let postgres = files.any(|file| file.path == "app/main.blood" && file.text.contains("sql.pg."))
+    let connected = false
+    for i in 0..files.len() {
+        let path = files[i].path.clone()
+        let text = files[i].text.clone()
+        if path != own && use_of(text, "$kind.Input") is .Some(line) { fail unclear(path, line, "which would lack the field") }
+        for line in text.split("\n") {
+            for made in ["$kind {", "$kind.Input {"] {
+                let other = line.replace("struct $made", "").replace("-> $made", "")
+                if [" $made", "($made", "[$made"].any(|use| other.contains(use)) { fail unclear(path, line, "which would lack the field") }
+            }
+        }
+        text = in_queries(files[i], table, kind, last, f.name)?
+        if path == own {
+            let gone = if f.kind == .Text { "Copy, " } else { "" }
+            let value = match f.default { .None => "", .Some(_) => " = ${initial(f)}" }
+            text = in_struct(path, text, "struct $kind {", param(f), false, gone, "")?
+            text = in_struct(path, text, "struct $kind.Input {", "${if ruled { "@rules.Rules(${rule(f)})\n    " } else { "" }}${param(f)}$value", ruled, gone, if ruled { "rules.Rules" } else { "" })?
+            if text.contains("struct $service.Row {") { text = in_struct(path, text, "struct $service.Row {", param(f), false, "", "")? }
+            text = in_writes(path, text, table, kind, last, f)?
+            text.push(fill(MIGRATION, [("wait", if postgres { "SET LOCAL lock_timeout = '500ms'; " } else { "" }), ("Service", service.clone()), ("definition", column(f)), ("name", f.name.clone()), ("table", table.clone())]))
+        }
+        if path == "app/${table}_tests.blood" { text = in_tests(path, text, table, last, f)? }
+        if text.contains("fn migrations() -> Vec<sql.Migration> {\n") {
+            connected = true
+            text = with_migration(text, "$service.${f.name}_migration")?
+        }
+        files[i].text = text
+    }
+    if !connected { fail Refused { reason: "app/ has no `fn migrations()`. Nothing was changed" } }
+}

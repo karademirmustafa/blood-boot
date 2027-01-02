@@ -10,7 +10,7 @@ Start with [Build your first API](first-api.md). It goes from a clean checkout t
 |---|---|---|
 | [Modules](../../packages/README.md) | Add serving, login, database errors and API descriptions to a Blood service, one at a time | Available |
 | [`boot new`](../../skills/blood-boot/SKILL.md#start-a-project) | Start a project on SQLite or PostgreSQL | Available |
-| [`boot add` and `boot remove`](../../skills/blood-boot/SKILL.md#add-a-resource) | Write a table, its API and its tests with one command, or remove them | Available |
+| [`boot add`, `boot extend` and `boot remove`](../../skills/blood-boot/SKILL.md#add-a-resource) | Write a table, its API and its tests with one command, add fields later, or remove them | Available |
 | [Skill for coding agents](../../README.md#use-it-with-a-coding-agent) | Teach an agent all of this | Available |
 | [Pinned toolchain](../../experiments/toolchain/README.md) | Install one exact Blood release and prove that it builds the same binary twice | Available |
 | [Comparison of Blood backends](../../research/ALTERNATIVES.md) | Decide between plain Blood, Moskito and Plasma | Available |

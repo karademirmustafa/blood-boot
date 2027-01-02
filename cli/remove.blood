@@ -22,7 +22,18 @@ fn disconnect(api: str, service: str, table: str) -> str fails { Refused } {
     if needs.is_empty() { fail Refused { reason: "`Api.Live` needs only `$service`. Add a resource of yours first. Nothing was changed" } }
     text = "${text[0..open]}${std.text.join(needs, ", ")}${text[close..text.len()]}"
 
-    let migration = "        $service.migration("
+    let found = false
+    for part in text.split("        $service.") {
+        let name = part.split("(")[0].clone()
+        if name != "migration" && !name.ends_with("_migration") { continue }
+        found = true
+        text = unlisted(text, "        $service.$name(")?
+    }
+    if !found { fail Refused { reason: "The app has no `$service.migration(`. Nothing was changed" } }
+    text
+}
+
+fn unlisted(text: str, migration: str) -> str fails { Refused } {
     let from = text.find(migration) ?? fail Refused { reason: "The app has no `${migration.trim()}`. Nothing was changed" }
     let number = text[from + migration.len()..text.find_from(")", from) ?? text.len()].clone()
     let line = "$migration$number),\n"
@@ -59,7 +70,8 @@ fn use_of(text: str, word: str) -> Option<str> {
             let before = parts[i - 1]
             let after = parts[i]
             let joined = before.len() > 0 && part_of_name(before.byte(before.len() - 1)) || after.len() > 0 && part_of_name(after.byte(0))
-            if !joined { return .Some(line.trim().clone()) }
+            // Such as std.tasks.Tasks, which the template for PostgreSQL has.
+            if !joined && !path_before(before).starts_with("std.") { return .Some(line.trim().clone()) }
         }
     }
     .None

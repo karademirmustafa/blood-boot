@@ -125,6 +125,16 @@ boot add Category categories name:text:sort --writers admin
 
 Everyone who is signed in then reads the table, and a change by anyone but an `admin` answers 403. Start the app with `API_ROLES=ada=admin`, or nobody can change it. Tables of one user can link to a shared one, but not the other way round. A shared row that somebody links to cannot be deleted.
 
+Add a field later, also when you changed the files since. Commit first:
+
+```sh
+boot extend tasks due:int:optional status:text:default=open:max=20
+```
+
+It adds a migration to the file of the resource, and the field to the types, the rules, every query in `app/` that returns the type, and the tests. Rows that exist need a value, so a field is `optional` or has a `default`, which a request without the field gets too. That includes a `PUT` from a client that does not know the field yet. An older version of the app can keep serving while the new one starts. On PostgreSQL, the migration waits at most half a second for other transactions on the table. If `migrate` ends with an error because of that, run it again. Links, `filter`, `sort` and `unique` you add by hand.
+
+`boot extend` only changes statements that still have the form of `boot add`, with another alias, condition or order. If it finds another one, such as `SELECT *` or an upsert, it names it and changes nothing. Statements of your own that write the table outside of an operation with the input type stay as they are, so check those.
+
 When you have a resource of your own, commit, then remove the sample of the template before you release it:
 
 ```sh
