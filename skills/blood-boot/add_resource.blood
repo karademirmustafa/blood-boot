@@ -5,7 +5,7 @@
 const USAGE: str = "usage: blood run add_resource.blood -- Task tasks title:text done:bool minutes:int"
 
 /// Names that Blood, SQLite, PostgreSQL or the generated code already use.
-const RESERVED: str = "add all alter analyse analyze and any array as asc assert asymmetric authorization autoincrement begin between binary boot both break by case cast catch check clone cmax cmin collate collation column commit concurrently const constraint continue copy create cross ctid current_catalog current_date current_role current_schema current_time current_timestamp current_user default defer deferrable delete desc distinct do drop else end ensures enum errdefer escape except exists fail fails false fetch fn for foreign fork freeze from full grant group having id if ilike impl in index initially inner input insert intersect into is isnull join key lateral layer leading left let like limit linear localtime localtimestamp loop main match migrations move mut namespace natural needs not nothing notnull null of offset on only or order outer overlaps owner placing primary priv provide pub raise recur references region requires return returning right schema_migrations scope select self service session_user set similar some sql struct symmetric system_user table tableoid tablesample test then to to_owned trailing trait transaction true try union unique update use user using values variadic verbose view when where while window with xmax xmin"
+const RESERVED: str = "add all alter analyse analyze and any array as asc assert asymmetric authorization autoincrement begin between binary boot both break by case cast catch check clone cmax cmin collate collation column commit concurrently const constraint continue copy create cross ctid current_catalog current_date current_role current_schema current_time current_timestamp current_user default defer deferrable delete desc distinct do drop else end ensures enum errdefer escape except exists fail fails false fetch fn for foreign fork freeze from full grant group having id if ilike impl in index initially inner input insert intersect into is isnull join key lateral layer leading left let like limit linear localtime localtimestamp loop main match migrations move mut namespace natural needs not nothing notnull null of offset on only or order outer overlaps owner placing primary priv problems provide pub raise recur references region requires return returning right schema_migrations scope select self service session_user set similar some sql struct symmetric system_user table tableoid tablesample test then to to_owned trailing trait transaction true try union unique update use user using values variadic verbose view when where while window with xmax xmin"
 
 /// Types and traits that a type of the same name would hide.
 const BUILT_IN: str = "Clone Copy Default Drop Eq Err Fn Hash Map None Ok Option Ord Result Self Set Show Some String Substring Vec"
@@ -29,7 +29,7 @@ service @Service@ {
     @http.post(path: "/", status: 201)
     @http.headers(auth: "Authorization")
     @http.body(input)
-    fn create(auth: Option<str>, input: @Type@.Input) -> @Type@ fails { boot.auth.Denied, @missing@boot.data.Invalid, boot.data.Database }
+    fn create(auth: Option<str>, input: @Type@.Input) -> @Type@ fails { boot.auth.Denied, @missing@http.Answered, boot.data.Database }
 
     @http.get(path: "/{id}")
     @http.headers(auth: "Authorization")
@@ -38,7 +38,7 @@ service @Service@ {
     @http.put(path: "/{id}")
     @http.headers(auth: "Authorization")
     @http.body(input)
-    fn update(auth: Option<str>, id: i64, input: @Type@.Input) -> @Type@ fails { boot.auth.Denied, std.NotFound, boot.data.Invalid, boot.data.Database }
+    fn update(auth: Option<str>, id: i64, input: @Type@.Input) -> @Type@ fails { boot.auth.Denied, std.NotFound, http.Answered, boot.data.Database }
 
     @http.delete(path: "/{id}", status: 204)
     @http.headers(auth: "Authorization")
@@ -51,7 +51,7 @@ layer @Service@.Live: @Service@ needs { boot.auth.Auth, sql.Db } {
         let owner = boot.auth.user(auth)?
 @list@    }
 
-    fn create(auth: Option<str>, input: @Type@.Input) -> @Type@ fails { boot.auth.Denied, @missing@boot.data.Invalid, boot.data.Database } {
+    fn create(auth: Option<str>, input: @Type@.Input) -> @Type@ fails { boot.auth.Denied, @missing@http.Answered, boot.data.Database } {
         let owner = boot.auth.user(auth)?
 @clean@        @create@
     }
@@ -61,7 +61,7 @@ layer @Service@.Live: @Service@ needs { boot.auth.Auth, sql.Db } {
         boot.data.found(try sql"SELECT id, @columns@ FROM @table@ WHERE id = $id AND owner = $owner".query_opt<@Type@>())?
     }
 
-    fn update(auth: Option<str>, id: i64, input: @Type@.Input) -> @Type@ fails { boot.auth.Denied, std.NotFound, boot.data.Invalid, boot.data.Database } {
+    fn update(auth: Option<str>, id: i64, input: @Type@.Input) -> @Type@ fails { boot.auth.Denied, std.NotFound, http.Answered, boot.data.Database } {
         let owner = boot.auth.user(auth)?
 @clean@        boot.data.found(try sql"UPDATE @table@ SET @changes@ WHERE id = $id AND owner = $owner@linked@ RETURNING id, @columns@".returning_opt<@Type@>())?
     }
@@ -298,7 +298,13 @@ fn param(f: Field) -> str {
 /// Text is cleaned into a variable first, the rest goes straight into the statement.
 fn value(f: Field) -> str { if f.kind == .Text { "$$${f.name}" } else { "$${input.${f.name}}" } }
 
-fn clean(f: Field) -> str { if f.kind == .Text { "        let ${f.name} = boot.data.text(input.${f.name}, 200)?\n" } else { "" } }
+fn clean(f: Field) -> str { if f.kind == .Text { "        let ${f.name} = problems.text(\"${f.name}\", input.${f.name}, 200)\n" } else { "" } }
+
+fn cleaned(fields: Vec<Field>) -> str {
+    let lines = list(fields, "", clean)
+    if lines.is_empty() { return "" }
+    "        let problems = boot.data.Problems.new()\n$lines        problems.done()?\n"
+}
 
 fn sample(f: Field, text: str, link: str) -> str {
     let value = match f.kind { .Text => "\"$text\"", .Int => "7", .Bool => "true", .Link => link }
@@ -392,7 +398,7 @@ fn add(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { Refused, std.
         ("values", list(fields, ", ", value)),
         ("changes", list(fields, ", ", |f| "${f.name} = ${value(f)}")),
         ("definitions", list(fields, ", ", column)),
-        ("clean", list(fields, "", clean)),
+        ("clean", cleaned(fields)),
         ("input", list(fields, ",", |f| sample(f, " x ", "1"))),
         ("output", list(fields, ",", |f| sample(f, "x", "1"))),
         ("wrong", list(fields, ",", |f| sample(f, "x", "2"))),

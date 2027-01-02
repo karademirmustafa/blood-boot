@@ -24,7 +24,7 @@ service Api {
     @http.post(path: "/notes", status: 201)
     @http.headers(auth: "Authorization")
     @http.body(input)
-    fn create_note(auth: Option<str>, input: Note.Input) -> Note fails { boot.auth.Denied, boot.data.Invalid, boot.data.Database }
+    fn create_note(auth: Option<str>, input: Note.Input) -> Note fails { boot.auth.Denied, http.Answered, boot.data.Database }
 
     @http.get(path: "/notes/{id}")
     @http.headers(auth: "Authorization")
@@ -32,9 +32,11 @@ service Api {
 }
 
 layer Api.Live: Api needs { boot.auth.Auth, sql.Db } {
-    fn create_note(auth: Option<str>, input: Note.Input) -> Note fails { boot.auth.Denied, boot.data.Invalid, boot.data.Database } {
+    fn create_note(auth: Option<str>, input: Note.Input) -> Note fails { boot.auth.Denied, http.Answered, boot.data.Database } {
         let owner = boot.auth.user(auth)?
-        let text = boot.data.text(input.text, 200)?
+        let problems = boot.data.Problems.new()
+        let text = problems.text("text", input.text, 200)
+        problems.done()?
         boot.data.stored(try sql"INSERT INTO notes(owner, text) VALUES($owner, $text) RETURNING id, text".returning_one<Note>())?
     }
 

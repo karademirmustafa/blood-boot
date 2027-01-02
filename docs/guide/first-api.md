@@ -71,10 +71,10 @@ The result is ordinary code. Say a task must take between 1 minute and a day. Wr
             assert http.call(.Put, "/tasks/1", ada, r#"{"title":"x","minutes":0}"#).status == 422
 ```
 
-`blood test` now fails, because the API still accepts 0. Add this line to both `create` and `update` in `app/tasks.blood`, below `let title`:
+`blood test` now fails, because the API still accepts 0. Add this line to both `create` and `update` in `app/tasks.blood`, below `let title` and before `problems.done()?`:
 
 ```blood
-        if input.minutes < 1 || input.minutes > 1440 { fail boot.data.Invalid.Text }
+        problems.check("minutes", input.minutes >= 1 && input.minutes <= 1440, "must be from 1 to 1440")
 ```
 
 Check it:
@@ -101,7 +101,11 @@ $ curl -H 'Authorization: Bearer secret' -H 'Content-Type: application/json' -d 
 {"id":1,"title":"Water the plants","minutes":10}
 $ curl -H 'Authorization: Bearer secret' http://127.0.0.1:8080/tasks
 [{"id":1,"title":"Water the plants","minutes":10}]
+$ curl -H 'Authorization: Bearer secret' -H 'Content-Type: application/json' -d '{"title":"","minutes":0}' http://127.0.0.1:8080/tasks
+{"title":"Unprocessable Content","status":422,"errors":[{"detail":"must have 1 to 200 characters","pointer":"#/title"},{"detail":"must be from 1 to 1440","pointer":"#/minutes"}]}
 ```
+
+A form can show every error next to its field, because the answer lists them all.
 
 `server` is one file that you can copy to another machine with the same system. The skill describes [containers, PostgreSQL and several instances](../../skills/blood-boot/SKILL.md#deploy).
 
@@ -116,14 +120,14 @@ $ curl -H 'Authorization: Bearer secret' http://127.0.0.1:8080/tasks
 | Look up a library function | `blood show --sig --docs boot.data.found` | Shows the version your project uses |
 | Learn a topic | `blood guide http` | Matches the pinned compiler. Online documentation may be newer. |
 
-An error names the exact place and often the fix. With `input.minuts < 1` instead of `input.minutes < 1`:
+An error names the exact place and often the fix. With `input.minuts >= 1` instead of `input.minutes >= 1`:
 
 ```console
 $ blood check
-[check] rejected unknown_field: no `minuts` field on app.Task.Input: did you mean `minutes`? it has `minutes`, `title` (app.Tasks.Live) at app/tasks.blood:46:12 (expr 14)
-  --> app/tasks.blood:46:12
+[check] rejected unknown_field: no `minuts` field on app.Task.Input: did you mean `minutes`? it has `minutes`, `title` (app.Tasks.Live) at app/tasks.blood:47:35 (expr 19)
+  --> app/tasks.blood:47:35
    |
-46 |         if input.minuts < 1 || input.minutes > 1440 { fail boot.data.Invalid.Text }
+47 |         problems.check("minutes", input.minuts >= 1 && input.minutes <= 1440, "must be from 1 to 1440")
 error: 1 definition(s) refused
 ```
 

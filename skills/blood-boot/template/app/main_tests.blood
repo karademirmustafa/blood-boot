@@ -12,7 +12,9 @@ test "a note is stored trimmed and only its owner can read it" {
             assert http.call(.Get, "/notes/1", ADA).status == 200
             assert http.call(.Get, "/notes/1", BOB).status == 404
             assert http.call(.Get, "/notes/1").status == 401
-            assert http.call(.Post, "/notes", ADA, "{\"text\":\" \"}").status == 422
+            let refused = http.call(.Post, "/notes", ADA, "{\"text\":\" \"}")
+            assert refused.status == 422
+            assert refused.body.as_bytes().to_str()?.contains("#/text")
         }
     }
 }
