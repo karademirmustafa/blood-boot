@@ -9,8 +9,13 @@ impl http.Status for Database {
     fn status(e: Self) -> u16 { match e { .Conflict => 409, .Unavailable => 503, .Failed => 500 } }
 }
 
-pub fn stored<T>(move result: Result<T, sql.Error>) -> T fails { Database } {
+/// Logs a result that does not fit its type, because `Logged` only sees the statement, which worked.
+pub fn stored<T>(move result: Result<T, sql.Error>) -> T needs { std.Log } fails { Database } {
     let error = match move result { .Ok(value) => return value, .Err(e) => e }
+    if error is .Decode | .NotFound {
+        let name = "$error"
+        std.Log.error("unexpected database result", [.Str("error", name)])
+    }
     fail match error {
         .UniqueViolation | .ForeignKeyViolation | .Constraint => Database.Conflict,
         .Connection | .Busy | .Timeout => Database.Unavailable,
@@ -19,7 +24,7 @@ pub fn stored<T>(move result: Result<T, sql.Error>) -> T fails { Database } {
 }
 
 /// The one row a request named, or 404.
-pub fn found<T>(move result: Result<Option<T>, sql.Error>) -> T fails { std.NotFound, Database } {
+pub fn found<T>(move result: Result<Option<T>, sql.Error>) -> T needs { std.Log } fails { std.NotFound, Database } {
     match move stored(move result)? {
         .Some(row) => row
         .None => fail std.NotFound {}
@@ -28,7 +33,7 @@ pub fn found<T>(move result: Result<Option<T>, sql.Error>) -> T fails { std.NotF
 
 /// Writes failed statements to `std.Log`, because the caller learns only the status.
 /// Conflicts are left out: they are answers, not faults. Put it directly around the database.
-/// Parameters are not written, but everything inside the SQL text is.
+/// Parameters are not written, but everything inside the SQL text is. Passes `Decode` on as `Internal`.
 pub layer Logged: sql.Db needs { sql.Db, std.Log } {
     fn dialect() -> sql.Dialect { sql.Db.dialect() }
 
@@ -58,6 +63,8 @@ priv fn logged<T>(move result: Result<T, sql.Error>, statement: str) -> T needs 
     if result is .Err(error) && !(error is .UniqueViolation | .ForeignKeyViolation | .Constraint) {
         let name = "$error"
         std.Log.error("database failure", [.Str("error", name), .Str("sql", statement)])
+        // PostgreSQL's driver also calls a refused value `Decode`. `stored` would take it for a row that does not fit, and log it again.
+        if error is .Decode { fail .Internal }
     }
     (move result)?
 }

@@ -28,11 +28,11 @@ service Api {
     fn get_customer(auth: Option<str>, id: i64) -> Customer fails { boot.auth.Denied, std.NotFound, boot.data.Database }
 }
 
-fn owned_customer(user: str, id: i64) -> Customer needs { sql.Db } fails { std.NotFound, boot.data.Database } {
+fn owned_customer(user: str, id: i64) -> Customer needs { sql.Db, std.Log } fails { std.NotFound, boot.data.Database } {
     boot.data.found(try sql"SELECT id, name FROM customers WHERE id = $id AND owner = $user".query_opt<Customer>())?
 }
 
-layer Api.Live: Api needs { boot.auth.Auth, sql.Db } {
+layer Api.Live: Api needs { boot.auth.Auth, sql.Db, std.Log } {
     fn create_customer(auth: Option<str>, input: Customer.Input) -> Customer fails { boot.auth.Denied, boot.data.Database } {
         let owner = boot.auth.user(auth)?
         boot.data.stored(try sql"INSERT INTO customers(owner, name) VALUES($owner, ${input.name}) RETURNING id, name".returning_one<Customer>())?
@@ -68,7 +68,7 @@ pub fn main() fails { UnknownCommand, boot.auth.InvalidTokens, config.Error, std
                 return
             }
             let settings = config.Loader.new().with_env_keys(["HOST", "PORT", "API_TOKENS"]).decode<Settings>()?
-            provide { boot.auth.Tokens(settings.tokens.clone()), Api.Live, Api.Http.App, boot.auth.Guard, boot.web.Health } {
+            provide { std.Log.Null, boot.auth.Tokens(settings.tokens.clone()), Api.Live, Api.Http.App, boot.auth.Guard, boot.web.Health } {
                 boot.web.serve(settings.host, settings.port)?
             }
         }

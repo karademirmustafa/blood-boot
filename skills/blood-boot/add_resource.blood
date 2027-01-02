@@ -45,7 +45,7 @@ service @Service@ {
     fn delete(auth: Option<str>, id: i64) fails { boot.auth.Denied, std.NotFound, boot.data.Database }
 }
 
-layer @Service@.Live: @Service@ needs { boot.auth.Auth, sql.Db } {
+layer @Service@.Live: @Service@ needs { boot.auth.Auth, sql.Db, std.Log } {
     /// At most 100 rows. Pass the last id as `after` to get the next ones.
     fn list(auth: Option<str>, @filter_param@after: Option<i64>) -> Vec<@Type@> fails { boot.auth.Denied, boot.data.Database } {
         let owner = boot.auth.user(auth)?
@@ -85,7 +85,7 @@ const TESTS: str = r##"namespace app
 
 test "only the owner can work with @table@" {
     provide { @host@ } {
-@pool@        provide { @database@, boot.auth.Tokens(std.Redacted.new("ada=ada-token,bob=bob-token")), @layers@Api.Live, Api.Http.App, boot.auth.Guard, boot.web.Health } {
+@pool@        provide { @database@, std.Log.Null, boot.auth.Tokens(std.Redacted.new("ada=ada-token,bob=bob-token")), @layers@Api.Live, Api.Http.App, boot.auth.Guard, boot.web.Health } {
 @parents@            let ada = "Authorization: Bearer ada-token\r\nContent-Type: application/json\r\n"
             let bob = "Authorization: Bearer bob-token\r\nContent-Type: application/json\r\n"
             let input = r#"{@input@}"#
@@ -227,7 +227,7 @@ fn layers(main: str) -> str fails { Refused } {
     let needs = main[start..end].clone()
     for part in needs.split(",") {
         let name = part.trim()
-        if name != "" && name != "boot.auth.Auth" && name != "sql.Db" { text.push("$name.Live, ") }
+        if name != "" && name != "boot.auth.Auth" && name != "sql.Db" && name != "std.Log" { text.push("$name.Live, ") }
     }
     text
 }

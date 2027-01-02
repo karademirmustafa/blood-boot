@@ -10,6 +10,7 @@ import resource
 import shutil
 import signal
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -82,7 +83,7 @@ def add_resources(compiler, project):
     ):
         assert add(*refused) == 2, refused
         assert files() == before, refused
-    needs = "layer Api.Live: Api needs { boot.auth.Auth, sql.Db, Tasks, PartnerApi, OrderLines }"
+    needs = "layer Api.Live: Api needs { boot.auth.Auth, sql.Db, std.Log, Tasks, PartnerApi, OrderLines }"
     for old, new in (("fn migrations()", "fn changes()"), (needs, needs + " fails { X }")):
         assert old in before["main.blood"]
         main.write_text(before["main.blood"].replace(old, new))
@@ -151,6 +152,18 @@ def check_log(project):
             _, failure, end = (line for line in log.splitlines() if f"span={request_id}" in line)
             assert "database failure" in failure and "INSERT INTO notes" in failure, log
             assert "method=POST route=/notes http_status=500" in end, log
+
+
+def check_unreadable(project):
+    """A row that another program wrote with a wrong type must leave one reason in the log. Only SQLite stores it."""
+    with contextlib.closing(sqlite3.connect(project / "app.db")) as database, database:
+        database.execute("INSERT INTO notes(id, owner, text) VALUES(99, 'ada', x'ff')")
+    with serving(project, stderr=subprocess.PIPE, text=True) as (server, base):
+        request_id = refused_id(urllib.request.Request(f"{base}/notes/99", headers={"Authorization": "Bearer secret"}))
+        server.send_signal(signal.SIGTERM)
+        log = server.communicate(timeout=10)[1]
+        errors = [line for line in log.splitlines() if "ERROR" in line]
+        assert len(errors) == 1 and "error=Error.Decode" in errors[0] and f"span={request_id}" in errors[0], log
 
 
 def exchange(port, data):
@@ -253,6 +266,8 @@ def main(compiler, template):
         if "postgres" in template.name:
             test_tls.check(project / "server")
             test_pooler.check(project / "server")
+        else:
+            check_unreadable(project)
     print(f"The skill's {template.name} and the resources added to it work as a project of their own")
 
 

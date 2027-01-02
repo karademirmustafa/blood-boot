@@ -33,7 +33,7 @@ test "a note is stored trimmed and only its owner can read it" {
     provide { std.sys.Host, std.tasks.PoolTasks, crypto.awslc.Sys, crypto.awslc.Live, tls.awslc.Sys, tls.awslc.Live } {
         let pool = test_database("notes")?
         defer pool.close()
-        provide { sql.pg.Pooled(pool), boot.auth.Tokens(std.Redacted.new("ada=ada-token,bob=bob-token")), Api.Live, Api.Http.App, boot.auth.Guard, boot.web.Health } {
+        provide { sql.pg.Pooled(pool), std.Log.Null, boot.auth.Tokens(std.Redacted.new("ada=ada-token,bob=bob-token")), Api.Live, Api.Http.App, boot.auth.Guard, boot.web.Health } {
             let added = http.call(.Post, "/notes", ADA, "{\"text\":\" milk \"}")
             assert added.status == 201
             assert added.body.as_bytes() == b"{\"id\":1,\"text\":\"milk\"}"
