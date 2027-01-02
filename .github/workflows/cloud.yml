@@ -26,6 +26,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 tools/select_task.py
+      - if: steps.task.outputs.number
+        run: sh tools/install-blood.sh .blood-toolchain
       - name: Install verified CLI version
         if: steps.task.outputs.number
         env:
@@ -40,7 +42,7 @@ jobs:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
         run: |
           test -n "$CLAUDE_CODE_OAUTH_TOKEN"
-          claude -p "$(cat "$RUNNER_TEMP/task.txt")" --max-turns 30 --allowedTools "Read,Glob,Grep,Edit,Write,Bash(python3 tools/check.py --self-test),Bash(python3 tools/queue.py)" > "$RUNNER_TEMP/work.txt"
+          claude -p "$(cat "$RUNNER_TEMP/task.txt")" --max-turns 30 --allowedTools "Read,Glob,Grep,Edit,Write,Bash(cd tools/checks && ../../.blood-toolchain/blood run -- files)" > "$RUNNER_TEMP/work.txt"
       - name: Check scope and prepare independent review
         if: steps.task.outputs.number
         run: |
@@ -53,7 +55,9 @@ jobs:
               if path.startswith(('.','tools/','AGENTS.md','CLAUDE.md','docs/REVIEW.md','version.txt','CHANGELOG.md')) or path.endswith(('.key','.pem','.p12')):
                   raise SystemExit('Sensitive change requires manual review')
           PY
-          python3 tools/check.py --self-test
+          # Git does not see the compiler, so the agent could have changed it.
+          rm -rf .blood-toolchain && sh tools/install-blood.sh .blood-toolchain
+          (cd tools/checks && ../../.blood-toolchain/blood run -- files)
           git diff --cached > "$RUNNER_TEMP/changes"
           test "$(wc -c < "$RUNNER_TEMP/changes")" -lt 90000
       - name: Fresh read-only reviewer
@@ -76,7 +80,7 @@ jobs:
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git commit -m "chore: progress issue #$ISSUE"
-          git log -1 --format=%B | python3 tools/check.py --message
+          git log -1 --format=%B | (cd tools/checks && ../../.blood-toolchain/blood run -- message)
           gh auth setup-git
           git push origin "$branch"
           gh pr create --draft --base main --head "$branch" --title "chore: progress issue #$ISSUE" --body "Refs #$ISSUE. Independent review executed. Verify acceptance criteria and CI before merge. Run $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID."

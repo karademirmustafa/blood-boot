@@ -57,14 +57,14 @@ That command needs Node.js 22.20 or newer. Without it, copy `skills/blood-boot` 
 
 ## Check the starter
 
-With Python 3.9 or newer, run these commands from the repository root.
+You need Clang 16 or newer (18 or newer on Linux arm64, Apple Clang 17 or newer on a Mac). Run these commands from the repository root.
 
 ```sh
-python3 tools/queue.py
-python3 tools/check.py --self-test
+sh tools/install-blood.sh .blood-toolchain
+(cd tools/checks && ../../.blood-toolchain/blood run -- files)
 ```
 
-These offline checks validate the task catalog and commit policy. They do not install Blood or measure application performance.
+The first one downloads the pinned Blood compiler. The second one checks the task list, the agent files and the documentation. It does not test the modules or measure performance.
 
 ## License
 
