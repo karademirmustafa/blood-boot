@@ -427,7 +427,7 @@ fn input_type(fields: Vec<Field>) -> str {
 
 fn needs_rules(files: Vec<File>) fails { Refused } {
     if !files.any(|f| f.path == "app/package.blood" && f.text.contains("\"rules\"")) {
-        fail Refused { reason: r#"Add this line to the deps in app/package.blood first, then run blood pkg update: Dep { name: "rules", source: .Git { url: "https://github.com/karademirmustafa/blood-rules.git", branch: "main" } }"# }
+        fail Refused { reason: r#"Add this line to the deps in app/package.blood first, then run blood pkg update: Dep { name: "rules", source: .Git { url: "https://github.com/karademirmustafa/blood-rules.git", tag: "v0.1.0" } }"# }
     }
 }
 

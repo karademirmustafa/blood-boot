@@ -1,6 +1,7 @@
 2027-01-02, 4 vCPU Intel Xeon 2.10 GHz, 16 GB, Linux 6.18, Blood 0.0.30, Spring Boot 4.2.1, OpenJDK 25.0.5
 PostgreSQL 16.16 with its default settings, wrk 4.1.0 and the OpenTelemetry collector 0.167.0 on the same machine
 Java ran without its fast path for Base64 (-XX:DisableIntrinsic), a setting of this machine. The app does not use Base64.
+Measured before #203, which reads settings from files and brought the binaries to 5.4 MB and 6.6 MB.
 Median of three rounds (lowest to highest). Output of compare.py --measure --collector:
 
 Blood Boot: first build 19.6 s (18.4 to 19.7), build after an edit 2.7 s (2.6 to 2.7)

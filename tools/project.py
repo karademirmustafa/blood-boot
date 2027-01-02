@@ -45,7 +45,7 @@ def start(tool, compiler, project, source, *options):
     """A new project with the modules of `source`."""
     run(tool, "new", project, "--modules", source.as_uri(), *options, cwd=project.parent, path=compiler.parent)
     manifest = (project / "app/package.blood").read_text()
-    assert URL not in manifest and manifest.count(source.as_uri()) == 4
+    assert URL not in manifest and manifest.count(source.as_uri()) == 5
 
 
 def free_port():

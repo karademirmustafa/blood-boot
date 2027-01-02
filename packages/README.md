@@ -30,4 +30,4 @@ provide { boot.auth.Tokens(tokens), Api.Live, Api.Http.App, boot.auth.Guard, boo
 
 The compiler knows where the code is, so the JSON does not repeat it. `blood map app --outline --json` lists the file of every definition in the package `app`, and `blood show app.Api --json` prints the source of one. Neither gives line numbers. Types from other packages, such as `boot.data.Database`, are listed under their own package.
 
-The [address app](../experiments/addresses/boot/app/main.blood) uses `boot.web`, `boot.auth` and `boot.data`. Names can change until 0.1.0.
+The [address app](../experiments/addresses/boot/app/main.blood) uses `boot.web`, `boot.auth` and `boot.data`. Names stay the same [within 0.1.x](../docs/VERSIONS.md).

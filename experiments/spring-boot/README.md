@@ -21,7 +21,7 @@
 | CPU time per read | 55 µs | 52 µs | 60 µs | 81 µs | 106 µs | 74 µs | 78 µs |
 | Writes per second after warm-up | 15,827 | 16,821 | 15,026 | 11,238 | 10,597 | 11,034 | 12,065 |
 | CPU time per write | 66 µs | 66 µs | 73 µs | 163 µs | 160 µs | 165 µs | 149 µs |
-| Binary | 5.0 MB | 6.2 MB | | | | | |
+| Binary, measured with #203 | 5.4 MB | 6.6 MB | | | | | |
 | First build, packages already downloaded | 19.6 s | | | 3.5 s | | | |
 | Build after an edit | 2.7 s | | | 3.9 s | | | |
 | Image to download, measured with #140 | 12.8 MB | | | 92.9 MB | | | |
@@ -43,7 +43,7 @@ Median of three rounds. [results.txt](results.txt) has the ranges and the machin
 
 ## What this does not show
 
-- Spring Boot is mature, and its libraries are tested by many companies. Blood Boot is a preview, and Blood calls its TLS and cryptography unaudited.
+- Spring Boot is mature, and its libraries are tested by many companies. Blood Boot is young and hardly used, and Blood calls its TLS and cryptography unaudited.
 - The Spring Boot app is small and has no Spring Security, Actuator or Flyway. We did not try a GraalVM native image, which also starts quickly and needs less memory, nor WebFlux or other tuning.
 - The script compares statuses and successful answers, not response headers or error texts.
 - One small API on one machine. In a real app, the queries often cost more than either framework.
