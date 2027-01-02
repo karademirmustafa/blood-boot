@@ -51,13 +51,10 @@ def main(compiler, postgres):
     with tempfile.TemporaryDirectory() as temporary:
         source, project = Path(temporary, "source"), Path(temporary, "project")
         test_skill.publish(source)
-        shutil.copytree(test_skill.SKILL / ("template-postgres" if postgres else "template"), project)
-        manifest = project / "app/package.blood"
-        manifest.write_text(manifest.read_text().replace(test_skill.URL, source.as_uri()))
-        test_skill.run(compiler, "run", test_skill.SKILL / "add_resource.blood", "--",
-                       "Task", "tasks", "title:text", "done:bool:filter", "minutes:int:filter:sort", cwd=project)
-        for command in (["pkg", "lock"], ["build", "app.main", "-o", "server"]):
-            test_skill.run(compiler, *command, cwd=project)
+        tool = test_skill.build_tool(compiler, Path(temporary))
+        test_skill.start(tool, compiler, project, source, *(["--postgres"] if postgres else []))
+        test_skill.run(tool, "add", "Task", "tasks", "title:text", "done:bool:filter", "minutes:int:filter:sort", cwd=project)
+        test_skill.run(compiler, "build", "app.main", "-o", "server", cwd=project)
         subprocess.run([project / "server", "migrate"], cwd=project, check=True)
         rows = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 100000) SELECT"
         fill(project, postgres, "INSERT INTO tasks(owner, title, done, minutes) " + rows +

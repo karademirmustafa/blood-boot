@@ -2,28 +2,34 @@
 
 You will start a small API with token login, a database and a health check. Then you add a resource with one command, change a rule by hand and test it.
 
-You need Git, Python 3.9 or newer, curl, and Clang 16 or newer (18 or newer on Linux arm64, Apple Clang 17 or newer on a Mac). CI installs the compiler the same way and then runs every step below on Linux x86-64 and arm64 and on Macs with Apple silicon.
+You need Git, curl, and Clang 16 or newer (18 or newer on Linux arm64, Apple Clang 17 or newer on a Mac). CI has these tools already and runs every later step on Linux x86-64 and arm64 and on Macs with Apple silicon.
 
-## 1. Install the compiler
+## 1. Install the tools
+
+Install [Blood](https://github.com/anomalyco/blood#get-started) and the version that Blood Boot needs:
+
+```sh
+curl -fsSL https://blood-lang.org/install.sh | sh
+export PATH="$HOME/.blood/bin:$PATH"
+blood toolchain install 0.0.30
+```
+
+The `export` lasts until you close the terminal. Then build `boot`, the command line tool of Blood Boot. It is one file and takes a few seconds:
 
 ```sh
 git clone https://github.com/karademirmustafa/blood-boot.git
-cd blood-boot
-python3 tools/toolchain.py install .blood-toolchain
-export PATH="$PWD/.blood-toolchain:$PATH"
+cd blood-boot/cli
+blood build -o ~/.blood/bin/boot
+cd ../..
 ```
-
-The `export` lasts until you close the terminal.
 
 ## 2. Start a service
 
-Copy the template, which has one resource for notes:
+A new project has one resource, for notes:
 
 ```sh
-cp -r skills/blood-boot/template ../my-api
-cd ../my-api
-blood pkg lock
-blood check
+boot new my-api
+cd my-api
 blood test
 blood build app.main -o server
 ./server migrate
@@ -39,7 +45,7 @@ Each part has a file of its own in `app/`:
 | `notes_tests.blood` | Requests that prove the above |
 | `package.blood` | The modules that the app uses |
 
-`blood pkg lock` downloads the modules and pins their exact versions. `./server migrate` creates the database file `app.db`. Start the server with one user, `ada`, and a token of your choice:
+`boot new` also downloads the modules and pins their exact versions in `package.lock`. `./server migrate` creates the database file `app.db`. Start the server with one user, `ada`, and a token of your choice:
 
 ```sh
 API_TOKENS=ada=secret ./server
@@ -65,7 +71,7 @@ Press Ctrl-C to stop the server.
 Give a type, a table and its fields:
 
 ```console
-$ blood run ../blood-boot/skills/blood-boot/add_resource.blood -- Task tasks title:text minutes:int
+$ boot add Task tasks title:text minutes:int
 wrote app/tasks.blood
 wrote app/tasks_tests.blood
 wrote app/api.blood
@@ -73,7 +79,7 @@ wrote app/main.blood
 wrote app/notes_tests.blood
 ```
 
-`app/tasks.blood` has the same layout as `app/notes.blood`. It lists, creates, reads, updates and deletes tasks. Each user sees only their own. The [skill](../../skills/blood-boot/SKILL.md#add-a-resource) explains links between resources, lists that a request can filter and sort, and what the command refuses. It also has a command that removes the notes again. This page still needs them.
+`app/tasks.blood` has the same layout as `app/notes.blood`. It lists, creates, reads, updates and deletes tasks. Each user sees only their own. The [skill](../../skills/blood-boot/SKILL.md#add-a-resource) explains links between resources, lists that a request can filter and sort, and what the command refuses. `boot remove notes` takes the notes out again. This page still needs them.
 
 ## 4. Change a rule
 

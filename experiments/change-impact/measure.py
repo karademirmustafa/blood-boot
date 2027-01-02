@@ -85,11 +85,9 @@ def main(compiler):
             shutil.copy(ROOT / file, modules)
         source, project = work / "source", work / "project"
         test_skill.publish(source)
-        shutil.copytree(test_skill.SKILL / "template", project)
-        manifest = project / "app/package.blood"
-        manifest.write_text(manifest.read_text().replace(test_skill.URL, source.as_uri()))
-        blood(compiler, project, "pkg", "lock")
-        blood(compiler, project, "run", str(test_skill.SKILL / "add_resource.blood"), "--", "Task", "tasks", "title:text", "minutes:int")
+        tool = test_skill.build_tool(compiler, work)
+        test_skill.start(tool, compiler, project, source)
+        test_skill.run(tool, "add", "Task", "tasks", "title:text", "minutes:int", cwd=project)
         for label, folder, place in (("API with two resources", "app", project), ("Modules", "packages", modules)):
             print(label, dict(measure(compiler, place, folder)))
 

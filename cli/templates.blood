@@ -1,0 +1,470 @@
+/// Written by tools/embed.blood from skills/blood-boot. Change the templates there.
+namespace boot.cli
+
+fn template() -> Vec<(str, str)> {
+    [
+        ("app/api.blood", r###"/// The resources of the app, each in a file of its own, and the history of their tables.
+namespace app
+
+@derive(http.Api)
+service Api {
+    @http.mount(path: "/notes")
+    fn notes(mut r: http.At<Notes.Http.Routes>) -> http.Response
+}
+
+layer Api.Live: Api needs { Notes } {
+    fn notes(mut r: http.At<Notes.Http.Routes>) -> http.Response { Notes.Http.handle(mut r) }
+}
+
+/// Only add to this list. A database that already ran a version does not run it again.
+fn migrations() -> Vec<sql.Migration> {
+    [
+        Notes.migration(1),
+    ]
+}
+"###),
+        ("app/main.blood", r###"/// Settings, and how the app starts.
+namespace app
+
+@derive(config.Config)
+struct Settings {
+    @config.Config(env: "HOST") host: str = "127.0.0.1",
+    @config.Config(env: "PORT") port: u16 = 8080,
+    @config.Config(env: "API_TOKENS") tokens: std.Redacted<str>,
+    /// Origins of the web pages that may call the API, such as `https://app.example.com`.
+    @config.Config(env: "WEB_ORIGINS") web_origins: str = "",
+}
+
+@derive(config.Config)
+struct Storage { @config.Config(env: "DATABASE_PATH") path: str = "app.db" }
+
+@derive(Copy)
+struct UnknownCommand {}
+
+/// `app migrate` updates the database once per release. `app` serves.
+pub fn main() fails { UnknownCommand, boot.auth.InvalidTokens, boot.web.InvalidOrigins, config.Error, std.Malformed, std.sys.IoError, http.RouteConflict, sql.Error } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() > 0 && args != ["migrate"] { fail UnknownCommand {} }
+        let storage = config.Loader.new().with_env_keys(["DATABASE_PATH"]).decode<Storage>()?
+        provide { std.Log.Null, log.Stderr(.{}), sql.sqlite.Open(storage.path, .{}), boot.data.Logged } {
+            if args.len() > 0 {
+                let _ = boot.data.migrate(migrations())?
+                return
+            }
+            let settings = config.Loader.new().with_env_keys(["HOST", "PORT", "API_TOKENS", "WEB_ORIGINS"]).decode<Settings>()?
+            provide { boot.auth.Tokens(settings.tokens.clone()), Notes.Live, Api.Live, Api.Http.App, boot.auth.Guard, boot.web.Cors(boot.web.origins(settings.web_origins)?), boot.web.Logged, boot.web.Health } {
+                boot.web.serve(settings.host, settings.port)?
+            }
+        }
+    }
+}
+"###),
+        ("app/notes.blood", r###"/// Notes that belong to the caller.
+namespace app
+
+@derive(sql.Row, std.Json)
+struct Note { id: i64, text: str }
+
+@derive(std.Json)
+struct Note.Input { text: str }
+
+@derive(http.Api)
+service Notes {
+    @http.get(path: "/")
+    @http.headers(auth: "Authorization")
+    @http.query_params(after)
+    fn list(auth: Option<str>, after: Option<i64>) -> Vec<Note> fails { boot.auth.Denied, boot.data.Database }
+
+    @http.post(path: "/", status: 201)
+    @http.headers(auth: "Authorization")
+    @http.body(input)
+    fn create(auth: Option<str>, input: Note.Input) -> Note fails { boot.auth.Denied, http.Answered, boot.data.Database }
+
+    @http.get(path: "/{id}")
+    @http.headers(auth: "Authorization")
+    fn get(auth: Option<str>, id: i64) -> Note fails { boot.auth.Denied, std.NotFound, boot.data.Database }
+
+    @http.put(path: "/{id}")
+    @http.headers(auth: "Authorization")
+    @http.body(input)
+    fn update(auth: Option<str>, id: i64, input: Note.Input) -> Note fails { boot.auth.Denied, std.NotFound, http.Answered, boot.data.Database }
+
+    @http.delete(path: "/{id}", status: 204)
+    @http.headers(auth: "Authorization")
+    fn delete(auth: Option<str>, id: i64) fails { boot.auth.Denied, std.NotFound, boot.data.Database }
+}
+
+layer Notes.Live: Notes needs { boot.auth.Auth, sql.Db, std.Log } {
+    /// At most 100 rows. Pass the last id as `after` to get the next ones.
+    fn list(auth: Option<str>, after: Option<i64>) -> Vec<Note> fails { boot.auth.Denied, boot.data.Database } {
+        let owner = boot.auth.user(auth)?
+        boot.data.stored(try sql"SELECT id, text FROM notes WHERE owner = $owner AND id > ${after ?? 0} ORDER BY id LIMIT 100".query_as<Note>())?
+    }
+
+    fn create(auth: Option<str>, input: Note.Input) -> Note fails { boot.auth.Denied, http.Answered, boot.data.Database } {
+        let owner = boot.auth.user(auth)?
+        let problems = boot.data.Problems.new()
+        let text = problems.text("text", input.text, 200)
+        problems.done()?
+        boot.data.stored(try sql"INSERT INTO notes(owner, text) VALUES($owner, $text) RETURNING id, text".returning_one<Note>())?
+    }
+
+    fn get(auth: Option<str>, id: i64) -> Note fails { boot.auth.Denied, std.NotFound, boot.data.Database } {
+        let owner = boot.auth.user(auth)?
+        boot.data.found(try sql"SELECT id, text FROM notes WHERE id = $id AND owner = $owner".query_opt<Note>())?
+    }
+
+    fn update(auth: Option<str>, id: i64, input: Note.Input) -> Note fails { boot.auth.Denied, std.NotFound, http.Answered, boot.data.Database } {
+        let owner = boot.auth.user(auth)?
+        let problems = boot.data.Problems.new()
+        let text = problems.text("text", input.text, 200)
+        problems.done()?
+        boot.data.found(try sql"UPDATE notes SET text = $text WHERE id = $id AND owner = $owner RETURNING id, text".returning_opt<Note>())?
+    }
+
+    fn delete(auth: Option<str>, id: i64) fails { boot.auth.Denied, std.NotFound, boot.data.Database } {
+        let owner = boot.auth.user(auth)?
+        if boot.data.stored(try sql"DELETE FROM notes WHERE id = $id AND owner = $owner".exec())? == 0 { fail std.NotFound {} }
+    }
+}
+
+fn Notes.migration(version: i64) -> sql.Migration {
+    sql.Migration {
+        version,
+        name: "create_notes",
+        up: "CREATE TABLE notes(id INTEGER PRIMARY KEY, owner TEXT NOT NULL, text TEXT NOT NULL); CREATE INDEX notes_owner ON notes(owner, id)",
+    }
+}
+"###),
+        ("app/notes_tests.blood", r###"namespace app
+
+test "only the owner can work with notes" {
+    provide { std.sys.Host } {
+        provide { sql.sqlite.MemoryWith(.{ migrations: migrations() }), std.Log.Null, boot.auth.Tokens(std.Redacted.new("ada=ada-token,bob=bob-token")), Notes.Live, Api.Live, Api.Http.App, boot.auth.Guard, boot.web.Health } {
+            let ada = "Authorization: Bearer ada-token\r\nContent-Type: application/json\r\n"
+            let bob = "Authorization: Bearer bob-token\r\nContent-Type: application/json\r\n"
+            let input = r#"{"text":" x "}"#
+            let row = r#"{"id":1,"text":"x"}"#
+            let added = http.call(.Post, "/notes", ada, input)
+            assert added.status == 201
+            assert added.body.as_bytes().to_str()? == row
+            assert http.call(.Get, "/notes", ada).body.as_bytes().to_str()? == "[$row]"
+            assert http.call(.Get, "/notes?after=1", ada).body.as_bytes().to_str()? == "[]"
+            assert http.call(.Get, "/notes/1", ada).body.as_bytes().to_str()? == row
+            assert http.call(.Put, "/notes/1", ada, input).body.as_bytes().to_str()? == row
+            assert http.call(.Get, "/notes", bob).body.as_bytes().to_str()? == "[]"
+            assert http.call(.Get, "/notes/1", bob).status == 404
+            assert http.call(.Put, "/notes/1", bob, input).status == 404
+            assert http.call(.Delete, "/notes/1", bob).status == 404
+            let blank = http.call(.Put, "/notes/1", ada, r#"{"text":" "}"#).body.as_bytes().to_str()?
+            assert blank.contains("#/text")
+            assert http.call(.Post, "/notes", ada, "{}").status == 422
+            assert http.call(.Get, "/notes").status == 401
+            assert http.call(.Delete, "/notes/1", ada).status == 204
+            assert http.call(.Get, "/notes/1", ada).status == 404
+        }
+    }
+}
+"###),
+        ("app/package.blood", r###"// `package.lock` keeps the exact commit of each `boot` module until you run `blood pkg update`.
+Package {
+    name: "app"
+    entry: "app.main"
+    deps: [
+        Dep { name: "boot.auth", source: .Git { url: "https://github.com/karademirmustafa/blood-boot.git", branch: "main", path: "packages/auth" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "boot.data", source: .Git { url: "https://github.com/karademirmustafa/blood-boot.git", branch: "main", path: "packages/data" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "boot.query", source: .Git { url: "https://github.com/karademirmustafa/blood-boot.git", branch: "main", path: "packages/query" }, caps: [.Clock] }
+        Dep { name: "boot.web", source: .Git { url: "https://github.com/karademirmustafa/blood-boot.git", branch: "main", path: "packages/web" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "config", source: .Blood, caps: [.Env, .Fs] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "log", source: .Blood, caps: [.Clock, .Env, .Fs, .Stdio] }
+        Dep { name: "sql", source: .Blood, caps: [.Clock] }
+        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }
+    ]
+}
+"###),
+        ("workspace.blood", r###"Workspace {
+    toolchain: "0.0.30"
+    members: ["app"]
+    grants: [
+        Grant { via: ["http", "schedule"], source: .Blood, caps: [.Clock] }
+        Grant { via: ["http", "tls"], source: .Blood, caps: [.Fs] }
+        Grant { via: ["http", "tls.io"], source: .Blood, caps: [.Fs, .Net] }
+        Grant { via: ["sql.sqlite", "bsqlite"], source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }
+    ]
+}
+"###),
+    ]
+}
+
+fn template_postgres() -> Vec<(str, str)> {
+    [
+        ("app/api.blood", r###"/// The resources of the app, each in a file of its own, and the history of their tables.
+namespace app
+
+@derive(http.Api)
+service Api {
+    @http.mount(path: "/notes")
+    fn notes(mut r: http.At<Notes.Http.Routes>) -> http.Response
+}
+
+layer Api.Live: Api needs { Notes } {
+    fn notes(mut r: http.At<Notes.Http.Routes>) -> http.Response { Notes.Http.handle(mut r) }
+}
+
+/// Only add to this list. A database that already ran a version does not run it again.
+fn migrations() -> Vec<sql.Migration> {
+    [
+        Notes.migration(1),
+    ]
+}
+"###),
+        ("app/database.blood", r###"/// How the app connects to PostgreSQL.
+namespace app
+
+@derive(config.Config)
+struct Storage {
+    @config.Config(env: "DATABASE_URL") url: std.Redacted<str>,
+    /// Certificates to trust instead of those of the system, as PEM.
+    @config.Config(env: "DATABASE_CA_FILE") ca_file: Option<str>,
+}
+
+@derive(Copy)
+struct SslModeIsNotSet {}
+
+fn open_database(storage: Storage) -> sql.pg.Pool needs { std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, crypto.Crypto, tls.Tls } fails { SslModeIsNotSet, std.sys.IoError, tls.Error, pg.Error, sql.Error } {
+    let database = pg.Config.from_url(storage.url.expose())?
+    // Without `sslmode`, the driver would accept an unencrypted connection when the server offers no other.
+    if database.sslmode == .Prefer { fail SslModeIsNotSet {} }
+    let roots = match storage.ca_file {
+        .Some(path) => tls.TrustStore.from_pem(std.sys.Fs.read(path)?.view_of())?
+        .None => if database.sslmode == .Disable { tls.TrustStore.new() } else { tls.TrustStore.system()? }
+    }
+    let pool = sql.pg.PoolConfig.from_pg(database)
+    // A pooler can hand one server connection to several clients. A statement that one of them prepared
+    // could then run in place of another's, without an error.
+    if behind_pooler(database, roots.clone())? { pool.stmt_cache = .Off }
+    sql.pg.Pool.open_with_roots(pool, roots)?
+}
+
+/// A connection pooler reports a process ID that is not the one of the server.
+fn behind_pooler(database: pg.Config, move roots: tls.TrustStore) -> bool needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, crypto.Crypto, tls.Tls } fails { pg.Error } {
+    let server = pg.connect_with_roots(database, roots)?
+    defer server.close()
+    server.simple_query("SELECT 1 WHERE pg_backend_pid() = ${server.backend_pid()}")?[0].rows.is_empty()
+}
+"###),
+        ("app/database_tests.blood", r###"namespace app
+
+@derive(Copy)
+struct TestDatabaseUrlIsNotSet {}
+
+@derive(Copy)
+struct SearchPathIsIgnored {}
+
+/// A pool on an empty schema `test_<name>` in the database that TEST_DATABASE_URL names, with the migrations run.
+/// An earlier schema of that name is dropped, so each test needs its own `name` of lower case letters, digits and _,
+/// and only one run at a time can use the database.
+fn test_database(name: str) -> sql.pg.Pool needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, crypto.Crypto, tls.Tls } fails { TestDatabaseUrlIsNotSet, SearchPathIsIgnored, SslModeIsNotSet, std.sys.IoError, tls.Error, pg.Error, sql.Error } {
+    let url = std.sys.Env.var("TEST_DATABASE_URL") ?? fail TestDatabaseUrlIsNotSet {}
+    let ca_file = std.sys.Env.var("TEST_DATABASE_CA_FILE")
+    let place = "$url${if url.contains("?") { "&" } else { "?" }}options=-c%20search_path%3Dtest_$name"
+    let setup = open_database(Storage { url: std.Redacted.new(url), ca_file: ca_file.clone() })?
+    defer setup.close()
+    provide { sql.pg.Pooled(setup) } { sql.exec_script("DROP SCHEMA IF EXISTS test_$name CASCADE; CREATE SCHEMA test_$name")? }
+    let pool = open_database(Storage { url: std.Redacted.new(place), ca_file })?
+    errdefer pool.close()
+    provide { sql.pg.Pooled(pool) } {
+        // A connection pooler may drop the option, and the test would then write into the normal tables.
+        if sql"SELECT current_schema()::text".scalar<str>()? != "test_$name" { fail SearchPathIsIgnored {} }
+        let _ = sql.migrate(migrations())?
+    }
+    pool
+}
+"###),
+        ("app/main.blood", r###"/// Settings, and how the app starts.
+namespace app
+
+@derive(config.Config)
+struct Settings {
+    @config.Config(env: "HOST") host: str = "127.0.0.1",
+    @config.Config(env: "PORT") port: u16 = 8080,
+    @config.Config(env: "THREADS") threads: u64 = 4,
+    @config.Config(env: "API_TOKENS") tokens: std.Redacted<str>,
+    /// Origins of the web pages that may call the API, such as `https://app.example.com`.
+    @config.Config(env: "WEB_ORIGINS") web_origins: str = "",
+}
+
+/// Each thread runs this, and all of them share the pool.
+fn worker(pool: sql.pg.Pool, origins: Vec<str>, run: boot.web.Run) needs { boot.auth.Auth, std.Log, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, crypto.Crypto, tls.Tls } {
+    provide { sql.pg.Pooled(pool), boot.data.Logged, Notes.Live, Api.Live, Api.Http.App, boot.auth.Guard, boot.web.Cors(origins), boot.web.Logged, boot.web.Health } { boot.web.serve_thread(run) }
+}
+
+@derive(Copy)
+struct UnknownCommand {}
+
+/// `app migrate` updates the database once per release. `app` serves.
+pub fn main() fails { UnknownCommand, SslModeIsNotSet, tls.Error, pg.Error, boot.auth.InvalidTokens, boot.web.InvalidOrigins, boot.web.ThreadFailed, config.Error, std.Malformed, std.sys.IoError, sql.Error } {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, log.Stderr(.{}), crypto.awslc.Sys, crypto.awslc.Live, tls.awslc.Sys, tls.awslc.Live } {
+        let args = std.os.args()
+        if args.len() > 0 && args != ["migrate"] { fail UnknownCommand {} }
+        let storage = config.Loader.new().with_env_keys(["DATABASE_URL", "DATABASE_CA_FILE"]).decode<Storage>()?
+        let pool = open_database(storage)?
+        defer pool.close()
+        if args.len() > 0 {
+            provide { sql.pg.Pooled(pool), boot.data.Logged } { let _ = boot.data.migrate(migrations())? }
+            return
+        }
+        let settings = config.Loader.new().with_env_keys(["HOST", "PORT", "THREADS", "API_TOKENS", "WEB_ORIGINS"]).decode<Settings>()?
+        let origins = boot.web.origins(settings.web_origins)?
+        provide { boot.auth.Tokens(settings.tokens.clone()) } {
+            boot.web.serve_threads(settings.host, settings.port, settings.threads, |run| {
+                worker(pool, origins, run)
+            })?
+        }
+    }
+}
+"###),
+        ("app/notes.blood", r###"/// Notes that belong to the caller.
+namespace app
+
+@derive(sql.Row, std.Json)
+struct Note { id: i64, text: str }
+
+@derive(std.Json)
+struct Note.Input { text: str }
+
+@derive(http.Api)
+service Notes {
+    @http.get(path: "/")
+    @http.headers(auth: "Authorization")
+    @http.query_params(after)
+    fn list(auth: Option<str>, after: Option<i64>) -> Vec<Note> fails { boot.auth.Denied, boot.data.Database }
+
+    @http.post(path: "/", status: 201)
+    @http.headers(auth: "Authorization")
+    @http.body(input)
+    fn create(auth: Option<str>, input: Note.Input) -> Note fails { boot.auth.Denied, http.Answered, boot.data.Database }
+
+    @http.get(path: "/{id}")
+    @http.headers(auth: "Authorization")
+    fn get(auth: Option<str>, id: i64) -> Note fails { boot.auth.Denied, std.NotFound, boot.data.Database }
+
+    @http.put(path: "/{id}")
+    @http.headers(auth: "Authorization")
+    @http.body(input)
+    fn update(auth: Option<str>, id: i64, input: Note.Input) -> Note fails { boot.auth.Denied, std.NotFound, http.Answered, boot.data.Database }
+
+    @http.delete(path: "/{id}", status: 204)
+    @http.headers(auth: "Authorization")
+    fn delete(auth: Option<str>, id: i64) fails { boot.auth.Denied, std.NotFound, boot.data.Database }
+}
+
+layer Notes.Live: Notes needs { boot.auth.Auth, sql.Db, std.Log } {
+    /// At most 100 rows. Pass the last id as `after` to get the next ones.
+    fn list(auth: Option<str>, after: Option<i64>) -> Vec<Note> fails { boot.auth.Denied, boot.data.Database } {
+        let owner = boot.auth.user(auth)?
+        boot.data.stored(try sql"SELECT id, text FROM notes WHERE owner = $owner AND id > ${after ?? 0} ORDER BY id LIMIT 100".query_as<Note>())?
+    }
+
+    fn create(auth: Option<str>, input: Note.Input) -> Note fails { boot.auth.Denied, http.Answered, boot.data.Database } {
+        let owner = boot.auth.user(auth)?
+        let problems = boot.data.Problems.new()
+        let text = problems.text("text", input.text, 200)
+        problems.done()?
+        boot.data.stored(try sql"INSERT INTO notes(owner, text) VALUES($owner, $text) RETURNING id, text".returning_one<Note>())?
+    }
+
+    fn get(auth: Option<str>, id: i64) -> Note fails { boot.auth.Denied, std.NotFound, boot.data.Database } {
+        let owner = boot.auth.user(auth)?
+        boot.data.found(try sql"SELECT id, text FROM notes WHERE id = $id AND owner = $owner".query_opt<Note>())?
+    }
+
+    fn update(auth: Option<str>, id: i64, input: Note.Input) -> Note fails { boot.auth.Denied, std.NotFound, http.Answered, boot.data.Database } {
+        let owner = boot.auth.user(auth)?
+        let problems = boot.data.Problems.new()
+        let text = problems.text("text", input.text, 200)
+        problems.done()?
+        boot.data.found(try sql"UPDATE notes SET text = $text WHERE id = $id AND owner = $owner RETURNING id, text".returning_opt<Note>())?
+    }
+
+    fn delete(auth: Option<str>, id: i64) fails { boot.auth.Denied, std.NotFound, boot.data.Database } {
+        let owner = boot.auth.user(auth)?
+        if boot.data.stored(try sql"DELETE FROM notes WHERE id = $id AND owner = $owner".exec())? == 0 { fail std.NotFound {} }
+    }
+}
+
+fn Notes.migration(version: i64) -> sql.Migration {
+    sql.Migration {
+        version,
+        name: "create_notes",
+        up: "CREATE TABLE notes(id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY, owner TEXT NOT NULL, text TEXT NOT NULL); CREATE INDEX notes_owner ON notes(owner, id)",
+    }
+}
+"###),
+        ("app/notes_tests.blood", r###"namespace app
+
+test "only the owner can work with notes" {
+    provide { std.sys.Host, std.tasks.PoolTasks, crypto.awslc.Sys, crypto.awslc.Live, tls.awslc.Sys, tls.awslc.Live } {
+        let pool = test_database("notes")?
+        defer pool.close()
+        provide { sql.pg.Pooled(pool), std.Log.Null, boot.auth.Tokens(std.Redacted.new("ada=ada-token,bob=bob-token")), Notes.Live, Api.Live, Api.Http.App, boot.auth.Guard, boot.web.Health } {
+            let ada = "Authorization: Bearer ada-token\r\nContent-Type: application/json\r\n"
+            let bob = "Authorization: Bearer bob-token\r\nContent-Type: application/json\r\n"
+            let input = r#"{"text":" x "}"#
+            let row = r#"{"id":1,"text":"x"}"#
+            let added = http.call(.Post, "/notes", ada, input)
+            assert added.status == 201
+            assert added.body.as_bytes().to_str()? == row
+            assert http.call(.Get, "/notes", ada).body.as_bytes().to_str()? == "[$row]"
+            assert http.call(.Get, "/notes?after=1", ada).body.as_bytes().to_str()? == "[]"
+            assert http.call(.Get, "/notes/1", ada).body.as_bytes().to_str()? == row
+            assert http.call(.Put, "/notes/1", ada, input).body.as_bytes().to_str()? == row
+            assert http.call(.Get, "/notes", bob).body.as_bytes().to_str()? == "[]"
+            assert http.call(.Get, "/notes/1", bob).status == 404
+            assert http.call(.Put, "/notes/1", bob, input).status == 404
+            assert http.call(.Delete, "/notes/1", bob).status == 404
+            let blank = http.call(.Put, "/notes/1", ada, r#"{"text":" "}"#).body.as_bytes().to_str()?
+            assert blank.contains("#/text")
+            assert http.call(.Post, "/notes", ada, "{}").status == 422
+            assert http.call(.Get, "/notes").status == 401
+            assert http.call(.Delete, "/notes/1", ada).status == 204
+            assert http.call(.Get, "/notes/1", ada).status == 404
+        }
+    }
+}
+"###),
+        ("app/package.blood", r###"// `package.lock` keeps the exact commit of each `boot` module until you run `blood pkg update`.
+Package {
+    name: "app"
+    entry: "app.main"
+    deps: [
+        Dep { name: "boot.auth", source: .Git { url: "https://github.com/karademirmustafa/blood-boot.git", branch: "main", path: "packages/auth" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "boot.data", source: .Git { url: "https://github.com/karademirmustafa/blood-boot.git", branch: "main", path: "packages/data" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "boot.query", source: .Git { url: "https://github.com/karademirmustafa/blood-boot.git", branch: "main", path: "packages/query" }, caps: [.Clock] }
+        Dep { name: "boot.web", source: .Git { url: "https://github.com/karademirmustafa/blood-boot.git", branch: "main", path: "packages/web" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "config", source: .Blood, caps: [.Env, .Fs] }
+        Dep { name: "crypto", source: .Blood }
+        Dep { name: "crypto.awslc", source: .Blood, allow_ffi: true, caps: [.Random] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "pg", source: .Blood, caps: [.Clock, .Fs, .Net, .Random] }
+        Dep { name: "log", source: .Blood, caps: [.Clock, .Env, .Fs, .Stdio] }
+        Dep { name: "sql", source: .Blood, caps: [.Clock] }
+        Dep { name: "sql.pg", source: .Blood, caps: [.Clock, .Fs, .Net, .Random] }
+        Dep { name: "tls", source: .Blood, caps: [.Fs] }
+        Dep { name: "tls.awslc", source: .Blood, allow_ffi: true, caps: [.Fs, .Random] }
+    ]
+}
+"###),
+        ("workspace.blood", r###"Workspace {
+    toolchain: "0.0.30"
+    members: ["app"]
+    grants: [
+        Grant { via: ["http", "schedule"], source: .Blood, caps: [.Clock] }
+        Grant { via: ["http", "tls.io"], source: .Blood, caps: [.Fs, .Net] }
+    ]
+}
+"###),
+    ]
+}

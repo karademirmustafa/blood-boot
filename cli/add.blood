@@ -1,9 +1,5 @@
-// Adds a resource to a project made from the template. Run it in the project folder:
-// blood run add_resource.blood -- Task tasks title:text done:bool minutes:int
-// A field with the name of a table links to it: Step steps task:tasks title:text
-// The list can filter and sort by fields marked for it: Task tasks title:text:sort done:bool:filter
-
-const USAGE: str = "usage: blood run add_resource.blood -- Task tasks title:text done:bool minutes:int"
+/// Adds a resource to a project made from a template.
+namespace boot.cli
 
 /// Names that the list uses itself.
 const IN_LIST: str = "after auth last mine rows value"
@@ -114,15 +110,11 @@ test "only the owner can work with @table@" {
 }
 "##
 
-struct Refused { reason: str }
-
 /// `table` is where a link points, and empty for the other kinds.
 struct Field { name: str, kind: Kind, table: str, filter: bool, sort: bool }
 
 @derive(Copy, Eq)
 enum Kind { Text, Int, Bool, Link }
-
-struct File { path: str, text: str }
 
 const LIST: str = r#"        boot.data.stored(try sql"SELECT id, @columns@ FROM @table@ WHERE owner = $owner AND id > ${after ?? 0} ORDER BY id LIMIT 100".query_as<@Type@>())?
 "#
@@ -177,7 +169,7 @@ const LINK_TESTS: str = r##"            assert http.call(.Get, "/@table@?@link@=
 
 fn parse_field(arg: str) -> Field fails { Refused } {
     let parts = arg.split(":")
-    if parts.len() < 2 { fail Refused { reason: "`$arg` is not a field. $USAGE" } }
+    if parts.len() < 2 { fail Refused { reason: "`$arg` is not a field. Write it like title:text" } }
     let name = snake(parts[0])?
     let kind = match parts[1] { "text" => Kind.Text, "int" => Kind.Int, "bool" => Kind.Bool, _ => Kind.Link }
     let (filter, sort) = (false, false)
@@ -200,12 +192,6 @@ fn snake(name: str) -> str fails { Refused } {
         if word == name { fail Refused { reason: "`$name` is reserved. Choose another name" } }
     }
     name.clone()
-}
-
-/// `order_lines` as `OrderLines`.
-fn pascal(name: str) -> str {
-    let parts = [if part.is_empty() { "" } else { "${part[0..1].upper()}${part[1..part.len()]}" } for part in name.split("_")]
-    std.text.join(parts, "")
 }
 
 fn list(fields: Vec<Field>, separator: str, write: |Field| -> str) -> str {
@@ -274,7 +260,7 @@ fn layers(api: str) -> str fails { Refused } {
 fn definition(files: Vec<File>, table: str) -> Option<str> {
     let mark = "CREATE TABLE $table("
     for file in files {
-        let start = (file.text.find(mark) catch { _ => continue }) + mark.len()
+        let start = (file.text.find(mark) catch { NotFound {} => continue }) + mark.len()
         let depth: i64 = 1
         for at in start..file.text.len() {
             let b = file.text.byte(at)
@@ -362,16 +348,15 @@ fn sample(f: Field, text: str, link: str) -> str {
     "\"${f.name}\":$value"
 }
 
-fn add(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { Refused, std.sys.IoError, std.Malformed } {
-    if args.len() < 3 { fail Refused { reason: USAGE } }
-    let kind = args[0]
+fn add(kind: str, table_name: str, field_args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { Refused, std.sys.IoError, std.Malformed } {
+    if field_args.is_empty() { fail Refused { reason: "Name at least one field, such as title:text" } }
     let valid = kind.len() > 0 && std.text.is_ascii_upper(kind.byte(0))
     for i in 0..kind.len() {
         let b = std.text.ascii_lower(kind.byte(i))
         if !(std.text.is_ascii_lower(b) || (b >= '0' && b <= '9')) { valid = false }
     }
     if !valid { fail Refused { reason: "`$kind` must be a type name such as OrderLine" } }
-    let table = snake(args[1])?
+    let table = snake(table_name)?
     if table.starts_with("sqlite_") { fail Refused { reason: "SQLite keeps names that start with sqlite_ for itself" } }
     if table.ends_with("_tests") { fail Refused { reason: "`$table` would be read as a test file. Choose another name" } }
     let service = pascal(table)
@@ -380,8 +365,8 @@ fn add(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { Refused, std.
     }
     if kind == service { fail Refused { reason: "The type and the table need different names, such as Task and tasks" } }
     let fields: Vec<Field> = []
-    for i in 2..args.len() {
-        let field = parse_field(args[i])?
+    for arg in field_args {
+        let field = parse_field(arg)?
         for f in fields { if f.name == field.name { fail Refused { reason: "`${f.name}` appears twice" } } }
         fields.push(field)
     }
@@ -476,17 +461,5 @@ fn add(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { Refused, std.
     for (path, text) in written {
         std.sys.Fs.write_atomic(path, std.bytes.of_str(text).view_of())?
         std.sys.Stdio.eprintln("wrote $path")
-    }
-}
-
-pub fn main() fails { std.sys.IoError, std.Malformed } {
-    provide { std.sys.Host } {
-        add(std.os.args()) catch {
-            Refused { reason } => {
-                std.sys.Stdio.eprintln(reason)
-                std.sys.Process.exit(2)
-            }
-            _ => ?,
-        }
     }
 }

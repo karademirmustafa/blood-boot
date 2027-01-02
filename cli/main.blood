@@ -1,0 +1,73 @@
+/// `boot` starts a Blood Boot project and writes the usual code in it.
+namespace boot.cli
+
+/// Starts a Blood Boot project and writes the usual code in it
+@derive(cli.Command)
+@cli.Command(name: "boot")
+enum Command {
+    @cli.Command(help: "Start a project in a new directory")
+    New {
+        @cli.Command(positional: true, value_name: "DIRECTORY", help: "Where to put it, such as my-api")
+        directory: str,
+        @cli.Command(help: "Use PostgreSQL instead of SQLite")
+        postgres: bool,
+        @cli.Command(hidden: true, value_name: "URL", help: "Git repository with the modules, for a fork or a test")
+        modules: Option<str>,
+    },
+    @cli.Command(help: "Add a resource with its table, routes and tests")
+    Add {
+        @cli.Command(positional: true, value_name: "TYPE", help: "One of them, such as Task")
+        kind: str,
+        @cli.Command(positional: true, value_name: "TABLE", help: "All of them, such as tasks")
+        table: str,
+        @cli.Command(positional: true, value_name: "FIELD", help: "title:text, done:bool, minutes:int, or task:tasks for a link to a table. Add :filter or :sort for the list")
+        fields: Vec<str>,
+    },
+    @cli.Command(help: "Remove a resource, such as the notes of a new project")
+    Remove {
+        @cli.Command(positional: true, value_name: "TABLE", help: "Its table, such as notes")
+        table: str,
+    },
+}
+
+struct Refused { reason: str }
+
+struct File { path: str, text: str }
+
+/// `order_lines` as `OrderLines`.
+fn pascal(name: str) -> str {
+    let parts = [if part.is_empty() { "" } else { "${part[0..1].upper()}${part[1..part.len()]}" } for part in name.split("_")]
+    std.text.join(parts, "")
+}
+
+fn run(command: Command) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Refused, std.sys.IoError, std.Malformed } {
+    match command {
+        .New { directory, postgres, modules } => start(directory, postgres, modules)?,
+        .Add { kind, table, fields } => add(kind, table, fields)?,
+        .Remove { table } => remove(table)?,
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        cli.run<Command>() { command =>
+            try {
+                run(command)?
+                0
+            } catch {
+                Refused { reason } => {
+                    std.sys.Stdio.eprintln(reason)
+                    2
+                }
+                std.sys.IoError { kind, path } => {
+                    std.sys.Stdio.eprintln("$path: $kind")
+                    1
+                }
+                std.Malformed { .. } => {
+                    std.sys.Stdio.eprintln("A file in app/ is not UTF-8 text. Nothing was changed")
+                    1
+                }
+            }
+        }
+    }
+}

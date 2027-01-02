@@ -1,0 +1,149 @@
+namespace boot.cli
+
+fn write_project(postgres: bool) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("app")?
+    for (path, text) in if postgres { template_postgres() } else { template() } { std.sys.write_text(path, text)? }
+}
+
+/// Every file in `app/` with its path.
+fn files() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let text = ""
+    if !std.sys.Fs.exists("app")? { return text }
+    for entry in std.fs_ops.walk_dir("app")? { if !entry.is_dir { text.push("${entry.path}\n${std.sys.Fs.read_text(entry.path)?}") } }
+    text
+}
+
+fn edit(path: str, old: str, new: str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let text = std.sys.Fs.read_text(path)?
+    assert text.contains(old)
+    std.sys.write_text(path, text.replace(old, new))?
+}
+
+/// Runs the command line `words` and returns why it was refused, or nothing.
+fn boot(words: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, cli.Usage } {
+    try {
+        run(cli.parse<Command>(words.split(" "))?)?
+        ""
+    } catch { Refused { reason } => reason, _ => ?, }
+}
+
+/// A refusal must leave every file as it was.
+fn refuses(words: str, reason: str) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, cli.Usage } {
+    let before = files()?
+    let refused = boot(words)?
+    assert refused.contains(reason)
+    assert files()? == before
+}
+
+test "add writes the resource of the template" {
+    for postgres in [false, true] {
+        for old in [false, true] {
+            provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.SystemProcess } {
+                write_project(postgres)?
+                let notes = std.sys.Fs.read_text("app/notes.blood")?
+                let tests = std.sys.Fs.read_text("app/notes_tests.blood")?
+                for name in ["app/notes.blood", "app/notes_tests.blood"] { std.sys.Fs.remove(name)? }
+                for name in ["app/api.blood", "app/main.blood"] {
+                    edit(name, "Notes", "Others")?
+                    std.sys.write_text(name, std.sys.Fs.read_text(name)?.replace("notes", "others"))?
+                }
+                // The first templates had the API in main.blood.
+                if old {
+                    edit("app/api.blood", "needs { Others }", "needs { boot.auth.Auth, sql.Db, std.Log, Others }")?
+                    let api = std.sys.Fs.read_text("app/api.blood")?
+                    std.sys.write_text("app/main.blood", "${std.sys.Fs.read_text("app/main.blood")?}${api.split("namespace app\n")[1]}")?
+                    std.sys.write_text("app/api.blood", "namespace app\n\nconst UNRELATED: u64 = 1\n")?
+                }
+                assert boot("add Note notes text:text")? == ""
+                assert std.sys.Fs.read_text("app/notes.blood")? == notes
+                assert std.sys.Fs.read_text("app/notes_tests.blood")?.replace("Others.Live, ", "") == tests
+                let home = if old { "app/main.blood" } else { "app/api.blood" }
+                assert std.sys.Fs.read_text(home)?.contains("@http.mount(path: \"/notes\")")
+            }
+        }
+    }
+}
+
+test "add refuses what does not fit" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.SystemProcess } {
+        refuses("add Task tasks title:text", "There is no app/main.blood here")?
+        write_project(true)?
+        assert boot("add Task tasks title:text:sort done:bool:filter minutes:int:filter:sort")? == ""
+        assert boot("add Partner partner_api quantity:int")? == ""
+        assert boot("add OrderLine order_lines quantity:int:sort task:tasks note:notes")? == ""
+        let api = std.sys.Fs.read_text("app/api.blood")?
+        assert api.contains("Tasks.migration(2),\n        PartnerApi.migration(3),\n        OrderLines.migration(4),")
+        std.sys.write_text("app/other.blood", "namespace app\n\n@derive(Copy, Eq)\nenum Priority { Low, High }\n")?
+        for (words, reason) in [
+            ("Task tasks title:text", "app/tasks.blood already exists"),
+            ("Note other_notes title:text", "already has `struct Note`"),
+            ("Order orders", "at least one field"),
+            ("Order orders title", "`title` is not a field"),
+            ("Order orders select:text", "`select` is reserved"),
+            ("Order orders total:float", "`float` is not a type or a table"),
+            ("Order orders total:int:sorted", "must be filter or sort"),
+            ("Order orders sort:text", "`sort` is reserved"),
+            ("Order orders after:int:filter", "The list uses `after` itself"),
+            ("Order orders line:order_lines line_id:int", "`line_id` appears twice"),
+            ("Order orders total:int total:int", "`total` appears twice"),
+            ("Order ../orders total:int", "must be lower case"),
+            ("order orders total:int", "must be a type name"),
+            ("Priority priorities total:int", "already has `enum Priority`"),
+            ("Choice option total:int", "`Option` is a name of Blood"),
+            ("Copy copies total:int", "`Copy` is a name of Blood"),
+            ("String strings total:int", "`String` is a name of Blood"),
+            ("Order clone total:int", "`clone` is reserved"),
+            ("Order orders problems:text", "`problems` is reserved"),
+            ("Order schema_migrations total:int", "`schema_migrations` is reserved"),
+            ("Order sqlite_stats total:int", "SQLite keeps names"),
+            ("Owner tasks_owner total:int", "already has `INDEX tasks_owner`"),
+        ] { refuses("add $words", reason)? }
+        for (path, old, new, reason) in [
+            ("app/api.blood", "fn migrations()", "fn changes()", "has no `fn migrations()"),
+            ("app/api.blood", "OrderLines } {", "OrderLines } fails { X } {", "more than `needs`"),
+            ("app/database_tests.blood", "fn test_database(", "fn database(", "no `fn test_database`"),
+        ] {
+            edit(path, old, new)?
+            refuses("add Order orders total:int", reason)?
+            edit(path, new, old)?
+        }
+        edit("app/notes.blood", "owner TEXT NOT NULL", "writer TEXT NOT NULL")?
+        refuses("add Photo photos note:notes", "has no `owner` column")?
+    }
+}
+
+test "remove takes back what add wrote" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.SystemProcess } {
+        refuses("remove notes", "There is no app/notes.blood here")?
+        write_project(false)?
+        refuses("remove notes", "only resource")?
+        assert boot("add Task tasks title:text")? == ""
+        let one = files()?
+        assert boot("add Link links note:notes")? == ""
+        refuses("remove notes", "links to `notes`")?
+        assert boot("remove links")? == ""
+        let mark = "        // version: 3 was removed. Databases may have it, so do not use it again.\n"
+        assert files()?.contains(mark)
+        assert files()?.replace(mark, "") == one
+        assert boot("add Tag tags name:text")? == ""
+        assert files()?.contains("Tags.migration(4),")
+        std.sys.Fs.make_dir_all("app/reports")?
+        for use in ["const MOST: str = \"SELECT count(*) FROM notes\"", "fn short(note: Note) -> str { note.text }", "fn first() -> sql.Migration { Notes.migration(1) }"] {
+            std.sys.write_text("app/reports/other.blood", "namespace app\n\n$use\n")?
+            refuses("remove notes", use)?
+        }
+        std.sys.Fs.remove("app/reports/other.blood")?
+        edit("app/api.blood", "Notes.migration(1),\n        ", "Notes.migration(1), ")?
+        refuses("remove notes", "not alone on its line")?
+        edit("app/api.blood", "Notes.migration(1), ", "Notes.migration(1),\n        ")?
+        assert boot("remove notes")? == ""
+        assert !std.text.ascii_lower_str(files()?).contains("note")
+    }
+}
+
+test "new does not touch a directory that exists" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.SystemProcess } {
+        write_project(false)?
+        refuses("new app", "app exists already")?
+    }
+}

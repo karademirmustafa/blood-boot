@@ -3,10 +3,12 @@ on:
   pull_request:
     paths:
       - .github/workflows/toolchain.yml
+      - cli/**
       - experiments/**
       - docs/guide/**
       - packages/**
       - skills/**
+      - tools/embed.blood
       - tools/migrate_tests.blood
       - tools/test_skill.py
       - tools/test_guide.py
@@ -19,10 +21,12 @@ on:
     branches: [main]
     paths:
       - .github/workflows/toolchain.yml
+      - cli/**
       - experiments/**
       - docs/guide/**
       - packages/**
       - skills/**
+      - tools/embed.blood
       - tools/migrate_tests.blood
       - tools/test_skill.py
       - tools/test_guide.py
@@ -56,6 +60,11 @@ jobs:
       - run: python3 tools/toolchain.py verify .blood-toolchain/blood | tee -a "$GITHUB_STEP_SUMMARY"
         shell: bash
       - run: .blood-toolchain/blood check && .blood-toolchain/blood lint && .blood-toolchain/blood test
+      - name: Test the command line tool
+        run: |
+          blood="$PWD/.blood-toolchain/blood"
+          "$blood" run tools/embed.blood -- --check
+          cd cli && "$blood" check && "$blood" lint && "$blood" test
       - name: Test each module without the others
         run: |
           blood="$PWD/.blood-toolchain/blood"

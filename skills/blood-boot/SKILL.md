@@ -24,15 +24,20 @@ Blood Boot is a set of small, independent modules on top of Blood's own `http` a
 2. Do not guess Blood syntax. Run `blood guide` once, and `blood guide http` for routes. Search them instead of reading them whole.
 3. Read signatures from the version the project uses, not from memory: `blood map --sig 'boot.*'` or `blood show boot.web.serve`. Before you change a definition, list what depends on it with `blood show --callers --all app.Note`.
 
+4. `boot --help` must work too. It is one program without dependencies that starts projects and writes the usual code. If it is missing, build it next to `blood`:
+
+   ```sh
+   git clone --depth 1 https://github.com/karademirmustafa/blood-boot.git
+   cd blood-boot/cli && blood build -o ~/.blood/bin/boot
+   ```
+
 ## Start a project
 
-Copy the [template](template) next to this file. `app/main.blood` starts the app, `app/api.blood` lists its resources and migrations, and each resource has a file with its routes, rules, SQL and table, and one with its tests. `app/notes.blood` is an example, written by the script below.
+`boot new` writes a project, pins its modules in `package.lock` and checks it. `app/main.blood` starts the app, `app/api.blood` lists its resources and migrations, and each resource has a file with its routes, rules, SQL and table, and one with its tests. `app/notes.blood` is an example, written by the command below.
 
 ```sh
-cp -r <this skill>/template my-api
+boot new my-api
 cd my-api
-blood pkg lock
-blood check
 blood test
 blood build app.main -o server
 ./server migrate
@@ -46,9 +51,9 @@ curl http://127.0.0.1:8080/healthz
 curl -H 'Authorization: Bearer secret' -H 'Content-Type: application/json' -d '{"text":"milk"}' http://127.0.0.1:8080/notes
 ```
 
-For several instances, or a database on another machine, copy [template-postgres](template-postgres) instead. It is the same API on PostgreSQL, with the connection in `app/database.blood`, and serves on `THREADS` threads, 4 by default. Set `DATABASE_URL` in place of `DATABASE_PATH`, and `TEST_DATABASE_URL` for `blood test`. Both need an `sslmode`, see [Deploy](#deploy). Each test replaces a schema named `test_<name>` in that database, so never point it at real data and run only one `blood test` on it at a time.
+For several instances, or a database on another machine, add `--postgres`. It is the same API on PostgreSQL, with the connection in `app/database.blood`, and serves on `THREADS` threads, 4 by default. Set `DATABASE_URL` in place of `DATABASE_PATH`, and `TEST_DATABASE_URL` for `blood test`. Both need an `sslmode`, see [Deploy](#deploy). Each test replaces a schema named `test_<name>` in that database, so never point it at real data and run only one `blood test` on it at a time.
 
-Keep the `blood check`, even if you only want the tests: in a project that was never checked, each test after an edit is [several times slower](https://github.com/karademirmustafa/blood-boot/tree/main/experiments/build-latency).
+In a fresh clone, run `blood check` once even if you only want the tests. Until then, each test after an edit is [several times slower](https://github.com/karademirmustafa/blood-boot/tree/main/experiments/build-latency).
 
 Commit `package.lock`. Settings are environment variables: `HOST`, `PORT`, `DATABASE_PATH`, `API_TOKENS` (`user=token,user=token`) and `WEB_ORIGINS`.
 
@@ -56,11 +61,11 @@ A web page can call the API only if its origin is in `WEB_ORIGINS`, such as `htt
 
 ## Add a resource
 
-In a project made from the template, let the [script](add_resource.blood) write the usual code. Give it a type, a table and the fields, each `text`, `int`, `bool` or the name of a table in `app/`, which makes it a link:
+In such a project, let `boot add` write the usual code. Give it a type, a table and the fields, each `text`, `int`, `bool` or the name of a table in `app/`, which makes it a link:
 
 ```sh
-blood run <this skill>/add_resource.blood -- Task tasks title:text done:bool minutes:int
-blood run <this skill>/add_resource.blood -- Step steps task:tasks title:text
+boot add Task tasks title:text done:bool minutes:int
+boot add Step steps task:tasks title:text
 blood check && blood lint && blood test
 ```
 
@@ -69,20 +74,20 @@ It writes `app/tasks.blood` with list, create, read, update and delete for the c
 Mark a field to let requests filter or sort the list by it, or both:
 
 ```sh
-blood run <this skill>/add_resource.blood -- Task tasks title:text:sort done:bool:filter minutes:int:filter:sort
+boot add Task tasks title:text:sort done:bool:filter minutes:int:filter:sort
 ```
 
 `GET /tasks?done=true&sort=-minutes` then lists the longest finished ones first, 100 at a time. Pass the last `id` as `after` with the same filters to get the next ones. Another name in `sort` answers 422, and 404 means that the row `after` is gone, so start again. Each mark except a `bool` filter adds an index, which every write has to update, so mark only what the app needs. Lists on SQLite become [slow](https://github.com/karademirmustafa/blood-boot/tree/main/experiments/queries#lists-that-a-request-can-sort) with many thousand rows per user if they sort and filter at once.
 
-When you have a resource of your own, commit, then remove the sample of the template before the first release:
+When you have a resource of your own, commit, then remove the sample of the template before you release it:
 
 ```sh
-blood run <this skill>/remove_resource.blood -- notes
+boot remove notes
 ```
 
-It removes any resource as the script writes it, with its file and its tests, also if you changed them since. It changes nothing if another table links to it, if another file uses a name from its file, or if it is the only one, and then says where. A project from before the template had `app/api.blood` may have the notes in `app/main.blood`. Remove them there by hand. A database that already ran the migration keeps the table. Leave the numbers of the other migrations as they are.
+It removes any resource as `boot add` writes it, with its file and its tests, also if you changed them since. It changes nothing if another table links to it, if another file uses a name from its file, or if it is the only one, and then says where. A project from before the template had `app/api.blood` may have the notes in `app/main.blood`. Remove them there by hand. A database that already ran the migration keeps the table. Leave the numbers of the other migrations as they are.
 
-`add_resource.blood` refuses names and projects that it can see do not fit, and then changes nothing. If `blood check` then does not know a part of `boot.data` or `boot.query`, your modules are older than this skill: run `blood pkg update`. Commit first, so that you can undo the rest. Text is trimmed and holds 1 to 200 characters. The result is ordinary code: read it, then change the rules to what the user asked for. The migration and the test fit the database of the template you started from. If `Api.Live` needs a service of yours whose layer is not called `<service>.Live`, correct that name in the new test. If a linked table has rules of its own, such as a `CHECK`, correct its rows there too.
+`boot add` refuses names and projects that it can see do not fit, and then changes nothing. If `blood check` then does not know a part of `boot.data` or `boot.query`, your modules are older than your `boot`: run `blood pkg update`. Commit first, so that you can undo the rest. Text is trimmed and holds 1 to 200 characters. The result is ordinary code: read it, then change the rules to what the user asked for. The migration and the test fit the database of the template you started from. If `Api.Live` needs a service of yours whose layer is not called `<service>.Live`, correct that name in the new test. If a linked table has rules of its own, such as a `CHECK`, correct its rows there too.
 
 ## Add an endpoint by hand
 
