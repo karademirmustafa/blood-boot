@@ -120,7 +120,7 @@ git log --format=%B upstream/main..HEAD | python3 tools/check.py --message
 
 `main` only accepts pull requests. GitHub enforces these rules for everyone, including the maintainer:
 
-- The `check` and `measure` checks pass.
+- The `check`, `measure` and `linux` checks pass. `linux` stands for all product tests on Linux, and skips them if no product file changed.
 - Every review conversation is resolved.
 - Pull requests are squashed into one commit.
 
