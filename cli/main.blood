@@ -25,6 +25,13 @@ enum Command {
         @cli.Command(value_name: "ROLE", help: "Let all users read the table, and only this role change it")
         writers: Option<str>,
     },
+    @cli.Command(help: "Add fields to a resource that exists")
+    Extend {
+        @cli.Command(positional: true, value_name: "TABLE", help: "Its table, such as tasks")
+        table: str,
+        @cli.Command(positional: true, value_name: "FIELD", help: "due:int:optional or status:text:default=open, which the rows that exist get. Add :min=1 or :max=100 as rules")
+        fields: Vec<str>,
+    },
     @cli.Command(help: "Remove a resource, such as the notes of a new project")
     Remove {
         @cli.Command(positional: true, value_name: "TABLE", help: "Its table, such as notes")
@@ -46,6 +53,7 @@ fn run(command: Command) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fa
     match command {
         .New { directory, postgres, modules } => start(directory, postgres, modules)?,
         .Add { kind, table, fields, writers } => add(kind, table, fields, writers)?,
+        .Extend { table, fields } => extend(table, fields)?,
         .Remove { table } => remove(table)?,
     }
 }

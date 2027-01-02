@@ -48,8 +48,8 @@ fn try_template(folder: str, postgres: bool) needs { std.sys.Clock, std.sys.Env,
     t.resources(project)?
     if !postgres {
         // SQLite changes some tables only by building a new one while foreign keys are off.
-        let last = "Steps.migration(8),\n"
-        change("$project/app/api.blood", last, "$last        sql.Migration { version: 9, name: \"rebuild_notes\", up: \"PRAGMA foreign_keys = OFF; CREATE TABLE new_notes(id INTEGER PRIMARY KEY, owner TEXT NOT NULL, text TEXT NOT NULL); INSERT INTO new_notes SELECT * FROM notes; DROP TABLE notes; ALTER TABLE new_notes RENAME TO notes\" },\n")?
+        let last = "Shelves.state_migration(12),\n"
+        change("$project/app/api.blood", last, "$last        sql.Migration { version: 13, name: \"rebuild_notes\", up: \"PRAGMA foreign_keys = OFF; CREATE TABLE new_notes(id INTEGER PRIMARY KEY, owner TEXT NOT NULL, text TEXT NOT NULL); INSERT INTO new_notes SELECT * FROM notes; DROP TABLE notes; ALTER TABLE new_notes RENAME TO notes\" },\n")?
         std.sys.Fs.write("$project/app/migrate_tests.blood", std.sys.Fs.read("$ROOT/tools/migrate_tests.blood")?)?
     }
     for words in ["check", "lint", "test", "build --dev app.main -o server"] { blood(project, words)? }
@@ -91,6 +91,10 @@ fn Trial.resources(t: Trial, project: str) needs { std.sys.Env, std.sys.Fs, std.
         "Plan plans shelf:shelves title:text",
         "Step steps plan:plans category:categories:filter:optional due:int:optional:filter:min=0 urgent:bool:optional title:text:sort",
     ] { t.boot(project, "add $words")? }
+    for args in [
+        ["extend", "order_lines", "remark:text:optional", "level:int:default=3:max=9"],
+        ["extend", "shelves", "locked:bool:default=false", "state:text:default=in use"],
+    ] { let _ = must(project, t.tool, args)? }
     // Everyone may read the list of categories, as SKILL.md says.
     let file = "$project/app/categories.blood"
     let text = std.sys.Fs.read_text(file)?

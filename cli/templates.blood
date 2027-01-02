@@ -149,7 +149,7 @@ fn Notes.migration(version: i64) -> sql.Migration {
 
 test "only the owner can work with notes" {
     provide { std.sys.Host } {
-        provide { sql.sqlite.MemoryWith(.{ migrations: migrations() }), std.Log.Null, boot.auth.Tokens(std.Redacted.new("ada=ada-token,bob=bob-token")), Notes.Live, Api.Live, Api.Http.App, boot.auth.GuardUnlessPublic(Api.Http.contract()), boot.web.Health } {
+        provide { sql.sqlite.MemoryWith(.{ migrations: migrations() }), std.Log.Null, log.Stderr(.{}), boot.data.Logged, boot.auth.Tokens(std.Redacted.new("ada=ada-token,bob=bob-token")), Notes.Live, Api.Live, Api.Http.App, boot.auth.GuardUnlessPublic(Api.Http.contract()), boot.web.Health } {
             let ada = "Authorization: Bearer ada-token\r\nContent-Type: application/json\r\n"
             let bob = "Authorization: Bearer bob-token\r\nContent-Type: application/json\r\n"
             let input = r#"{"text":" x "}"#
@@ -257,6 +257,17 @@ fn open_database(storage: Storage) -> sql.pg.Pool needs { std.sys.Fs, std.sys.Ne
     sql.pg.Pool.open_with_roots(pool, roots)?
 }
 
+/// What PostgreSQL says about a statement that it does not understand. Only then does a message have a position in the SQL text.
+/// Others can hold input of a user.
+layer Said: boot.data.Reason needs { sql.pg.Pg } {
+    fn last() -> Option<str> {
+        match sql.pg.Pg.last_server_error() {
+            .Some(error) if error.code.starts_with("42") && error.position > 0 => .Some(error.message),
+            _ => .None,
+        }
+    }
+}
+
 /// For `/readyz`. Without `boot.data.Logged`, or an outage would fill the log.
 fn answers(pool: sql.pg.Pool) -> bool needs { std.tasks.Tasks, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, crypto.Crypto, tls.Tls } {
     provide { sql.pg.Pooled(pool) } {
@@ -283,7 +294,7 @@ struct SearchPathIsIgnored {}
 /// A pool on an empty schema `test_<name>` in the database that TEST_DATABASE_URL names, with the migrations run.
 /// An earlier schema of that name is dropped, so each test needs its own `name` of lower case letters, digits and _,
 /// and only one run at a time can use the database.
-fn test_database(name: str) -> sql.pg.Pool needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, crypto.Crypto, tls.Tls } fails { TestDatabaseUrlIsNotSet, SearchPathIsIgnored, SslModeIsNotSet, std.sys.IoError, tls.Error, pg.Error, sql.Error } {
+fn test_database(name: str) -> sql.pg.Pool needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.TlsRoots, crypto.Crypto, tls.Tls } fails { TestDatabaseUrlIsNotSet, SearchPathIsIgnored, SslModeIsNotSet, std.sys.IoError, tls.Error, pg.Error, sql.Error } {
     let url = std.sys.Env.var("TEST_DATABASE_URL") ?? fail TestDatabaseUrlIsNotSet {}
     let ca_file = std.sys.Env.var("TEST_DATABASE_CA_FILE")
     let place = "$url${if url.contains("?") { "&" } else { "?" }}options=-c%20search_path%3Dtest_$name"
@@ -292,10 +303,10 @@ fn test_database(name: str) -> sql.pg.Pool needs { std.sys.Env, std.sys.Fs, std.
     provide { sql.pg.Pooled(setup) } { sql.exec_script("DROP SCHEMA IF EXISTS test_$name CASCADE; CREATE SCHEMA test_$name")? }
     let pool = open_database(Storage { url: std.Redacted.new(place), ca_file })?
     errdefer pool.close()
-    provide { sql.pg.Pooled(pool) } {
+    provide { sql.pg.Pooled(pool), std.Log.Null, log.Stderr(.{}), Said, boot.data.Explained } {
         // A connection pooler may drop the option, and the test would then write into the normal tables.
         if sql"SELECT current_schema()::text".scalar<str>()? != "test_$name" { fail SearchPathIsIgnored {} }
-        let _ = sql.migrate(migrations())?
+        let _ = boot.data.migrate(migrations())?
     }
     pool
 }
@@ -319,7 +330,7 @@ struct Settings {
 
 /// Each thread runs this, and all of them share the pool.
 fn worker(pool: sql.pg.Pool, origins: Vec<str>, run: boot.web.Run) needs { boot.auth.Auth, std.Log, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, crypto.Crypto, tls.Tls } {
-    provide { sql.pg.Pooled(pool), boot.data.Logged, Notes.Live, Api.Live, Api.Http.App, boot.auth.GuardUnlessPublic(Api.Http.contract()), boot.web.Cors(origins), boot.web.Secured, boot.web.Logged, boot.web.Ready(run), boot.web.Health } { boot.web.serve_thread(run) }
+    provide { sql.pg.Pooled(pool), Said, boot.data.Explained, Notes.Live, Api.Live, Api.Http.App, boot.auth.GuardUnlessPublic(Api.Http.contract()), boot.web.Cors(origins), boot.web.Secured, boot.web.Logged, boot.web.Ready(run), boot.web.Health } { boot.web.serve_thread(run) }
 }
 
 @derive(Copy)
@@ -333,7 +344,7 @@ pub fn main() fails { UnknownCommand, boot.data.Pending, SslModeIsNotSet, tls.Er
         let storage = config.Loader.new().with_env_keys(["DATABASE_URL", "DATABASE_CA_FILE"]).decode<Storage>()?
         let pool = open_database(storage)?
         defer pool.close()
-        provide { sql.pg.Pooled(pool), boot.data.Logged } {
+        provide { sql.pg.Pooled(pool), Said, boot.data.Explained } {
             if args == ["pending"] {
                 std.sys.Stdio.write_out(boot.data.plan(boot.data.pending(migrations())?))?
                 return
@@ -438,7 +449,7 @@ test "only the owner can work with notes" {
     provide { std.sys.Host, std.tasks.PoolTasks, crypto.awslc.Sys, crypto.awslc.Live, tls.awslc.Sys, tls.awslc.Live } {
         let pool = test_database("notes")?
         defer pool.close()
-        provide { sql.pg.Pooled(pool), std.Log.Null, boot.auth.Tokens(std.Redacted.new("ada=ada-token,bob=bob-token")), Notes.Live, Api.Live, Api.Http.App, boot.auth.GuardUnlessPublic(Api.Http.contract()), boot.web.Health } {
+        provide { sql.pg.Pooled(pool), std.Log.Null, log.Stderr(.{}), Said, boot.data.Explained, boot.auth.Tokens(std.Redacted.new("ada=ada-token,bob=bob-token")), Notes.Live, Api.Live, Api.Http.App, boot.auth.GuardUnlessPublic(Api.Http.contract()), boot.web.Health } {
             let ada = "Authorization: Bearer ada-token\r\nContent-Type: application/json\r\n"
             let bob = "Authorization: Bearer bob-token\r\nContent-Type: application/json\r\n"
             let input = r#"{"text":" x "}"#

@@ -1,0 +1,81 @@
+/// Settings from files and the environment.
+namespace boot.settings
+
+/// The settings called `names`. An environment variable wins over `settings.<APP_ENV>.toml`, and that one over `settings.toml`. Both
+/// files are looked for in the current folder and use the same names, such as `PORT = 8080`. Without `APP_ENV`, only the second is read.
+/// An empty variable counts as set. One that is not in `names` is ignored, so list every setting of the app.
+/// Fails if a file has another name, which is usually a typing mistake, and if the file for `APP_ENV` is missing. Writes each problem to
+/// standard error, without the value, because `main` itself only shows the name of a failure.
+pub fn read(names: [str]) -> config.Snapshot needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { config.Error } {
+    told(try merged(names))?
+}
+
+/// The settings as a struct with `@derive(config.Config)`. Writes each missing or unusable one to standard error, like `read`.
+/// Give the fields their names with `@config.Config(key: "PORT")`. With `env:`, the message has the name of the field instead.
+pub fn decode<T: config.Config>(settings: config.Snapshot) -> T needs { std.sys.Stdio } fails { config.Error } {
+    told(try settings.decode<T>())?
+}
+
+priv fn told<T>(move result: std.Result<T, config.Error>) -> T needs { std.sys.Stdio } fails { config.Error } {
+    match move result {
+        .Ok(value) => value,
+        .Err(error) => {
+            for issue in error.issues { std.sys.Stdio.eprintln("$issue") }
+            fail error
+        },
+    }
+}
+
+priv fn merged(names: [str]) -> config.Snapshot needs { std.sys.Env, std.sys.Fs } fails { config.Error } {
+    let problems = config.Error.new()
+    let loader = config.Loader.new()
+    let files: Vec<str> = ["settings.toml"]
+    if std.sys.Env.var_non_empty("APP_ENV") is .Some(stage) { files.push("settings.$stage.toml") }
+    for path in files {
+        loader = loader.with_toml_file(path, path == "settings.toml")
+        check_names(path, names, mut problems)
+    }
+    let found = try loader.with_env_keys(names).finish()
+    let settings = match move found {
+        .Ok(settings) => settings,
+        .Err(error) => {
+            for issue in error.issues { problems.push(issue.clone()) }
+            fail problems
+        },
+    }
+    if !problems.is_empty() { fail problems }
+    settings
+}
+
+priv fn check_names(path: str, names: [str], mut problems: config.Error) needs { std.sys.Fs } {
+    // The loader reports a file that it cannot read.
+    let content: Option<str> = try std.sys.Fs.read_text(path)
+    let .Some(text) = content else { return }
+    let .Ok(.Table { entries }) = try toml.parse(text) else { return }
+    for entry in entries {
+        let known = names.any(|name| name == entry.key)
+        if known && !(entry.value is .Table { .. } | .Array { .. }) { continue }
+        problems.push(config.Issue {
+            key: entry.key.clone(),
+            kind: if known { .InvalidValue } else { .UnknownKey },
+            message: if known { "expected one value, not a list or a table" } else { "this app has no such setting" },
+            origin: .Some(config.Origin.file(path, entry.key, .None)),
+            secret: false,
+        })
+    }
+}
+
+/// Where each setting comes from, one per line, without any value, because that can be a secret.
+pub fn sources(settings: config.Snapshot, names: [str]) -> str {
+    let lines = ""
+    for name in names {
+        let source = match settings.origin(name) {
+            .None => "not set",
+            .Some(.Env { .. }) => "environment",
+            .Some(.File { label, location, .. }) => match location { .Some(at) => "$label, line ${at.line()}", .None => label.clone() },
+            .Some(other) => "$other",
+        }
+        lines.push("$name: $source\n")
+    }
+    lines
+}
