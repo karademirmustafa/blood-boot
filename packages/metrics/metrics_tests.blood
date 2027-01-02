@@ -1,0 +1,33 @@
+namespace boot.metrics
+
+layer Shop: http.App {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { b.add(.Get, "/orders/{id}", 0)? }
+    fn handle(mut req: http.Request) -> http.Response { if req.route_pattern() is .Some(_) && req.path() == b"/orders/1" { http.Response.text(200, "one") } else { http.problem(404u16, "missing") } }
+}
+
+/// Stands in for a login.
+layer Closed: http.App needs { http.App } fails { http.RouteConflict } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { http.App.routes(mut b)? }
+    fn handle(mut req: http.Request) -> http.Response { if req.query() == b"closed" { http.problem(401u16, "no token") } else { http.App.handle(mut req) } }
+}
+
+test "requests are counted by route, and the page shows them" {
+    let meter = Meter.new()?
+    defer meter.close()
+    provide { std.sys.Clock.Live, Shop, Page(meter), Closed, Measured(meter) } {
+        for path in ["/orders/1", "/orders/1", "/orders/2?secret=1", "/unknown", "/unknown/2", "/orders/3?closed"] { let _ = http.call(.Get, path, "") }
+        let _ = http.call(.Post, "/orders/1", "")
+        let page = http.call(.Get, "/metrics", "")
+        assert page.status == 200 && page.header("Content-Type") == .Some("text/plain; version=0.0.4; charset=utf-8")
+        let counts = ""
+        let body = match page.body { .Text(text) => text, _ => "" }
+        for line in body.split("\n") { if line.starts_with("http_server_request_duration_seconds_count") { counts.push("$line\n") } }
+        assert counts == r##"http_server_request_duration_seconds_count{method="GET",route="",status="404"} 2
+http_server_request_duration_seconds_count{method="GET",route="/orders/{id}",status="200"} 2
+http_server_request_duration_seconds_count{method="GET",route="/orders/{id}",status="401"} 1
+http_server_request_duration_seconds_count{method="GET",route="/orders/{id}",status="404"} 1
+http_server_request_duration_seconds_count{method="POST",route="",status="404"} 1
+"##
+        assert http.call(.Post, "/metrics", "").status != 200
+    }
+}

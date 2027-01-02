@@ -1,0 +1,46 @@
+/// Counts and times requests for a monitoring system such as Prometheus.
+namespace boot.metrics
+
+/// Collects the requests of all threads that share it.
+pub struct Meter { priv registry: metrics.Registry, priv requests: metrics.HistogramVec }
+
+pub fn Meter.new() -> Meter fails { metrics.Error } {
+    let registry = metrics.Registry.new()
+    errdefer registry.close()
+    let requests = registry.histogram_vec("http_server_request_duration_seconds", "Time in the handler, in seconds, without waiting for a thread.", ["method", "route", "status"], metrics.default_buckets())?
+    Meter { registry, requests }
+}
+
+pub fn Meter.close(move meter: Meter) {
+    let Meter { registry, requests } = move meter
+    requests.close()
+    registry.close()
+}
+
+/// Records each request under its route, which is empty if none matches, so that unknown paths cannot fill the memory.
+/// It must wrap the login to see requests without a token too. Requests that the server refuses, such as 413, never get here.
+pub layer Measured(meter: Meter): http.App needs { http.App, std.sys.Clock } fails { http.RouteConflict } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { http.App.routes(mut b)? }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        let started = std.sys.Clock.now()
+        let answer = http.App.handle(mut req)
+        let route = match req.route_pattern() { .Some(pattern) => pattern.to_owned(), .None => "" }
+        let seconds = (std.sys.Clock.now() - started).to_f64() / 1e9
+        // Fails only if the number of labels is wrong.
+        meter.requests.observe([req.method().name(), route, "${answer.status}"], seconds) ?? ()
+        answer
+    }
+}
+
+/// Answers `GET /metrics`. Put it inside the login, because the numbers show which routes exist and how they are used.
+pub layer Page(meter: Meter): http.App needs { http.App } fails { http.RouteConflict } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { http.App.routes(mut b)? }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if req.head.method == .Get && req.path() == b"/metrics" {
+            return http.Response.text(200, meter.registry.export_prometheus()).with_header("Content-Type", metrics.CONTENT_TYPE_PROMETHEUS)
+        }
+        http.App.handle(mut req)
+    }
+}
