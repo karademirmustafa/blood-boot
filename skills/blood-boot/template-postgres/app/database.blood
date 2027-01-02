@@ -26,6 +26,14 @@ fn open_database(storage: Storage) -> sql.pg.Pool needs { std.sys.Fs, std.sys.Ne
     sql.pg.Pool.open_with_roots(pool, roots)?
 }
 
+/// For `/readyz`. Without `boot.data.Logged`, or an outage would fill the log.
+fn answers(pool: sql.pg.Pool) -> bool needs { std.tasks.Tasks, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, crypto.Crypto, tls.Tls } {
+    provide { sql.pg.Pooled(pool) } {
+        let answer: Option<i64> = try { with_timeout(std.time.millis(2000)) { sql"SELECT 1::bigint".scalar<i64>()? } }
+        answer is .Some(_)
+    }
+}
+
 /// A connection pooler reports a process ID that is not the one of the server.
 fn behind_pooler(database: pg.Config, move roots: tls.TrustStore) -> bool needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, crypto.Crypto, tls.Tls } fails { pg.Error } {
     let server = pg.connect_with_roots(database, roots)?

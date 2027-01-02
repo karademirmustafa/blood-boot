@@ -62,7 +62,6 @@
 ["BB-062","Run background work that survives a restart","Queue work in the same transaction as the change that causes it, retry with a limit, test a killed instance, and measure jobs per second."],
 ["BB-110","Declare validation rules on fields","Check length, range and pattern from the declaration of a type, name every wrong field, show the rules in OpenAPI, let the generator write them, and measure the cost per request."],
 ["BB-099","Split sign-in by provider","Move the tokens of an identity provider out of boot.auth into a package of its own, so that fixed tokens bring no JWT library, and measure build time and binary size."],
-["BB-071","Separate readiness from liveness","Answer not ready while the database is unreachable or a stop has begun, without restarting the instance. Limit the time of the check, and measure how soon both changes show."],
 ["BB-072","Cache results in memory","Start from Blood's cache package. Load a missing value once for parallel requests, drop it after a write, and compare reads per second and memory with and without it."],
 ["BB-073","Refuse requests when overloaded","Answer 503 with Retry-After beyond a limit of waiting requests, keep health checks open, and measure latency at twice the possible load."],
 ["BB-111","Limit the time of a request","End a request after a time set for the app or one route, also while it waits for the database, and measure the cost per request."],

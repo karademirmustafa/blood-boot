@@ -11,6 +11,20 @@ pub layer Health: http.App needs { http.App } fails { http.RouteConflict } {
     }
 }
 
+/// Answers `/readyz`: 200 while the instance should get requests, and 503 while the check of `serve_checked` fails or a stop has begun.
+/// Like `Health`, it answers in front of a login. A restart does not help against a 503, so use `/healthz` to decide about that.
+pub layer Ready(run: Run): http.App needs { http.App, std.sys.Clock } fails { http.RouteConflict } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { http.App.routes(mut b)? }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if (req.head.method == .Get || req.head.method == .Head) && req.path() == b"/readyz" {
+            if run.leaving.load(.Acquire) { return http.Response.text(503, "stopping") }
+            return if std.sys.Clock.now() < run.ready_until.load(.Acquire) { http.Response.text(200, "ready") } else { http.Response.text(503, "not ready") }
+        }
+        http.App.handle(mut req)
+    }
+}
+
 /// The list of origins has an entry that cannot match a web page, such as `*`, a path, a capital letter or the default port.
 @derive(Copy, Eq, Show)
 pub struct InvalidOrigins {}
@@ -120,34 +134,91 @@ pub fn serve(host: str, port: u16) needs { http.App, std.sys.Net, std.sys.Poll, 
 /// Well below what one process can run, so that a thread always stays free for signals.
 const MAX_THREADS: u64 = 64
 
-/// What the threads of one `serve_threads` call share.
+/// What the threads of one `serve_threads` or `serve_checked` call share.
 pub struct Run {
     priv host: str,
     priv port: u16,
     priv stop: std.sync.Atomic<bool>,
+    priv ready_until: std.sync.Atomic<u64>,
+    priv leaving: std.sync.Atomic<bool>,
     priv failure: std.sync.Mutex<Option<str>>,
 }
 
-/// Why `serve_threads` ended without a signal.
+/// Why `serve_threads` or `serve_checked` ended without a signal.
 @derive(Eq, Show)
 pub struct ThreadFailed { pub reason: str }
 
 /// Like `serve`, on `threads` threads. Each one calls `worker`, which provides an app and passes the run to `serve_thread`.
 /// Linux spreads connections over the threads, so a slow request delays only the connections of its own thread. Other systems are untested.
 pub fn serve_threads(host: str, port: u16, threads: u64, worker: |Run| -> () from {}) needs { std.sys.Net, std.sys.Signals, std.tasks.Tasks } fails { ThreadFailed, std.Malformed, std.sys.IoError } {
-    if threads == 0 || threads > MAX_THREADS || port == 0 { fail ThreadFailed { reason: "needs a port and 1 to $MAX_THREADS threads" } }
-    // The threads share the port on purpose, so fail here if a running program already has it.
-    std.sys.Net.close(http.listen_on(std.sys.Ipv4Addr.parse(host)?.bits(), port)?)?
     let signals = std.sys.Signals.open([.Int, .Term])?
     defer signals.close() ?? ()
-    let run = Run { host: host.clone(), port, stop: std.sync.Atomic.new<bool>(false), failure: std.sync.Mutex.new<Option<str>>(.None) }
+    let run = new_run(host, port, threads)?
     scope {
         let jobs: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new()
         for _ in 0..threads { jobs.push(fork { worker(run) }) }
-        while !run.stop.load(.Acquire) && (try std.sys.Signals.try_recv(signals)) is .Ok(.None) { std.tasks.sleep(std.time.millis(50)) ?? () }
+        wait(run, signals)
         run.stop.store(true, .Release)
         for job in move jobs { job.join_ok() }
     }
+    ended(move run)?
+}
+
+const CHECK_EVERY_MS: u64 = 1000
+
+/// How long a passed check counts, so that one which never ends does not leave the instance ready.
+const CHECK_COUNTS_NS: u64 = 4_000_000_000
+
+/// Like `serve_threads`, for an instance behind something that asks `/readyz` before it sends requests. Needs the layer `Ready`.
+/// `check` says whether the instance can work, such as whether its database answers. It runs every second on a thread of its own, so
+/// that asking is cheap and never waits. It should end within 2 seconds, for example through `with_timeout`. A change is logged.
+/// After a signal, it goes on serving for `stop_delay` seconds, while `/readyz` already answers 503. A second signal ends that wait.
+pub fn serve_checked(host: str, port: u16, threads: u64, stop_delay: u64, check: || -> bool from {}, worker: |Run| -> () from {}) needs { std.Log, std.sys.Clock, std.sys.Net, std.sys.Signals, std.tasks.Tasks } fails { ThreadFailed, std.Malformed, std.sys.IoError } {
+    let signals = std.sys.Signals.open([.Int, .Term])?
+    defer signals.close() ?? ()
+    let run = new_run(host, port, threads)?
+    scope {
+        let jobs: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new()
+        // First, because Blood 0.0.30 cannot build it after the loop, which also captures values.
+        jobs.push(fork { watch(run, check) })
+        for _ in 0..threads { jobs.push(fork { worker(run) }) }
+        wait(run, signals)
+        run.leaving.store(true, .Release)
+        let end = std.u64.saturating_add(std.sys.Clock.now(), std.u64.saturating_mul(stop_delay, 1_000_000_000))
+        while !run.stop.load(.Acquire) && std.sys.Clock.now() < end && (try std.sys.Signals.try_recv(signals)) is .Ok(.None) { std.tasks.sleep(std.time.millis(50)) ?? () }
+        run.stop.store(true, .Release)
+        for job in move jobs { job.join_ok() }
+    }
+    ended(move run)?
+}
+
+priv fn watch(run: Run, check: || -> bool from {}) needs { std.Log, std.sys.Clock, std.tasks.Tasks } {
+    let known = false
+    while !run.stop.load(.Acquire) {
+        let works = check()
+        run.ready_until.store(if works { std.sys.Clock.now() + CHECK_COUNTS_NS } else { 0 }, .Release)
+        if works && !known { std.Log.info("ready", []) } else if !works && known { std.Log.error("not ready", []) }
+        known = works
+        for _ in 0..CHECK_EVERY_MS / 50 { if !run.stop.load(.Acquire) { std.tasks.sleep(std.time.millis(50)) ?? () } }
+    }
+}
+
+priv fn new_run(host: str, port: u16, threads: u64) -> Run needs { std.sys.Net } fails { ThreadFailed, std.Malformed, std.sys.IoError } {
+    if threads == 0 || threads > MAX_THREADS || port == 0 { fail ThreadFailed { reason: "needs a port and 1 to $MAX_THREADS threads" } }
+    // The threads share the port on purpose, so fail here if a running program already has it.
+    std.sys.Net.close(http.listen_on(std.sys.Ipv4Addr.parse(host)?.bits(), port)?)?
+    Run {
+        host: host.clone(), port, failure: std.sync.Mutex.new<Option<str>>(.None),
+        stop: std.sync.Atomic.new<bool>(false), ready_until: std.sync.Atomic.new<u64>(0), leaving: std.sync.Atomic.new<bool>(false),
+    }
+}
+
+/// Until a signal arrives or a thread fails. Also stops when signals cannot be read: nothing else would end the process.
+priv fn wait(run: Run, signals: std.sys.SignalWatcher) needs { std.sys.Signals, std.tasks.Tasks } {
+    while !run.stop.load(.Acquire) && (try std.sys.Signals.try_recv(signals)) is .Ok(.None) { std.tasks.sleep(std.time.millis(50)) ?? () }
+}
+
+priv fn ended(move run: Run) fails { ThreadFailed } {
     let Run { failure, .. } = move run
     if std.sync.Mutex.into_inner(move failure) is .Some(reason) { fail ThreadFailed { reason } }
 }

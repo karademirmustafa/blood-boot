@@ -71,8 +71,27 @@ layer Conflicting: http.App {
     fn handle(mut req: http.Request) -> http.Response { http.problem(500u16, "unused") }
 }
 
+fn state() -> Run {
+    Run { host: "127.0.0.1", port: 0, stop: std.sync.Atomic.new<bool>(false), ready_until: std.sync.Atomic.new<u64>(0), leaving: std.sync.Atomic.new<bool>(false), failure: std.sync.Mutex.new<Option<str>>(.None) }
+}
+
+fn status(run: Run, path: str) -> u16 needs { std.sys.Clock } { provide { Closed, Ready(run) } { http.call(.Get, path).status } }
+
+test "an instance is ready while its check passes and no stop has begun" {
+    provide { std.sys.Clock.Test } {
+        let run = state()
+        assert status(run, "/readyz") == 503
+        run.ready_until.store(std.sys.Clock.now() + 1, .Release)
+        assert status(run, "/readyz") == 200
+        assert status(run, "/") == 401
+        run.leaving.store(true, .Release)
+        assert status(run, "/readyz") == 503
+        ended(move run)?
+    }
+}
+
 test "a thread that cannot serve names the reason and stops the others" {
-    let run = Run { host: "127.0.0.1", port: 0, stop: std.sync.Atomic.new<bool>(false), failure: std.sync.Mutex.new<Option<str>>(.None) }
+    let run = state()
     provide { std.sys.Host, Conflicting } { serve_thread(run) }
     assert run.stop.load(.Acquire)
     let Run { failure, .. } = move run
