@@ -113,6 +113,12 @@ The result is one binary. Run `server migrate` once per release, before the new 
 - New version without lost requests: start the new instance, send new requests to it, wait longer than the slowest request takes, then stop the old one with SIGTERM. It finishes what it is working on, but resets connections it has not read yet. In Kubernetes, a `preStop` sleep can provide the wait and counts towards the termination grace period.
 - Limits: a body over 1 MiB answers 413 and headers over 8 KiB, or more than 32 of them, 431. A request that has not arrived completely after 60 seconds is closed, and so is an idle connection. Until then each holds an open file. With a limit of 1024 files, a common default on Linux, about 1,000 slow connections shut everyone else out. Raise it (`ulimit -n`, or `LimitNOFILE` in systemd; each server thread closes what comes after 10,000 connections), and put a proxy that limits connections per client in front of a public service.
 - Log: two lines per request on standard error, also for callers without a token. Let the platform rotate them. `log.Stderr(.{ format: .Json })` writes JSON with the trace ID of a caller's `traceparent`. Do not use `X-Request-Id` as a secret.
+- Metrics: `boot.metrics` counts and times requests for Prometheus and is not part of the templates.
+  1. Add `boot.metrics` to `app/package.blood` like `boot.data`, with the path `packages/metrics`, and `Dep { name: "metrics", source: .Blood }`. Run `blood pkg lock`.
+  2. In `main`, create `let meter = boot.metrics.Meter.new()?` once, close it with `defer meter.close()`, and add `metrics.Error` to what `main` fails with. All threads share it.
+  3. Order the layers `Api.Http.App, boot.metrics.Page(meter), Guard, Cors, Logged, boot.metrics.Measured(meter), Health`. Then `/metrics` needs a token, and refused requests count too.
+
+  Every valid token can read `/metrics`. Each instance counts only its own requests and starts at zero.
 
 ## Finish
 
