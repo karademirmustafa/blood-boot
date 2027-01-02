@@ -19,6 +19,7 @@ test "requests are counted by route, and the page shows them" {
         let _ = http.call(.Post, "/orders/1", "")
         let page = http.call(.Get, "/metrics", "")
         assert page.status == 200 && page.header("Content-Type") == .Some("text/plain; version=0.0.4; charset=utf-8")
+        assert http.call(.Head, "/metrics", "").status == 200
         let counts = ""
         let body = match page.body { .Text(text) => text, _ => "" }
         for line in body.split("\n") { if line.starts_with("http_server_request_duration_seconds_count") { counts.push("$line\n") } }
