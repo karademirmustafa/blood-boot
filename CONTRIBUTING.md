@@ -29,7 +29,7 @@ git config core.hooksPath .githooks
 git switch -c fix/short-description upstream/main
 ```
 
-`core.hooksPath` turns on this repository's Git hooks, which Git never does by itself. Each commit then runs the fast checks in `.githooks`, and a message with a co-author line or a tool signature is rejected. The slow tests stay in CI.
+`core.hooksPath` turns on this repository's Git hooks, which Git never does by itself. Each commit then runs the fast checks in `.githooks`, and a message with a co-author line or a tool signature is rejected. They need the compiler, so [install it](#verify-the-change) before your first commit. The slow tests stay in CI.
 
 ## Branches
 
@@ -46,19 +46,14 @@ Blood Boot uses trunk-based development. `main` is the only long-lived branch an
 From the repository root run:
 
 ```sh
-python3 tools/queue.py
-python3 tools/check.py --self-test
+sh tools/install-blood.sh .blood-toolchain   # once: the pinned compiler
+(cd tools/checks && ../../.blood-toolchain/blood run -- files)
 python3 tools/test_cloud.py
-python3 tools/test_docs.py
 ```
 
-These take a few seconds and need no compiler. For a change to the modules, the skill, the guide or an experiment, install the pinned Blood compiler once. Delete `.blood-toolchain` first if the pinned version changed. Blood needs Clang 16 or newer (18 or newer on Linux arm64, Apple Clang 17 or newer on a Mac).
+The last two take a few seconds. Delete `.blood-toolchain` and install it again if the pinned version changed. Blood needs Clang 16 or newer (18 or newer on Linux arm64, Apple Clang 17 or newer on a Mac).
 
-```sh
-python3 tools/toolchain.py install .blood-toolchain
-```
-
-After a change in `packages/`, run the tests of the modules. After a change in `cli/`, run the same three in that folder, with `../.blood-toolchain/blood`:
+For a change to the modules, the skill, the guide or an experiment, run more. After a change in `packages/`, run the tests of the modules. After a change in `cli/` or `tools/checks/`, run the same three in that folder, with the same compiler:
 
 ```sh
 .blood-toolchain/blood check
@@ -78,15 +73,7 @@ Then run the test that uses what you changed the way a user does:
 
 CI runs these and the PostgreSQL tests, so you do not need a database for a small change. It does not run the measurements in `experiments/build-latency` and `experiments/change-impact` or the comparisons with Moskito and with other languages.
 
-To compare the startup time of the Python tools, measure against a separate checkout of the baseline:
-
-```sh
-git worktree add --detach ../blood-boot-base upstream/main
-python3 tools/measure.py --base ../blood-boot-base --suite smoke
-git worktree remove ../blood-boot-base
-```
-
-For Blood code, add your own measurement and record the exact compiler version and platform class. See the [benchmark guide](benchmarks/README.md).
+For a change that affects speed, add your own measurement and record the exact compiler version and platform class. See the [benchmark guide](benchmarks/README.md).
 
 ## Write the commit
 
@@ -104,7 +91,7 @@ Use a [Conventional Commits](https://www.conventionalcommits.org/) title:
 Leave out `Co-authored-by` lines and tool signatures. CI catches common forms in commit messages and pull request text, but read your own text too. The commit hook catches the same forms. To check existing commits:
 
 ```sh
-git log --format=%B upstream/main..HEAD | python3 tools/check.py --message
+git log --format=%B upstream/main..HEAD | (cd tools/checks && ../../.blood-toolchain/blood run -- message)
 ```
 
 ## Open the pull request

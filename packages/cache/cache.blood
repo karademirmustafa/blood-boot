@@ -1,0 +1,108 @@
+/// Keeps results of a database or another service for a short time.
+namespace boot.cache
+
+/// Where values are kept, as JSON.
+pub service Store {
+    /// The value of `key`. A missing one comes from `load`, once for all that ask at the same time. `.None` is neither kept nor shared:
+    /// each caller that waited for it gets `.None` and has to load itself.
+    fn through(key: str, load: || -> Option<str>) -> Option<str>
+    fn forget(key: str)
+}
+
+/// The value of `key`, or what `load` returns. Callers that ask at the same time share one `load`, unless it fails or finds `.None`:
+/// that is not kept, and each of them asks again. `load` must not call `cached`, or it can wait for itself.
+/// The key must name everything that the result depends on, such as the user who may see it. The result must be the same after
+/// it became JSON and back. `std.Redacted` is not.
+pub fn cached<T: std.Json + std.Portable, E: std.Portable>(key: str, load: || -> std.Result<T, E> from {}) -> std.Result<T, E> needs { Store } {
+    // Only the caller whose `load` ran gets its result from here. A closure may not put a generic value into a variable outside.
+    let own = std.sync.Channel.new<std.Result<T, E>>(1)
+    defer std.sync.Channel.release(move own)
+    let kept = Store.through(key, || {
+        let fresh = load()
+        let json = match fresh { .Ok(value) => std.json.encode(value), .Err(_) => "null" }
+        let _ = own.try_send(move fresh)
+        if json == "null" { .None } else { .Some(json) }
+    })
+    if own.try_recv() is .Ok(fresh) { return fresh }
+    if kept is .Some(json) {
+        if (try std.json.decode<T>(json)) is .Ok(value) { return .Ok(value) }
+    }
+    load()
+}
+
+/// Call it after each write that changes what `key` holds.
+pub fn forget(key: str) needs { Store } { Store.forget(key) }
+
+/// Keeps nothing, for a test or to turn the cache off.
+pub layer Off: Store {
+    fn through(key: str, load: || -> Option<str>) -> Option<str> {
+        // The caller has the result already.
+        let _ = load()
+        .None
+    }
+
+    fn forget(key: str) {}
+}
+
+/// What an entry needs besides its key and value, roughly.
+const ENTRY: u64 = 200
+
+@derive(Copy)
+struct NotKept {}
+
+/// Values in the memory of this process, shared by its threads. Other instances have their own, so a write there shows here
+/// once the time is over.
+pub struct Memory {
+    priv entries: cache.Loading<str, str, NotKept>,
+    /// Lookups that found a value, also one that another thread was loading.
+    pub hits: metrics.Counter,
+    /// Lookups that did not, so that the caller had to load.
+    pub misses: metrics.Counter,
+}
+
+/// Keeps each value for `seconds` and at most `bytes` in total. Beyond that, those go first that are asked for least.
+pub fn Memory.new(bytes: u64, seconds: u64) -> Memory fails { cache.Error } {
+    Memory {
+        entries: cache.Loading.new<str, str, NotKept>(cache.Loading.Config { max_weight: bytes, ttl_ns: seconds * 1_000_000_000, policy: .TinyLfu })?,
+        hits: metrics.Counter.new(),
+        misses: metrics.Counter.new(),
+    }
+}
+
+pub fn Memory.close(move memory: Memory) {
+    let Memory { entries, hits, misses } = move memory
+    entries.release()
+    hits.close()
+    misses.close()
+}
+
+/// Shows `cache_hits_total` and `cache_misses_total` in `registry`, such as the one of `boot.metrics.Meter`.
+pub fn Memory.measured(memory: Memory, registry: metrics.Registry) fails { metrics.Error } {
+    registry.register("cache_hits_total", "Lookups that found a value in the memory of this instance.", memory.hits)?
+    registry.register("cache_misses_total", "Lookups that had to load the value.", memory.misses)?
+}
+
+pub layer Memory.Live(memory: Memory): Store needs { std.sys.Clock } {
+    fn through(key: str, load: || -> Option<str>) -> Option<str> {
+        let loaded = false
+        let found = try memory.entries.get_weighted(key.clone(), std.sys.Clock.now(), |key| {
+            loaded = true
+            match load() {
+                .Some(value) => { let size = key.len() + value.len() + ENTRY; .Ok((move value, size)) },
+                .None => .Err(NotKept {}),
+            }
+        })
+        if !loaded && found is .Ok(.Ok(_)) { memory.hits.inc() } else { memory.misses.inc() }
+        match found {
+            .Ok(.Ok(shared)) => {
+                let text = shared.with(|text| text.clone())
+                shared.release()
+                .Some(text)
+            },
+            .Ok(.Err(_)) => .None,
+            .Err(_) => .None,
+        }
+    }
+
+    fn forget(key: str) { memory.entries.invalidate(key) }
+}

@@ -144,6 +144,67 @@ test "two types with the same short name stay apart" {
     assert part(["components", "schemas", "Box.Input", "properties"])? == r##"{"size":{"type":"integer","minimum":0,"maximum":255}}"##
 }
 
+@derive(rules.Rules, std.Json, std.JsonSchema)
+struct Trip {
+    @rules.Rules(min: 1, max: 80) title: str,
+    @rules.Rules(format: .Email) contact: Option<str>,
+    @rules.Rules(max: 9) seats: Option<u8>,
+    price: i64,
+    @rules.Rules(min: 2, max: 10) stops: Vec<Stop>,
+}
+
+@derive(rules.Rules, std.Json, std.JsonSchema)
+struct Stop { @rules.Rules(max: 20) place: str }
+
+@derive(http.Api, Typed)
+service Trips {
+    @http.post(path: "/trips")
+    @http.body(trip)
+    fn add_trip(trip: Trip) -> str
+}
+
+@derive(rules.Rules, std.Json, std.JsonSchema)
+struct Place { @std.Json(rename: "postCode") @rules.Rules(max: 9) post_code: str }
+
+@derive(http.Api, Typed)
+service Places {
+    @http.post(path: "/places")
+    @http.body(place)
+    fn add_place(place: Place) -> str
+
+    @http.post(path: "/tours")
+    @http.body(tour)
+    fn add_tour(tour: Tour) -> str
+}
+
+@derive(rules.Rules, std.Json, std.JsonSchema)
+struct Tour { start: Option<Place>, stops: Vec<Option<Place>> }
+
+@derive(rules.Rules, std.Json, std.JsonSchema)
+struct Stops { stops: Vec<Place> }
+
+test "a rule under another name than in the JSON is refused" {
+    let wrong = try Places.types().ruled<Place>("Place")
+    assert wrong is .Err(e) && e.reason.starts_with("Place has no field post_code")
+    let inside = try Places.types().ruled<Tour>("Tour")
+    assert inside is .Err(e) && e.reason.starts_with("Tour has no field post_code")
+    let listed = try Places.types().ruled<Stops>("Tour")
+    assert listed is .Err(e) && e.reason.starts_with("Tour has no field post_code")
+}
+
+test "the document shows the rules on fields" {
+    let document = std.json.Value.parse(openapi(Trips.Http.contract(), Trips.types().ruled<Trip>("Trip")?, "1")?)?
+    assert std.json.encode(document.get("components")?.get("schemas")?.get("Trip")?.get("properties")?) == std.text.join([
+        r##"{"title":{"type":"string","minLength":1,"maxLength":80}"##,
+        r##""contact":{"type":["string","null"],"format":"email"}"##,
+        r##""seats":{"type":["integer","null"],"minimum":0,"maximum":9}"##,
+        r##""price":{"type":"integer"}"##,
+        r##""stops":{"type":"array","items":{"type":"object","properties":{"place":{"type":"string","maxLength":20}},"required":["place"]},"minItems":2,"maxItems":10}}"##,
+    ], ",")
+    let wrong = try Trips.types().ruled<Trip>("Trips")
+    assert wrong is .Err(e) && e.reason == "no operation of Trips uses a type called Trips"
+}
+
 @derive(http.Api, Typed)
 service Shop {
     @http.get(path: "/prices", public: true)

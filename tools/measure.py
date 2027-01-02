@@ -1,5 +1,5 @@
 """Paired comparisons. Only run trusted commands on isolated, disposable runners."""
-import argparse, json, os, platform, statistics, subprocess, sys, time
+import argparse, json, os, platform, statistics, subprocess, sys
 from pathlib import Path
 
 POLICY = json.loads((Path(__file__).resolve().parents[1]/"benchmarks/policy.json").read_text())
@@ -12,11 +12,7 @@ def sample(root, suite):
         if any(k not in POLICY or type(v) not in (float,int) or not 0 < v < 1e15 for k,v in values.items()):
             raise ValueError("Invalid measurements")
         return values
-    if not (root/"tools/queue.py").exists():
-        return {}
-    start = time.perf_counter()
-    subprocess.run([sys.executable,"tools/queue.py"],cwd=root,check=True,stdout=subprocess.DEVNULL,timeout=10)
-    return {"cli_ms":(time.perf_counter()-start)*1000}
+    return {}
 
 def compare(a,b):
     if not a or not b or min(len(a),len(b)) < 3 or min(a+b)<=0:
@@ -64,7 +60,7 @@ def main():
     product=Path("benchmarks/run.py").exists()
     same=product==(Path(args.base)/"benchmarks/run.py").exists()
     if not same: rows={}
-    report=["## Paired measurements", "", "Product adapter" if product else "Bootstrap only. Python queue startup, not Blood performance.",
+    report=["## Paired measurements", "", "Product adapter" if product else "No product adapter yet, so nothing is measured.",
             "","| Metric | Base | Head | Change | Signal |","|---|---:|---:|---:|---|"]
     for k,(x,y,d,status) in rows.items():
         report.append(f"| {k} | {x:.3f} | {y:.3f} | {d:+.2f}% | {status} |")

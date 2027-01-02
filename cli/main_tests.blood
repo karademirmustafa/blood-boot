@@ -70,6 +70,10 @@ test "add refuses what does not fit" {
         write_project(true)?
         assert boot("add Task tasks title:text:sort done:bool:filter minutes:int:filter:sort")? == ""
         assert boot("add Partner partner_api quantity:int")? == ""
+        // Projects from before the rules on fields lack the package.
+        edit("app/package.blood", "\"rules\"", "\"others\"")?
+        refuses("add Order orders title:text", "blood-rules.git")?
+        edit("app/package.blood", "\"others\"", "\"rules\"")?
         assert boot("add OrderLine order_lines quantity:int:sort task:tasks note:notes")? == ""
         assert boot("add Category categories name:text:sort --writers admin")? == ""
         let api = std.sys.Fs.read_text("app/api.blood")?
@@ -183,7 +187,9 @@ test "a released program pins the modules of its version" {
         for (path, text) in files {
             let pinned = pin(text, "1.2.3")
             assert pin(text, "main") == text
-            assert !pinned.contains("branch:")
+            // blood-rules has versions of its own. The modules name the same branch, or their commits could differ.
+            assert !pinned.contains("blood-boot.git\", branch:")
+            assert !pinned.contains("blood-rules.git\", tag: \"v1.2.3\"")
             if path == "app/package.blood" { assert pinned.split("blood-boot.git\", tag: \"v1.2.3\", path: \"packages/").len() == 5 }
         }
     }

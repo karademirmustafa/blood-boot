@@ -251,6 +251,14 @@ pub fn Problems.check(mut p: Problems, field: str, fine: bool, detail: str) {
     if !fine { p.found.push(Problem { detail: detail.clone(), pointer: "#/$field" }) }
 }
 
+/// Answers 422 with everything that the `@rules.Rules` on the fields of `input` refuse. They ignore the spaces around a text,
+/// so trim it before you store it.
+pub fn checked<T: rules.Rules>(input: T) fails { http.Answered } {
+    let problems = Problems.new()
+    for wrong in rules.check(input) { problems.found.push(Problem { detail: wrong.why.text(), pointer: wrong.pointer() }) }
+    problems.done()?
+}
+
 /// Like `text`, but goes on with an empty text when `value` does not fit.
 pub fn Problems.text(mut p: Problems, field: str, value: str, max: u64) -> str {
     match try text(value, max) {

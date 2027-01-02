@@ -237,6 +237,65 @@ fn inside(name: str, wrapper: str) -> Option<str> {
     .Some(name[wrapper.len()..name.len() - 1].clone())
 }
 
+/// The first of the `fields` with rules that `schema` does not know, also inside other types and lists.
+fn missing(schema: std.json.Value, fields: Vec<rules.Field>) -> Option<str> {
+    let .Some(known) = schema.get_view("properties") else { return .None }
+    for f in fields {
+        let .Some(field) = known.get_view(f.name) else { return .Some(f.name.clone()) }
+        if missing_inside(field, f) is .Some(name) { return .Some(name) }
+    }
+    .None
+}
+
+fn missing_inside(schema: std.json.Value, f: rules.Field) -> Option<str> {
+    if schema.get_view("anyOf") is .Some(.List { items }) { return missing_inside(items.get(0), f) }
+    if schema.get_view("items") is .Some(item) && f.kind == .List && f.fields.len() == 1 { return missing_inside(item, f.fields[0]) }
+    missing(schema, f.fields)
+}
+
+/// `schema` of a struct with what the rules ask of its `fields`. Spaces around a text do not count, which JSON Schema cannot say.
+fn with_limits(schema: std.json.Value, fields: Vec<rules.Field>) -> std.json.Value {
+    let .Object { keys, values } = schema else { return schema.clone() }
+    let out = std.json.object()
+    for i in 0..keys.len() {
+        if keys.get(i) != "properties" {
+            out.push(keys.get(i), values.get(i))
+            continue
+        }
+        let .Object { keys: names, values: known } = values.get(i) else { return schema.clone() }
+        let properties = std.json.object()
+        for j in 0..names.len() {
+            properties.push(names.get(j), match fields.find(|f| f.name == names.get(j)) { .Some(f) => limited(known.get(j), f), .None => known.get(j).clone() })
+        }
+        out.push("properties", std.json.ObjectBuilder.finish(move properties))
+    }
+    std.json.ObjectBuilder.finish(move out)
+}
+
+/// The schema of one field or item with its limits.
+fn limited(schema: std.json.Value, f: rules.Field) -> std.json.Value {
+    let .Object { keys, values } = schema else { return schema.clone() }
+    let (least, most) = match f.kind { .Text => ("minLength", "maxLength"), .List => ("minItems", "maxItems"), _ => ("minimum", "maximum") }
+    let inner = if f.kind == .Group { with_limits(schema, f.fields) } else { schema.clone() }
+    let out = std.json.object()
+    let .Object { values: seen, .. } = inner else { return schema.clone() }
+    for i in 0..keys.len() {
+        match (keys.get(i), values.get(i)) {
+            // An optional value: the type itself stands first, `null` second.
+            ("anyOf", .List { items }) => out.push("anyOf", list([if j == 0 { limited(items.get(j), f) } else { items.get(j).clone() } for j in 0..items.len()])),
+            ("items", item) if f.fields.len() == 1 && f.kind == .List => out.push("items", limited(item, f.fields[0])),
+            (key, _) if key == least || key == most => {},
+            (key, _) => out.push(key, seen.get(i)),
+        }
+    }
+    if schema.get_view("anyOf") is .None && f.kind is .Text | .List | .Whole | .Decimal {
+        if f.limits.min != rules.NO_MIN { out.push(least, .Number { value: std.json.Number { text: "${f.limits.min}" } }) }
+        if f.limits.max != rules.NO_MAX { out.push(most, .Number { value: std.json.Number { text: "${f.limits.max}" } }) }
+        match f.limits.format { .Email => out.push("format", string("email")), .Url => out.push("format", string("uri")), .Date => out.push("format", string("date")), .Any => {} }
+    }
+    std.json.ObjectBuilder.finish(move out)
+}
+
 fn string(value: str) -> std.json.Value { .Str { value: value.clone() } }
 
 fn object(fields: Vec<(str, std.json.Value)>) -> std.json.Value {

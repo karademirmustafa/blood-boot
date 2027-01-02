@@ -129,12 +129,41 @@ test "a value that the database refuses is logged once" {
     assert lines.with_mutex { mut all => all.clone() } == ["error database failure error=Error.Decode sql=SELECT 1/0"]
 }
 
-fn checked(title: str, minutes: i64) -> str fails { http.Answered } {
+fn by_hand(title: str, minutes: i64) -> str fails { http.Answered } {
     let problems = Problems.new()
     let clean = problems.text("title", title, 5)
     problems.check("minutes", minutes > 0, "must be positive")
     problems.done()?
     clean
+}
+
+@derive(rules.Rules)
+struct Order { @rules.Rules(min: 1, max: 5) title: str, @rules.Rules(min: 1) count: i64, lines: Vec<Line> }
+
+fn even(n: i64) -> bool { n % 2 == 0 }
+
+@derive(Copy, rules.Rules)
+struct Pairs { @rules.Rules(valid: even, says: "must be an even number") count: i64 }
+
+test "a rule of your own answers 422 with its words" {
+    checked(Pairs { count: 2 })?
+    let refused = try checked(Pairs { count: 3 })
+    assert refused is .Err(e) && e.answer.body is .Text(json) && json.contains(r##"{"detail":"must be an even number","pointer":"#/count"}"##)
+}
+
+@derive(rules.Rules)
+struct Line { @rules.Rules(max: 3) note: Option<str> }
+
+test "rules on fields answer 422 with every wrong one" {
+    checked(Order { title: " milk ", count: 1, lines: [Line { note: .None }] })?
+    match try checked(Order { title: " ", count: 0, lines: [Line { note: .None }, Line { note: .Some("long") }] }) {
+        .Ok(_) => { assert false },
+        .Err(e) => {
+            assert e.answer.status == 422
+            let body = match e.answer.body { .Text(json) => json, _ => "" }
+            assert body == r##"{"title":"Unprocessable Content","status":422,"errors":[{"detail":"must not be empty","pointer":"#/title"},{"detail":"must be 1 or more","pointer":"#/count"},{"detail":"must have at most 3 characters","pointer":"#/lines/1/note"}]}"##
+        },
+    }
 }
 
 test "a plan warns of SQL that can lose data" {
@@ -155,8 +184,8 @@ test "a plan warns of SQL that can lose data" {
 }
 
 test "all problems of an input are answered at once" {
-    assert (try checked(" milk ", 1)) is .Ok("milk")
-    match try checked("", 0) {
+    assert (try by_hand(" milk ", 1)) is .Ok("milk")
+    match try by_hand("", 0) {
         .Ok(_) => { assert false },
         .Err(e) => {
             assert e.answer.status == 422

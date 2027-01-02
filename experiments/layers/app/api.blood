@@ -1,8 +1,13 @@
 /// Requests and responses: what a caller sends and sees.
 namespace app
 
-@derive(std.Json)
-struct Order.Input { product: str, count: i64 }
+@derive(std.Json, rules.Rules)
+struct Order.Input {
+    @rules.Rules(min: 1, max: 50)
+    product: str,
+    @rules.Rules(min: 1, max: 100)
+    count: i64,
+}
 
 @derive(std.Json)
 struct Order.View { id: i64, product: str, count: i64, total: str }
@@ -13,8 +18,11 @@ fn Order.View.of(move order: Order) -> Order.View {
     Order.View { id: order.id, product: order.product, count: order.count, total: "${cents / 100}.${(cents % 100) / 10}${cents % 10}" }
 }
 
-@derive(Copy, std.Json)
-struct Delivery { count: i64 }
+@derive(Copy, std.Json, rules.Rules)
+struct Delivery {
+    @rules.Rules(min: 1, max: 1000)
+    count: i64,
+}
 
 @derive(http.Api)
 service Api {
@@ -27,6 +35,9 @@ service Api {
     @http.headers(auth: "Authorization")
     fn get(auth: Option<str>, id: i64) -> Order.View fails { boot.auth.Denied, std.NotFound, boot.data.Database }
 
+    @http.get(path: "/products/{name}")
+    fn product(name: str) -> Product fails { std.NotFound, boot.data.Database }
+
     @http.post(path: "/products/{name}/deliveries", status: 204)
     @http.headers(auth: "Authorization")
     @http.body(input)
@@ -36,11 +47,8 @@ service Api {
 layer Api.Live: Api needs { boot.auth.Auth, Orders } {
     fn place(auth: Option<str>, input: Order.Input) -> http.With<Order.View> fails { boot.auth.Denied, http.Answered, std.NotFound, boot.data.Database } {
         let user = boot.auth.user(auth)?
-        let problems = boot.data.Problems.new()
-        let product = problems.text("product", input.product, 50)
-        problems.check("count", input.count >= 1 && input.count <= 100, "must be from 1 to 100")
-        problems.done()?
-        let order = try { Orders.place(user, product, input.count)? } catch {
+        boot.data.checked(input)?
+        let order = try { Orders.place(user, input.product.trim(), input.count)? } catch {
             OutOfStock { left } => fail http.Answered { answer: http.problem(409u16, "only $left left") },
             error => fail error,
         }
@@ -53,12 +61,12 @@ layer Api.Live: Api needs { boot.auth.Auth, Orders } {
         Order.View.of(move Orders.get(user, id)?)
     }
 
+    fn product(name: str) -> Product fails { std.NotFound, boot.data.Database } { Orders.product(name)? }
+
     /// Only for users with the role `keeper`.
     fn deliver(auth: Option<str>, name: str, input: Delivery) fails { boot.auth.Denied, boot.auth.Forbidden, http.Answered, std.NotFound, boot.data.Database } {
         let _ = boot.auth.user_with_role(auth, "keeper")?
-        let problems = boot.data.Problems.new()
-        problems.check("count", input.count >= 1 && input.count <= 1000, "must be from 1 to 1000")
-        problems.done()?
+        boot.data.checked(input)?
         Orders.restock(name, input.count)?
     }
 }

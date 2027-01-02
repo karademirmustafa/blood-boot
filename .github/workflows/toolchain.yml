@@ -20,7 +20,9 @@ on:
       - version.txt
       - workspace.blood
       - package.lock
-      - tools/toolchain.*
+      - tools/toolchain.json
+      - tools/install-blood.sh
+      - tools/checks/**
   workflow_dispatch:
 concurrency:
   group: toolchain-${{ github.event_name }}-${{ github.ref }}
@@ -66,10 +68,13 @@ jobs:
         with:
           persist-credentials: false
       - run: clang --version && python3 --version
-      - run: python3 tools/toolchain.py --self-test
-      - run: python3 tools/toolchain.py install .blood-toolchain
-      - run: python3 tools/toolchain.py verify .blood-toolchain/blood | tee -a "$GITHUB_STEP_SUMMARY"
+      - run: sh tools/install-blood.sh .blood-toolchain
+      - name: Test the checks and build the probe twice
         shell: bash
+        run: |
+          cd tools/checks
+          for step in check lint test; do ../../.blood-toolchain/blood $step; done
+          ../../.blood-toolchain/blood run -- probe .blood-toolchain/blood | tee -a "$GITHUB_STEP_SUMMARY"
       - run: .blood-toolchain/blood check && .blood-toolchain/blood lint && .blood-toolchain/blood test
       - name: Test the command line tool
         run: |
@@ -107,7 +112,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - run: python3 tools/toolchain.py install .blood-toolchain
+      - run: sh tools/install-blood.sh .blood-toolchain
       - run: python3 experiments/addresses/run.py .blood-toolchain/blood
       - run: python3 experiments/layers/verify.py .blood-toolchain/blood
       - run: python3 tools/test_skill.py .blood-toolchain/blood
@@ -136,7 +141,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - run: python3 tools/toolchain.py install .blood-toolchain
+      - run: sh tools/install-blood.sh .blood-toolchain
       - name: Take the collector out of its image
         run: |
           docker create --name otelcol otel/opentelemetry-collector:0.167.0@sha256:5aa3a4501ec3748a48ec7bc1558ce8803d8250f3f859cd8fbc789f3f771dac83
@@ -155,7 +160,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - run: python3 tools/toolchain.py install .blood-toolchain
+      - run: sh tools/install-blood.sh .blood-toolchain
       - run: go install sigs.k8s.io/kind@v0.33.0
       - run: PATH="$(go env GOPATH)/bin:$PATH" python3 experiments/kubernetes/verify.py .blood-toolchain/blood
   postgres:
@@ -177,7 +182,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - run: python3 tools/toolchain.py install .blood-toolchain
+      - run: sh tools/install-blood.sh .blood-toolchain
       - run: python3 experiments/postgres/verify.py .blood-toolchain/blood
         env:
           DATABASE_URL: postgres://boot:local-test@127.0.0.1:5432/demo?sslmode=disable

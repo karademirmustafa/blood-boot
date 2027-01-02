@@ -10,6 +10,15 @@ Lock {
       caps: [.Clock, .Fs, .Random, .Stdio]
     }
     LockedDep {
+      name: "cache"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.30"
+      commit: "c28f09053cb2fdabfd3bd6ee6aa8222ad3614309"
+      hash: "blake3:33cbaf410f334e1c0f0d6351b72d44dbd1037444fc081b859003e2057199d2fd"
+      path: "pkg/cache"
+    }
+    LockedDep {
       name: "crypto"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
@@ -112,6 +121,14 @@ Lock {
       commit: "c28f09053cb2fdabfd3bd6ee6aa8222ad3614309"
       hash: "blake3:c7245df074b876eb7d4d7f72031e76a6a36de77af8a0882eea7843ad93dc048f"
       path: "pkg/ratelimit"
+    }
+    LockedDep {
+      name: "rules"
+      url: "https://github.com/karademirmustafa/blood-rules.git"
+      version: "0.1.0"
+      ref: "refs/heads/main"
+      commit: "39d6a00742fe9847b6b697a6a76c7670c34e0411"
+      hash: "blake3:e8b53ca6c043594ae37b40e9867a358782d02d7bb600134f87d9acb720effd9b"
     }
     LockedDep {
       name: "schedule"

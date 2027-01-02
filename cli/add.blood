@@ -16,8 +16,8 @@ namespace app
 @derive(@copy@sql.Row, std.Json)
 struct @Type@ { id: i64, @params@ }
 
-@derive(@copy@std.Json)
-struct @Type@.Input { @params@ }
+@derive(@copy@std.Json@rules@)
+struct @Type@.Input {@input_type@}
 @row_type@
 @derive(http.Api)
 service @Service@ {
@@ -376,30 +376,28 @@ fn type_of(f: Field) -> str { match f.kind { .Text => "str", .Bool => "bool", _ 
 
 fn param(f: Field) -> str { "${f.name}: ${if f.optional { "Option<${type_of(f)}>" } else { type_of(f) }}" }
 
-/// Text is cleaned into a variable first, the rest goes straight into the statement.
+/// Text is trimmed into a variable first, the rest goes straight into the statement.
 fn value(f: Field) -> str { if f.kind == .Text { "$$${f.name}" } else { "$${input.${f.name}}" } }
 
-fn clean(f: Field) -> str {
-    let (name, most) = (f.name.clone(), "${f.high ?? 200}")
-    if f.kind == .Text {
-        if !f.optional { return "        let $name = problems.text(\"$name\", input.$name, $most)\n" }
-        return "        let $name: Option<str> = match input.$name { .Some(given) => .Some(problems.text(\"$name\", given, $most)), .None => .None }\n"
-    }
-    if f.low is .None && f.high is .None { return "" }
-    let given = if f.optional { "given" } else { "input.$name" }
-    let (fine, rule) = match (f.low, f.high) {
-        (.Some(low), .Some(high)) => ("$given >= $low && $given <= $high", "must be from $low to $high")
-        (.Some(low), .None) => ("$given >= $low", "must be at least $low")
-        (_, high) => ("$given <= ${high ?? 0}", "must be at most ${high ?? 0}")
-    }
-    let check = "problems.check(\"$name\", $fine, \"$rule\")"
-    if f.optional { "        if input.$name is .Some(given) { $check }\n" } else { "        $check\n" }
+/// What `@rules.Rules` says about a field, or nothing.
+fn rule(f: Field) -> str {
+    let (least, most): (Option<i64>, Option<i64>) = if f.kind == .Text { (.Some(1), .Some(f.high ?? 200)) } else { (f.low, f.high) }
+    let limits: Vec<str> = []
+    if least is .Some(low) { limits.push("min: $low") }
+    if most is .Some(high) { limits.push("max: $high") }
+    std.text.join(limits, ", ")
+}
+
+fn ruled(fields: Vec<Field>) -> bool { fields.any(|f| !rule(f).is_empty()) }
+
+fn input_type(fields: Vec<Field>) -> str {
+    if !ruled(fields) { return " ${list(fields, ", ", param)} " }
+    "\n${list(fields, "", |f| "${if rule(f).is_empty() { "" } else { "    @rules.Rules(${rule(f)})\n" }}    ${param(f)},\n")}"
 }
 
 fn cleaned(fields: Vec<Field>) -> str {
-    let lines = list(fields, "", clean)
-    if lines.is_empty() { return "" }
-    "        let problems = boot.data.Problems.new()\n$lines        problems.done()?\n"
+    if !ruled(fields) { return "" }
+    "        boot.data.checked(input)?\n${list(fields, "", |f| if f.kind != .Text { "" } else if f.optional { "        let ${f.name}: Option<str> = match input.${f.name} { .Some(given) => .Some(given.trim()), .None => .None }\n" } else { "        let ${f.name} = input.${f.name}.trim()\n" })}"
 }
 
 fn blank_test(table: str, fields: Vec<Field>) -> str {
@@ -523,6 +521,7 @@ fn add(kind: str, table_name: str, field_args: Vec<str>, writers: Option<str>) n
     let linked = links.len() > 0
     let chosen = fields.any(|f| f.filter || f.sort)
     if chosen && !files.any(|f| f.path == "app/package.blood" && f.text.contains("\"boot.query\"")) { fail Refused { reason: "Add boot.query to app/package.blood first, like boot.data but with the path packages/query and caps: [.Clock]. Then run blood pkg update" } }
+    if ruled(fields) && !files.any(|f| f.path == "app/package.blood" && f.text.contains("\"rules\"")) { fail Refused { reason: r#"Add this line to the deps in app/package.blood first, then run blood pkg update: Dep { name: "rules", source: .Git { url: "https://github.com/karademirmustafa/blood-rules.git", branch: "main" } }"# } }
     let filters = [f.clone() for f in fields if f.filter || chosen && f.kind == .Link]
     let sorted = [f.clone() for f in fields if f.sort]
     let postgres = files.any(|f| f.path == "app/main.blood" && f.text.contains("sql.pg."))
@@ -574,6 +573,8 @@ fn add(kind: str, table_name: str, field_args: Vec<str>, writers: Option<str>) n
         ("changes", list(fields, ", ", |f| "${f.name} = ${value(f)}")),
         ("definitions", list(fields, ", ", column)),
         ("clean", cleaned(fields)),
+        ("rules", if ruled(fields) { ", rules.Rules" } else { "" }),
+        ("input_type", input_type(fields)),
         ("input", list(fields, ",", |f| sample(f, " x ", "1"))),
         ("output", list(fields, ",", |f| sample(f, "x", "1"))),
         ("blank_test", blank_test(table, fields)),

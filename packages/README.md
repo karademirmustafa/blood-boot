@@ -1,6 +1,6 @@
 # Modules
 
-Each folder is its own Blood package that depends only on official ones. Use one, or all of them.
+Each folder is its own Blood package. They depend only on official ones, and `boot.data` and `boot.describe` also on [blood-rules](https://github.com/karademirmustafa/blood-rules). Use one, or all of them.
 
 | Module | What it gives you |
 |---|---|
@@ -9,8 +9,9 @@ Each folder is its own Blood package that depends only on official ones. Use one
 | [`boot.describe`](describe/describe.blood) | `json` prints the routes, inputs, types and declared errors of an API, so an agent can learn it without reading the source. `openapi` writes the same as an [OpenAPI](https://spec.openapis.org/oas/v3.1.0.html) 3.1 document with the fields of every type ([example](../experiments/openapi/README.md)). |
 | [`boot.metrics`](metrics/metrics.blood) | `Measured` counts and times requests by method, route and status. `Page` shows the numbers at `/metrics` in the format of [Prometheus](https://prometheus.io/docs/instrumenting/exposition_formats/). |
 | [`boot.otel`](otel/otel.blood) | `Recorded` and `sending` pass requests, calls, log lines and the numbers of `boot.metrics` to an [OpenTelemetry](https://opentelemetry.io/) collector over OTLP ([example](../experiments/telemetry/README.md)). |
-| [`boot.data`](data/data.blood) | `stored` and `found` turn database results into 404, 409, 500 or 503, and log a row that does not fit its type. `Logged` writes failed SQL to the log, without its parameters. `migrate` is `sql.migrate` for several processes at once: one works and the others wait. `pending` and `plan` show what it would do, and `migrated` refuses to go on without it. `text` trims and limits input. `Problems` collects every wrong field and answers 422 with the list, as in [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457.html#section-3). |
+| [`boot.data`](data/data.blood) | `stored` and `found` turn database results into 404, 409, 500 or 503, and log a row that does not fit its type. `Logged` writes failed SQL to the log, without its parameters. `migrate` is `sql.migrate` for several processes at once: one works and the others wait. `pending` and `plan` show what it would do, and `migrated` refuses to go on without it. `text` trims and limits input. `checked` reads the rules on the fields of a type, written with [blood-rules](https://github.com/karademirmustafa/blood-rules), and answers 422 with every wrong field, as in [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457.html#section-3). `Problems` does the same for rules that a field cannot carry. |
 | [`boot.query`](query/query.blood) | Conditions for SQL whose value must have the type of the column: `eq`, `gt`, `one_of`, `same` for joins, `set` and others. `page` lets a request choose the order of a list and continue after a row. `has_columns` checks in a test that the database has the columns of a struct ([example](../experiments/queries/README.md)). |
+| [`boot.cache`](cache/cache.blood) | `cached` keeps the result of a query for a while and runs it once for all threads that ask, `forget` drops it after a write. `Memory` has a limit in bytes and in seconds, and counts hits and misses for `boot.metrics` ([example](../docs/guide/layers.md#caching)). |
 | [`boot.jobs`](jobs/jobs.blood) | `run_due` runs scheduled work in one of several instances and starts over when that one dies. Needs PostgreSQL ([example](../experiments/scheduled-jobs/README.md)). |
 
 Layers wrap from left to right, so the health check stays open, browsers can ask for permission, and everything else needs a token:
@@ -23,7 +24,7 @@ provide { boot.auth.Tokens(tokens), Api.Live, Api.Http.App, boot.auth.Guard, boo
 
 `serve` handles one request at a time. With a database that waits on the network, use `serve_threads`, as the [PostgreSQL example](../experiments/postgres/app/main.blood) does.
 
-`boot.describe.json` lists the errors that an operation declares. Invalid input, `http.Answered` (used by `Problems`) and layers such as a login can add others. Names have no namespace. A query struct appears as one optional input with the parameter's name, but a request sends the struct's fields.
+`boot.describe.json` lists the errors that an operation declares. Invalid input, `http.Answered` (used by `checked` and `Problems`) and layers such as a login can add others. Names have no namespace. A query struct appears as one optional input with the parameter's name, but a request sends the struct's fields.
 
 The compiler knows where the code is, so the JSON does not repeat it. `blood map app --outline --json` lists the file of every definition in the package `app`, and `blood show app.Api --json` prints the source of one. Neither gives line numbers. Types from other packages, such as `boot.data.Database`, are listed under their own package.
 

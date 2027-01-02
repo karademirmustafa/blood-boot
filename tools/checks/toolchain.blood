@@ -1,0 +1,142 @@
+/// The compiler that tools/toolchain.json pins: whether everything uses it, whether it builds the same file twice, and how to move to another one.
+namespace boot.checks
+
+const PIN: str = "tools/toolchain.json"
+const HOSTS: [str; 3] = ["linux-x86_64", "linux-arm64", "macos-arm64"]
+const UPSTREAM: str = "https://github.com/anomalyco/blood"
+/// The modules and the probe must name it.
+const NAMED: [str; 2] = ["workspace.blood", "experiments/toolchain/package.blood"]
+/// Moskito's example keeps its own version.
+const OWN_VERSION: str = "experiments/addresses/moskito/"
+
+fn pin_problems(root: str, files: Vec<str>) -> Vec<str> needs { std.sys.Fs } fails { Refused, std.sys.IoError, std.Malformed } {
+    let pin = read_json(std.path.join(root, PIN))?
+    let version = text_at(pin, "version") ?? ""
+    let problems: Vec<str> = []
+    for file in files {
+        if file.starts_with(OWN_VERSION) { continue }
+        let text = std.sys.Fs.read_text(std.path.join(root, file))?
+        if NAMED.any({ name => name == file }) && !text.contains("toolchain: \"") { problems.push("$file must need the compiler of $PIN") }
+        // Not every package names a version. cli/templates.blood names it once for each template.
+        if text.split("toolchain: \"").len() != text.split("toolchain: \"$version\"").len() { problems.push("$file needs another compiler than $PIN") }
+    }
+    if !(text_at(pin, "source") ?? "").ends_with("/v$version/") { problems.push("$PIN: source and version differ") }
+    if !is_hex(text_at(pin, "tag_commit") ?? "", 40) { problems.push("$PIN: tag_commit is no commit") }
+    for host in HOSTS {
+        if !is_hex(text_at(member(pin, ["sha256"]), host) ?? "", 64) { problems.push("$PIN: no digest for $host") }
+    }
+    problems
+}
+
+/// Runs a program to its end and returns what it wrote. `own` adds to our variables.
+fn output(folder: str, program: str, args: Vec<str>, own: Vec<(str, str)> = []) -> str needs { std.sys.Env, std.sys.Process } fails { Refused, std.sys.IoError } {
+    let command = std.sys.command(program)
+    command.args = args.clone()
+    command.cwd = folder.clone()
+    let all = ["$key=$value" for (key, value) in std.sys.Env.vars() if !own.any({ mine => mine.0 == key })]
+    for (key, value) in own { all.push("$key=$value") }
+    command.env = .Some(all)
+    command.stdout = .Capture
+    command.stderr = .Capture
+    command.timeout_ns = 300_000_000_000
+    let done = std.sys.Process.run(command) catch { std.sys.Nonzero { output } => fail Refused { reason: "$program ${std.text.join(args, " ")} failed\n${output.stdout}${output.stderr}" }, _ => ?, }
+    done.stdout
+}
+
+/// Builds the probe twice from copies with caches of their own, so that the second build cannot reuse the first.
+fn probe(root: str, compiler: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Refused, std.sys.IoError, std.Malformed } {
+    let blood = std.path.resolve(compiler)?
+    let version = output(root, blood, ["--version"])?.trim()
+    let pinned = text_at(read_json(std.path.join(root, PIN))?, "version") ?? ""
+    if !version.starts_with("blood $pinned ") { fail Refused { reason: "Expected Blood $pinned, found $version" } }
+    let folder = std.path.join(std.sys.temp_dir(), "boot-probe-${std.sys.Process.pid()}")
+    defer { std.sys.Fs.remove_tree(folder) ?? () }
+    let digests: Vec<str> = []
+    for name in ["first", "second"] {
+        let work = "$folder/$name"
+        std.sys.Fs.make_dir_all(work)?
+        for file in ["main.blood", "package.blood"] { std.sys.Fs.write("$work/$file", std.sys.Fs.read(std.path.join(root, "experiments/toolchain/$file"))?)? }
+        let own: Vec<(str, str)> = [("BLOOD_CACHE_DIR", "$work-cache"), ("BLOOD_TOOLCHAIN_AUTO", "0"), ("BLOOD_CPU", "generic")]
+        let tested = output(work, blood, ["test"], own)?
+        if !tested.contains("passed=1 failed=0 skipped=0") { fail Refused { reason: "The probe test did not run exactly once:\n$tested" } }
+        let _ = output(work, blood, ["build", "-o", "$work/probe"], own)?
+        if output(work, "$work/probe", [])? != "blood boot toolchain ok\n" { fail Refused { reason: "Unexpected probe output" } }
+        digests.push(std.enc.hex_str(std.crypto.sha256(std.sys.Fs.read("$work/probe")?.view_of())))
+    }
+    if digests[0] != digests[1] { fail Refused { reason: "Builds differ: ${std.text.join(digests, " ")}" } }
+    say("$version built the probe twice with the same result, sha256 ${digests[0]}")
+}
+
+/// Turns the output of `git ls-remote` and SHA256SUMS.txt into a pin.
+fn read_release(version: str, tags: str, sums: str) -> str fails { Refused } {
+    let (commit, tag) = ("", "refs/tags/v$version")
+    for line in tags.split("\n") {
+        let words = line.split("\t")
+        // An annotated tag is followed by the commit it points to.
+        if words.len() == 2 && is_hex(words[0], 40) && (words[1] == "$tag^{}" || words[1] == tag && commit.is_empty()) { commit = words[0].clone() }
+    }
+    if commit.is_empty() { fail Refused { reason: "Release $version is incomplete: no tag" } }
+    let digests: Vec<str> = []
+    for host in HOSTS {
+        let file = "blood-$version-$host.tar.gz"
+        let found = [line.split("  ")[0].clone() for line in sums.split("\n") if line.ends_with("  $file") && is_hex(line.split("  ")[0], 64)]
+        digests.push("    \"$host\": \"${found.get(0) ?? fail Refused { reason: "Release $version is incomplete: $file" }}\"")
+    }
+    "{\n  \"version\": \"$version\",\n  \"tag_commit\": \"$commit\",\n  \"source\": \"$UPSTREAM/releases/download/v$version/\",\n  \"sha256\": {\n${std.text.join(digests, ",\n")}\n  }\n}\n"
+}
+
+/// Installs `version` into `folder`, then moves every project from the pinned version to it.
+fn move_to(root: str, version: str, folder: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Refused, std.sys.IoError, std.Malformed } {
+    if version.split(".").len() != 3 || !std.bytes.of_str(version).all({ b => std.text.is_ascii_digit(b) || b == 46 }) { fail Refused { reason: "Use a version such as 0.0.30" } }
+    let target = std.path.join(root, folder)
+    if std.sys.Fs.exists(target)? { fail Refused { reason: "$folder exists already. Choose a new directory." } }
+    if !output(root, "git", ["status", "--porcelain"])?.is_empty() { fail Refused { reason: "Commit or stash your changes first, so that you can undo this." } }
+    let pin = std.path.join(root, PIN)
+    let before = std.sys.Fs.read_text(pin)?
+    let old = text_at(read_json(pin)?, "version") ?? ""
+    if old == version { fail Refused { reason: "Blood $version is pinned already" } }
+    let tags = output(root, "git", ["ls-remote", UPSTREAM, "refs/tags/v$version*"])?
+    let sums = output(root, "curl", ["-fsSL", "$UPSTREAM/releases/download/v$version/SHA256SUMS.txt"])?
+    std.sys.write_text(pin, read_release(version, tags, sums)?)?
+    try { let _ = output(root, "sh", ["tools/install-blood.sh", folder.clone()])? } catch {
+        e => {
+            std.sys.write_text(pin, before)?
+            fail e
+        }
+    }
+    let blood = std.path.resolve(std.path.join(target, "blood"))?
+    let projects: Vec<str> = []
+    for file in tracked(root, "*.blood")? {
+        if file.starts_with(OWN_VERSION) { continue }
+        let path = std.path.join(root, file)
+        let text = std.sys.Fs.read_text(path)?
+        if !text.contains("toolchain: \"$old\"") { continue }
+        std.sys.write_text(path, text.replace("toolchain: \"$old\"", "toolchain: \"$version\""))?
+        let project = std.path.parent(file) ?? ""
+        if std.sys.Fs.exists(std.path.join(root, std.path.join(project, "package.lock")))? { projects.push(project) }
+    }
+    // The files as they are now, in a commit that no branch has.
+    let commit = output(root, "git", ["stash", "create"])?.trim()
+    let change = Change { root: root.clone(), commit, blood }
+    for project in projects { update_lock(change, project)? }
+}
+
+struct Change { root: str, commit: str, blood: str }
+
+/// In a copy, because the projects look for the modules of this repository in a folder `packages` of their own.
+fn update_lock(change: Change, project: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Refused, std.sys.IoError, std.Malformed } {
+    let work = std.path.join(std.sys.temp_dir(), "boot-pin-${std.sys.Process.pid()}")
+    defer { std.sys.Fs.remove_tree(work) ?? () }
+    std.sys.Fs.make_dir_all(work)?
+    let _ = output(change.root, "sh", ["-c", "git archive \"$$2\" packages | tar -x -C \"$$1\" && git archive \"$$2:$$3\" | tar -x -C \"$$1\"", "sh", work.clone(), change.commit.clone(), project.clone()])?
+    // Some projects have a module beside their own packages instead.
+    let workspace = "$work/workspace.blood"
+    let members = if std.sys.Fs.exists(workspace)? { std.sys.Fs.read_text(workspace)?.split("\n").filter { line => line.contains("members:") } } else { [] }
+    for module in std.sys.Fs.list("$work/packages")? {
+        if members.any({ line => line.contains("\"${module.name}\"") }) && !std.sys.Fs.exists("$work/${module.name}")? { let _ = output(work, "cp", ["-R", "packages/${module.name}", module.name.clone()])? }
+    }
+    let _ = output(work, change.blood, ["pkg", "update"], [("BLOOD_TOOLCHAIN_AUTO", "0")])?
+    let lock = std.path.join(project, "package.lock")
+    std.sys.Fs.write(std.path.join(change.root, lock), std.sys.Fs.read(std.path.join(work, "package.lock"))?)?
+    say("updated $lock")
+}
