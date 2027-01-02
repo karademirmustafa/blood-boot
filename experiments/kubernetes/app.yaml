@@ -1,0 +1,46 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: my-api
+spec:
+  replicas: 2
+  selector: { matchLabels: { app: my-api } }
+  # A new pod must be ready before an old one goes, so a version that does not start changes nothing.
+  strategy: { rollingUpdate: { maxUnavailable: 0, maxSurge: 1 } }
+  template:
+    metadata: { labels: { app: my-api } }
+    spec:
+      automountServiceAccountToken: false
+      # The wait of preStop, plus the time of the slowest handler.
+      terminationGracePeriodSeconds: 40
+      securityContext: { runAsNonRoot: true, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: my-api
+          image: my-api:1
+          envFrom: [{ secretRef: { name: my-api } }]
+          ports: [{ containerPort: 8080 }]
+          # Nodes still send requests for a moment after the pod was told to stop. Must also be longer than the
+          # slowest upload or download, because the server cuts those off 5 seconds after its own stop.
+          lifecycle: { preStop: { sleep: { seconds: 10 } } }
+          readinessProbe: { httpGet: { path: /healthz, port: 8080 }, periodSeconds: 2, timeoutSeconds: 2 }
+          # Patient, because threads that wait for a slow database do not answer, and a restart would not help.
+          livenessProbe: { httpGet: { path: /healthz, port: 8080 }, periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 6 }
+          resources: { requests: { cpu: 100m, memory: 64Mi }, limits: { memory: 256Mi } }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+---
+# When nodes are emptied for maintenance, one pod stays until the other runs elsewhere.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: my-api
+spec:
+  minAvailable: 1
+  selector: { matchLabels: { app: my-api } }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: my-api
+spec:
+  selector: { app: my-api }
+  ports: [{ port: 80, targetPort: 8080 }]

@@ -20,7 +20,7 @@ Several copies of one app serve the same data, and a failed transfer leaves no t
 
 Without the first two steps a stop loses requests. We measured that separately with ten stops, each under 16 clients that open a connection per request: 16,574 requests succeeded, and 143 connections were accepted by the system and then reset. After each stop, every client was also refused once. A client that keeps its connection open can find it closed.
 
-In Kubernetes, a [`preStop` sleep](https://kubernetes.io/docs/concepts/containers/container-lifecycle-hooks/) can provide the wait. It counts towards the termination grace period, so raise that too. We have not tested Kubernetes itself.
+In Kubernetes, a [`preStop` sleep](https://kubernetes.io/docs/concepts/containers/container-lifecycle-hooks/) can provide the wait. It counts towards the termination grace period, so raise that too. [Another experiment](../kubernetes/README.md) tests it.
 
 ## Threads
 
@@ -65,4 +65,4 @@ python3 experiments/postgres/verify.py .blood-toolchain/blood
 - A connection lost during commit returns 503 although the transfer may be saved, so a retry can repeat it.
 - The app has no login. Keep it on a private address.
 - Run `migrate` once per release and not from every instance. Each migration is saved completely or not at all, also if the process is killed. If several start at once, one succeeds and the others can stop with exit code 1. Running `migrate` again is then safe. This is what we saw with one pending migration. Blood itself only promises it for one process at a time.
-- We did not test a database restart.
+- We did not test a database restart with this app, only with the [template](../kubernetes/README.md).
