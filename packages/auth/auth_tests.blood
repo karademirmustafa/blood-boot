@@ -161,3 +161,81 @@ test "a role setting with a mistake is refused" {
         assert read is .None
     }
 }
+
+/// Answers with the address of the caller.
+layer Echo(proxies: u64): http.App {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { b.add(.Get, "/", 0)? }
+    fn handle(mut req: http.Request) -> http.Response { http.Response.ok(match address(req, proxies) { .Some(ip) => ip.text(), .None => "" }) }
+}
+
+fn seen(headers: str, proxies: u64) -> str {
+    provide { Echo(proxies) } { match http.call(.Get, "/", headers).body { .Text(ip) => ip.clone(), _ => "" } }
+}
+
+test "only what the own proxies wrote names the address" {
+    let forged = "X-Forwarded-For: 1.1.1.1, 2.2.2.2\r\n"
+    assert seen(forged, 0) == "" && seen(forged, 1) == "2.2.2.2" && seen(forged, 2) == "1.1.1.1"
+    // It did not pass three proxies.
+    assert seen(forged, 3) == "" && seen("", 1) == ""
+    // A proxy can add a header of its own.
+    assert seen("${forged}x-forwarded-for: 3.3.3.3\r\n", 1) == "3.3.3.3"
+    assert seen("${forged}X-Forwarded-For: 3.3.3.3\r\n", 2) == "2.2.2.2"
+    for (entry, ip) in [("203.0.113.7:4711", "203.0.113.7"), ("2001:db8::1", "2001:db8::1"), ("[2001:db8::1]:4711", "2001:db8::1"), ("[2001:db8::1]", "2001:db8::1"), ("::ffff:1.1.1.1", "1.1.1.1"), ("[::ffff:1.1.1.1]:80", "1.1.1.1"), ("unknown", ""), ("", ""), ("[", ""), ("1.1.1.1, ", "")] {
+        assert seen("X-Forwarded-For: $entry\r\n", 1) == ip
+    }
+}
+
+test "callers without a token are limited by address" {
+    let (one, two, v6) = ("X-Forwarded-For: 9.9.9.9, 1.1.1.1\r\n", "X-Forwarded-For: 9.9.9.9, 2.2.2.2\r\n", "X-Forwarded-For: 2001:db8:1:2::")
+    let limits = Limits.new(6, 2)?
+    defer limits.close()
+    provide { std.sys.Clock.Test, Open, Tokens(std.Redacted.new("ada=one")), Guard, LimitedByAddress(limits, 1) } {
+        // A guessed token counts as well.
+        assert send(one) == (401, .None) && send("${one}Authorization: Bearer wrong\r\n") == (401, .None)
+        assert send(one) == (429, .Some("10"))
+        assert send(two) == (401, .None)
+        for _ in 0..3 { assert send("${one}Authorization: Bearer one\r\n") == (200, .None) }
+        assert send("X-Forwarded-For: ::ffff:1.1.1.1\r\n") == (429, .Some("10"))
+        // The same network, and then another one.
+        assert send("${v6}1\r\n") == (401, .None) && send("${v6}2\r\n") == (401, .None) && send("${v6}3\r\n") == (429, .Some("10"))
+        assert send("X-Forwarded-For: 2001:db8:1:3::1\r\n") == (401, .None)
+        for _ in 0..2 { assert send("") == (401, .None) }
+        assert send("X-Forwarded-For: nonsense\r\n") == (429, .Some("10"))
+    }
+}
+
+test "when too many are counted, new ones share a limit" {
+    let limits = Limits.sized(6, 2, 2)?
+    defer limits.close()
+    provide { std.sys.Clock.Test, Open, Tokens(std.Redacted.new("ada=one,bob=two,cy=three,dan=four")), Limited(limits), Guard } {
+        let (ada, bob, cy, dan) = ("Authorization: Bearer one\r\n", "Authorization: Bearer two\r\n", "Authorization: Bearer three\r\n", "Authorization: Bearer four\r\n")
+        std.sys.Clock.Test.advance(std.time.seconds(1))
+        assert send(ada) == (200, .None) && send(bob) == (200, .None)
+        assert send(cy) == (200, .None) && send(dan) == (200, .None) && send(cy) == (429, .Some("10"))
+        // Those before them keep their own.
+        assert send(ada) == (200, .None) && send(ada) == (429, .Some("10"))
+        // Later, there is room again.
+        std.sys.Clock.Test.advance(std.time.seconds(20))
+        for _ in 0..2 { assert send(cy) == (200, .None) && send(dan) == (200, .None) }
+    }
+}
+
+/// Each `?` stands for a byte that is no text.
+priv fn found(text: str, proxies: u64) -> str {
+    let lines = std.bytes.of_str(text)
+    for i in 0..lines.len() { if lines[i] == '?' { lines[i] = 0xff } }
+    match forwarded(lines.view_of(), proxies) { .Some(ip) => ip.text(), .None => "none" }
+}
+
+test "bytes that are no text do not hide the address" {
+    let cases: Vec<(str, u64, str)> = [
+        ("X: ?\r\nX-Forwarded-For: 1.1.1.1\r\nY: ?\r\n", 1, "1.1.1.1"),
+        ("X-Forwarded-For: ?, 1.1.1.1\r\n", 1, "1.1.1.1"),
+        ("X-Forwarded-For: ?\r\nX-Forwarded-For: 1.1.1.1,2.2.2.2\r\n", 2, "1.1.1.1"),
+        ("X-Forwarded-For:,?,1.1.1.1,\r\n", 2, "1.1.1.1"),
+        ("X-Forwarded-For: 1.1.1.1, ?\r\n", 1, "none"),
+        ("X-Forwarded-For:", 1, "none"),
+        ("X-Forwarded-For: 1.1.1.1", 2, "none"),
+    ]
+    for (text, proxies, address) in cases { assert found(text, proxies) == address }
+}
