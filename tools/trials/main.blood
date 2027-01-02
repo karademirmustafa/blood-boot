@@ -31,7 +31,8 @@ fn run(name: str) -> str needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys
         match name {
             "sqlite" => try_template(folder, false)?,
             "postgres" => try_template(folder, true)?,
-            _ => fail Refused { reason: "Name a trial: sqlite or postgres" },
+            "guide" => try_guide(folder)?,
+            _ => fail Refused { reason: "Name a trial: sqlite, postgres or guide" },
         }
         if std.tasks.scope_cancelled() { "Interrupted" } else { "" }
     } catch {

@@ -219,6 +219,7 @@ fn Server.ready(s: Server, status: u64) -> u64 needs { std.sys.Clock, std.sys.Ne
     while true {
         let seen = s.get("/readyz", "")
         if seen == status { break }
+        not_interrupted()?
         expect("/readyz always answers", seen != 0)?
         expect("/readyz answers $status within 15 seconds", waited.elapsed_ms() < 15_000)?
         pause(20)?

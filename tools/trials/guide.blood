@@ -1,0 +1,157 @@
+/// Follows docs/guide/first-api.md like a reader: runs its commands, makes its edits and compares its output. Needs port 8080.
+namespace boot.trials
+
+const GUIDE: str = "docs/guide/first-api.md"
+const SERVE: str = "API_TOKENS=ada=secret ./server"
+
+/// The folder in which the reader types, and the settings of their shell.
+struct Reader { place: str, own: Vec<(str, str)> }
+
+/// What a command prints, in the order in which a reader sees it.
+fn Reader.types(r: Reader, command: str) -> (i32, str) needs { std.sys.Env, std.sys.Process } fails { Refused } {
+    let done = output(r.place, "bash", ["-c", "{ $command\n} 2>&1"], r.own, 300)?
+    (code_of(done), done.stdout)
+}
+
+fn Reader.must(r: Reader, command: str) -> str needs { std.sys.Env, std.sys.Process, std.sys.Stdio } fails { Refused } {
+    say("$$ $command")
+    let (code, text) = r.types(command)?
+    expect("the guide's command works:\n$command\n$text", code == 0)?
+    text
+}
+
+/// Installs the program of this checkout in place of the released one.
+fn Reader.install(r: Reader, block: str, release: str, compiler: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Refused, std.sys.IoError, std.Malformed } {
+    for copy in ["CHANGELOG.md", "skills/blood-boot/SKILL.md"] {
+        expect("$copy installs in the same way as the guide", trimmed(std.sys.Fs.read_text("$ROOT/$copy")?).contains(trimmed(block)))?
+    }
+    let _ = must(ROOT, "sh", ["tools/release.sh", std.path.parent(compiler) ?? "."])?
+    let built = std.path.resolve("$ROOT/dist")?
+    let _ = must(built, "sh", ["-c", "shasum -a 256 boot-*.tar.gz > SHA256SUMS"])?
+    let _ = r.must(block.replace(release, "file://$built"))?
+}
+
+/// The same text at any depth.
+fn trimmed(text: str) -> str { std.text.join([line.trim() for line in text.split("\n")], "\n").trim() }
+
+/// Each command starts with $ and shows its output below.
+fn Reader.compares(r: Reader, block: str) needs { std.sys.Env, std.sys.Process, std.sys.Stdio } fails { Refused } {
+    let parts = "\n$block".split("\n$$ ")
+    expect("a console block starts with a command:\n$block", parts.len() > 1 && parts[0].is_empty())?
+    for part in parts[1..] {
+        let shown = part.splitn("\n", 2)
+        say("$$ ${shown[0]}")
+        let (code, text) = r.types(shown[0].replace("curl ", "curl -sS "))?
+        let wanted = (shown.get(1) ?? "").trim()
+        expect("the guide shows what `${shown[0]}` prints:\n$wanted\nIt printed this and ended with $code:\n$text", text.trim() == wanted && code == (if wanted.contains("error:") { 1 } else { 0 }))?
+    }
+}
+
+/// Puts the lines of `block` above or below the one line that `is_place` names.
+fn insert(path: str, block: str, below: bool, is_place: str -> bool) needs { std.sys.Fs } fails { Refused, std.sys.IoError, std.Malformed } {
+    let (lines, found): (Vec<str>, u64) = ([], 0)
+    for line in std.sys.Fs.read_text(path)?.split("\n") {
+        let here = is_place(line)
+        if here { found += 1 }
+        if here && !below { lines.push(block.trim_end()) }
+        lines.push(line.clone())
+        if here && below { lines.push(block.trim_end()) }
+    }
+    expect("$path has the place of the edit once, not $found times", found == 1)?
+    std.sys.write_text(path, std.text.join(lines, "\n"))?
+}
+
+fn try_guide(folder: str) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { Refused, std.sys.IoError, std.Malformed } {
+    expect("port 8080 is free", !listens(8080))?
+    let version = std.sys.Fs.read_text("$ROOT/version.txt")?.trim()
+    let release = "https://github.com/karademirmustafa/blood-boot/releases/download/v$version"
+    publish("$folder/source")?
+    let _ = must("$folder/source", "git", ["tag", "v$version"])?
+    let compiler = std.path.resolve(std.sys.which("blood", .AllowScripts) ?? fail Refused { reason: "`blood` is not on the PATH" })?
+    let tools = "$folder/.blood/bin"
+    std.sys.Fs.make_dir_all(tools)?
+    std.sys.Fs.symlink(compiler, "$tools/blood")?
+    let cache = std.sys.Env.var_non_empty("BLOOD_CACHE_DIR") ?? "${std.sys.Env.var("HOME") ?? ""}/.cache/blood"
+    let r = Reader { place: folder.clone(), own: [("HOME", folder.clone()), ("TMPDIR", folder.clone()), ("PATH", "$tools:${std.sys.Env.var("PATH") ?? ""}"), ("BLOOD_CACHE_DIR", cache)] }
+
+    let parts = std.sys.Fs.read_text("$ROOT/$GUIDE")?.split("```")
+    expect("every code block of the guide ends", parts.len() % 2 == 1)?
+    let pinned = ((std.json.Value.parse(std.sys.Fs.read_text("$ROOT/tools/toolchain.json")?) ?? .Null).get("version") ?? .Null).as_str() ?? ""
+    // The trial uses the compiler on the PATH, so this block is compared instead of run.
+    expect("the guide installs Blood $pinned first", parts[1] == "sh\ncurl -fsSL https://blood-lang.org/install.sh | sh\nexport PATH=\"$$HOME/.blood/bin:$$PATH\"\nblood toolchain install $pinned\n")?
+    let (project, edits, serves, installed) = ("$folder/my-api", 0u64, false, false)
+    for i in 1..parts.len() / 2 {
+        let (kind, block) = (parts[2 * i + 1].split("\n")[0].clone(), (parts[2 * i + 1].splitn("\n", 2).get(1) ?? "").clone())
+        match kind {
+            // The page describes the places in words, so keep both in step.
+            "blood" => {
+                edits += 1
+                if edits == 1 {
+                    insert("$project/app/tasks_tests.blood", block, true, { line => line.ends_with("ada, \"{}\").status == 422") })?
+                    let (code, text) = r.types("blood test")?
+                    expect("the new test fails before the rule exists:\n$text", code != 0 && text.contains("failed=1"))?
+                } else { insert("$project/app/tasks.blood", block, false, { line => line == "    minutes: i64," })? }
+            }
+            "sh" => if block.contains("/releases/download/") {
+                expect("the guide installs the version of version.txt", block.contains(release))?
+                r.install(block, release, compiler)?
+                installed = true
+            } else {
+                for command in block.trim().split("\n") {
+                    if command == SERVE { serves = true } else if command.starts_with("cd ") { r.place = "${r.place}/${command[3..]}" } else {
+                        let _ = r.must(if command == "boot new my-api" { "$command --modules file://$folder/source" } else { command.clone() })?
+                    }
+                }
+            },
+            "console" => if block.contains("input.titel") {
+                let file = "$project/app/tasks.blood"
+                let right = std.sys.Fs.read_text(file)?
+                std.sys.write_text(file, std.text.join(right.splitn("input.title", 2), "input.titel"))?
+                r.compares(block)?
+                std.sys.write_text(file, right)?
+            } else if block.contains("http://127.0.0.1:8080") {
+                expect("the guide starts the server before it asks", serves)?
+                r.compares_served(block)?
+            } else { r.compares(block)? },
+            _ => fail Refused { reason: "A code block of the guide has the language `$kind`" },
+        }
+    }
+    expect("the guide installs `boot` and has two edits, not $edits", installed && edits == 2)?
+    r.place = project.clone()
+    r.short_loops(parts)?
+}
+
+/// Starts the server as the guide says, for the time of one block.
+fn Reader.compares_served(r: Reader, block: str) needs { std.sys.Clock, std.sys.Env, std.sys.Net, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { Refused, std.sys.IoError } {
+    let server = Server { child: start(r.place, "bash", ["-c", "exec env $SERVE"], r.own, .Inherit)?, port: 8080 }
+    defer { server.stop() }
+    let waited = std.time.Timer.start()
+    while server.get("/healthz", "") != 200 {
+        expect("the server of the guide starts", waited.elapsed_ms() < 10_000)?
+        pause(50)?
+    }
+    r.compares(block)?
+    server.ends()?
+}
+
+/// Each command in the table of short loops prints what it is there for.
+fn Reader.short_loops(r: Reader, parts: Vec<str>) needs { std.sys.Env, std.sys.Process, std.sys.Stdio } fails { Refused } {
+    let commands: Vec<str> = []
+    for line in std.text.join(parts, "\n").split("\n") {
+        let cells = line.split(" | ")
+        if line.starts_with("| ") && cells.len() == 3 && cells[1].starts_with("`blood ") { commands.push(cells[1][1..cells[1].len() - 1].clone()) }
+    }
+    let wanted = [
+        ("blood check", "ok: check", ""),
+        ("blood test -k \"work with tasks\"", "picked=1 ", "passed=1 "),
+        ("blood map app/tasks.blood --sig", "service app.Tasks", ""),
+        ("blood show --callers --all app.Tasks.migration", "app.migrations ", "(depth 1)"),
+        ("blood show --sig --docs boot.data.found", "pub fn boot.data.found", ""),
+        ("blood guide http", "# HTTP", ""),
+    ]
+    expect("the table of short loops has these six commands, not $commands", commands == [command.clone() for (command, _, _) in wanted])?
+    for (command, first, second) in wanted {
+        let text = r.must(command)?
+        expect("`$command` prints `$first` and `$second` in a line, not:\n$text", text.split("\n").any { line => line.contains(first) && line.contains(second) })?
+    }
+}

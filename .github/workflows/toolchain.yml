@@ -12,7 +12,6 @@ on:
       - tools/migrate_tests.blood
       - tools/release.sh
       - tools/project.py
-      - tools/test_guide.py
       - version.txt
       - workspace.blood
       - package.lock
@@ -33,7 +32,6 @@ on:
       - tools/migrate_tests.blood
       - tools/release.sh
       - tools/project.py
-      - tools/test_guide.py
       - version.txt
       - workspace.blood
       - package.lock
@@ -109,7 +107,7 @@ jobs:
       - run: python3 experiments/addresses/run.py .blood-toolchain/blood
       - run: python3 experiments/layers/verify.py .blood-toolchain/blood
       - run: PATH="$PWD/.blood-toolchain:$PATH" && cd tools/trials && blood run -- sqlite
-      - run: python3 tools/test_guide.py .blood-toolchain/blood
+      - run: PATH="$PWD/.blood-toolchain:$PATH" && cd tools/trials && blood run -- guide
   container:
     strategy:
       fail-fast: false
