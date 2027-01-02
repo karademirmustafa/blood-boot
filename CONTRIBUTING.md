@@ -52,10 +52,15 @@ python3 tools/test_cloud.py
 python3 tools/test_docs.py
 ```
 
-These take a few seconds and need no compiler. If you changed a module in `packages/`, install the pinned Blood compiler once and run the tests of the modules. It needs Clang 16 or newer (18 or newer on Linux arm64, Apple Clang 17 or newer on a Mac).
+These take a few seconds and need no compiler. For a change to the modules, the skill, the guide or an experiment, install the pinned Blood compiler once. Delete `.blood-toolchain` first if the pinned version changed. Blood needs Clang 16 or newer (18 or newer on Linux arm64, Apple Clang 17 or newer on a Mac).
 
 ```sh
 python3 tools/toolchain.py install .blood-toolchain
+```
+
+After a change in `packages/`, run the tests of the modules:
+
+```sh
 .blood-toolchain/blood check
 .blood-toolchain/blood lint
 .blood-toolchain/blood test
@@ -69,7 +74,7 @@ Then run the test that uses what you changed the way a user does:
 | The guide, the template or the generator | `python3 tools/test_guide.py .blood-toolchain/blood` (needs port 8080) |
 | An experiment | The command in its README |
 
-CI runs all of them, and the PostgreSQL tests too, so you do not need a database for a small change.
+CI runs these and the PostgreSQL tests, so you do not need a database for a small change. It does not run the measurements in `experiments/build-latency` or the comparison with Moskito.
 
 To compare the startup time of the Python tools, measure against a separate checkout of the baseline:
 
