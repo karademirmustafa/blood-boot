@@ -1,0 +1,118 @@
+/// The experiment in which people sign in with a browser. The trial plays both the browser and the provider.
+namespace boot.trials
+
+/// Trades a code for a token, once, and only for the app that proves that it asked.
+struct SignIn {
+    port: u16,
+    keys: str,
+    key: Key,
+    /// What the browser brought to the provider, which then gave it the code `one`.
+    question: std.sync.Mutex<Option<Vec<(str, str)>>>,
+}
+
+fn SignIn.listen(s: SignIn, listener: std.os.Fd) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Stdio } {
+    while !std.tasks.scope_cancelled() {
+        let client = std.sys.Net.accept(listener) catch { std.sys.IoError { .. } => continue }
+        defer { std.sys.Net.close_quiet(move client) }
+        let rx = std.bytes.Bytes.new()
+        let request = reply_of("")
+        loop {
+            if (std.sys.Net.recv(client, mut rx) ?? 0) == 0 { break }
+            let text = std.text.from_utf8_lossy(rx.view_of())
+            request = reply_of(text)
+            if text.contains("\r\n\r\n") && request.body.len() >= (request.header("Content-Length").parse_u64() ?? 0) { break }
+        }
+        let body = s.answer(request) ?? ""
+        let status = if body.is_empty() { "400 Bad Request" } else { "200 OK" }
+        std.sys.Net.send(client, std.bytes.of_str("HTTP/1.1 $status\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: ${body.len()}\r\n\r\n$body").view_of()) ?? ()
+    }
+}
+
+fn SignIn.answer(s: SignIn, request: Reply) -> Option<str> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let here = "http://127.0.0.1:${s.port}"
+    let path = request.head.split(" ").get(1) ?? ""
+    if path == "/keys" { return .Some("{\"keys\":[${s.keys}]}") }
+    if path != "/token" { return .Some("{\"issuer\":\"$here\",\"authorization_endpoint\":\"$here/auth\",\"token_endpoint\":\"$here/token\",\"jwks_uri\":\"$here/keys\"}") }
+    let form = fields_of(request.body)
+    let .Some(question) = s.question.with { mut held => std.mem.replace(mut held, .None) } else { return .None }
+    let proof = encoded(std.crypto.sha256(field(form, "code_verifier"))[..])
+    let secret = std.enc.base64_str(std.bytes.of_str("shop:s%2Fcret").view_of(), .Standard)
+    if field(form, "code") != "one" || proof != field(question, "code_challenge") || field(form, "redirect_uri") != field(question, "redirect_uri") || request.header("Authorization") != "Basic $secret" { return .None }
+    let more = ",\"nonce\":\"${field(question, "nonce")}\",\"realm_access\":{\"roles\":[\"admin\"]}"
+    let token = s.key.token(Claims { kid: "first", issuer: here, audience: "shop", more }) catch { Refused { .. } => return .None, std.sys.IoError { .. } => return .None }
+    .Some("{\"id_token\":\"$token\"}")
+}
+
+/// The fields of a form, or of the part of an address after the question mark.
+fn fields_of(text: str) -> Vec<(str, str)> {
+    let fields: Vec<(str, str)> = []
+    for part in text.split("&") {
+        let pair = part.splitn("=", 2)
+        fields.push((pair[0].clone(), plain(pair.get(1) ?? "")))
+    }
+    fields
+}
+
+fn plain(text: str) -> str {
+    let parts = text.replace("+", " ").split("%")
+    let bytes = std.bytes.of_str(parts[0])
+    for part in parts[1..] {
+        bytes.push(from_hex(part[0..2]).to_u8())
+        bytes.push_bytes(std.bytes.of_str(part[2..]).view_of())
+    }
+    std.text.from_utf8_lossy(bytes.view_of())
+}
+
+fn field(fields: Vec<(str, str)>, name: str) -> str {
+    for (key, value) in fields { if key == name { return value.clone() } }
+    ""
+}
+
+/// The first cookie that an answer sets, without its attributes.
+fn cookie(r: Reply) -> str { r.header("Set-Cookie").split(";")[0].clone() }
+
+/// A browser signs in, stays signed in after a restart, and signs out. Another one cannot use its way back.
+fn try_browser(folder: str, project: str, key: Key) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { Refused, std.sys.IoError, std.Malformed } {
+    let port = free_port()?
+    let provider = SignIn { port, keys: key.public()?, key: key.clone(), question: std.sync.Mutex.new<Option<Vec<(str, str)>>>(.None) }
+    defer { let _ = std.sync.Mutex.into_inner(move provider.question) }
+    let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(port), std.sys.ListenOptions {})?
+    defer { std.sys.Net.close_quiet(move listener) }
+    let settings: Vec<(str, str)> = [("OIDC_ISSUER", "http://127.0.0.1:$port"), ("OIDC_CLIENT", "shop"), ("OIDC_SECRET", "s/cret"), ("ADDRESS", "http://localhost:8080"), ("DATABASE_PATH", "$folder/sessions.db")]
+    scope {
+        let provides = fork { provider.listen(listener) }
+        defer { provides.cancel() }
+        let kept = ""
+        {
+            let server = serve(project, settings, .Null, 0, ["browser"])?
+            defer { server.stop() }
+            server.visits("without a cookie", "GET /me", 401, [])?
+            let sent = server.visits("to sign in", "GET /login?to=/admin", 303, [])?
+            let question = fields_of(sent.header("Location").splitn("?", 2)[1])
+            let back = "GET /login/callback?code=one&state=${field(question, "state")}"
+            provider.question.with { mut held => held = .Some(question.clone()) }
+            let _ = server.visits("back in another browser", back, 400, [])?
+            let answer = server.visits("back", back, 303, [("Cookie", cookie(sent))])?
+            expect("the way back leads to the page that was asked for, not ${answer.header("Location")}", answer.header("Location") == "/admin")?
+            let _ = server.visits("with the same code again", back, 400, [("Cookie", cookie(sent))])?
+            kept = cookie(answer)
+            let admin = server.visits("to an operation for admins", "GET /admin", 200, [("Cookie", kept.clone())])?
+            expect("the name of the user, not ${admin.body}", text_at(admin.json(), "name") == "ada")?
+            server.ends()?
+        }
+        let server = serve(project, settings, .Null, 0, ["browser"])?
+        defer { server.stop() }
+        let _ = server.visits("after a restart", "GET /me", 200, [("Cookie", kept.clone())])?
+        let foreign = server.visits("to sign out from a foreign page", "POST /logout", 403, [("Sec-Fetch-Site", "cross-site")])?
+        expect("a refused sign-out sets no cookie and leads nowhere", foreign.header("Set-Cookie").is_empty() && foreign.header("Location").is_empty())?
+        let _ = server.visits("to sign out", "POST /logout", 303, [("Cookie", kept.clone()), ("Sec-Fetch-Site", "same-origin")])?
+        let _ = server.visits("after signing out", "GET /me", 401, [("Cookie", kept.clone())])?
+        server.ends()?
+    }
+}
+
+fn Server.visits(s: Server, what: str, line: str, status: u64, fields: Vec<(str, str)>) -> Reply needs { std.sys.Net, std.tasks.Tasks } fails { Refused } {
+    let reply = ask(s.port, line, "", "", fields)
+    expect("$status for a browser $what, not ${reply.status} ${reply.body}", reply.status == status)?
+    reply
+}

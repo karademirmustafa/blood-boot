@@ -26,6 +26,7 @@ Reviewed on 2027-01-02. The goal is to offer what comparable frameworks offer, e
 | QueryDSL, jOOQ | `boot.query`: conditions, order and joins with typed columns beside plain SQL |
 | Filters, order and pages of lists (Spring Data, Django) | `boot.query.page`, written by the resource generator |
 | `security`, `security-oauth2-resource-server` | `boot.auth` with fixed tokens or an identity provider |
+| Sign-in for browsers (Spring Security, Django, Laravel) | `boot.login`, at an identity provider, with sessions in the database |
 | `restclient` | Blood's `http.Client` with time limits and retries, and `boot.web.Traced` |
 | `quartz` | `boot.jobs`, in one of several instances. Effects outside its database transaction can happen twice after a crash. |
 | `micrometer-metrics`, `prometheus` endpoint | `boot.metrics` |
@@ -59,7 +60,6 @@ Reviewed on 2027-01-02. The goal is to offer what comparable frameworks offer, e
 | Stop calling a failing service | Quarkus, NestJS, Spring Cloud | Parts only, no circuit breaker | BB-074 |
 | Compressed answers | Spring Boot, ASP.NET Core | The algorithms, not for answers | BB-077 |
 | File uploads | Spring Boot, Laravel, Django | No multipart parser found | BB-078 |
-| Sign-in for browsers | Spring Security, Django, Laravel | Cookies and password hashing | BB-081 |
 | Log levels at runtime | Spring Boot | `log` | BB-091 |
 | Faster clean builds, rebuild on save, checks of the setup | Developer tools, Quarkus dev mode | `watch` | BB-064, BB-057, BB-065 |
 

@@ -1,0 +1,231 @@
+namespace app
+
+/// Takes a signature for valid if it starts with 255. tools/trials checks real ones.
+layer FirstByte: crypto.Crypto needs { crypto.Crypto } {
+    fn rsa_verify(_modulus: [u8], _exponent: [u8], _padding: crypto.rsa.Padding, _digest: crypto.rsa.Digest, _message: [u8], signature: [u8]) -> bool fails { crypto.Error } { signature[0] == 255 }
+
+    ..
+}
+
+layer Echo: http.App needs { boot.auth.Auth } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, "/me", 0)?
+        b.add(.Post, "/me", 1)?
+    }
+    fn handle(mut req: http.Request) -> http.Response {
+        let caller = req.header("Authorization")
+        let name = boot.auth.user(caller) catch { boot.auth.Denied.Unknown => "nobody", }
+        let admin: Option<str> = try boot.auth.user_with_role(caller, "admin")
+        http.Response.text(200, "$name ${admin.is_some()} ${req.body_bytes().to_str() ?? ""}")
+    }
+}
+
+const PROVIDER: str = "https://login.example/realm"
+const HEADER: str = "{\"alg\":\"RS256\",\"kid\":\"one\"}"
+
+fn encoded64(text: str) -> str { std.enc.base64_str(text, .UrlNoPad) }
+
+fn setup(address: str = "https://app.example") -> boot.login.Setup {
+    boot.login.Setup { issuer: PROVIDER, client: "shop", secret: std.Redacted.new("a b"), address: address.clone(), roles: ["roles"] }
+}
+
+/// The provider as its document describes it. `more` adds fields.
+fn provider(more: str = "") needs { http.ClientStubCtrl } {
+    http.ClientStubCtrl.clear_routes()
+    http.ClientStubCtrl.on_get("/realm/.well-known/openid-configuration", 200, "{\"issuer\":\"$PROVIDER\",\"authorization_endpoint\":\"$PROVIDER/auth\",\"token_endpoint\":\"$PROVIDER/token\",\"jwks_uri\":\"$PROVIDER/keys\"$more}")
+    http.ClientStubCtrl.on_get("/realm/keys", 200, "{\"keys\":[{\"kty\":\"RSA\",\"kid\":\"one\",\"n\":\"${"_".repeat(340)}_w\",\"e\":\"AQAB\"}]}")
+}
+
+/// The provider gives this name for any code.
+fn names(nonce: str, more: str = "", signature: str = "_w") needs { http.ClientStubCtrl } {
+    provider()
+    let claims = "{\"iss\":\"$PROVIDER\",\"aud\":\"shop\",\"sub\":\"ada\",\"exp\":4102444800,\"nonce\":\"$nonce\"$more}"
+    http.ClientStubCtrl.on_post("/realm/token", 200, "{\"id_token\":\"${encoded64(HEADER)}.${encoded64(claims)}.$signature\"}")
+}
+
+fn cookies(answer: http.Response) -> Vec<str> { [line["set-cookie: ".len()..line.len()].clone() for line in answer.headers.split("\r\n") if line.lower().starts_with("set-cookie: ")] }
+
+fn text(answer: http.Response) -> str { answer.body.as_bytes().to_str() ?? "" }
+
+/// What the browser sends back after this answer: `name=value`.
+fn kept(answer: http.Response, name: str) -> str {
+    for line in cookies(answer) { if line.starts_with("$name=") { return line.split(";")[0].clone() } }
+    ""
+}
+
+fn from_query(url: str, name: str) -> str { http.Form.get_cloned(http.Form.parse(url.split("?")[1]), name) ?? "" }
+
+/// Starts at `/login` and returns the cookie of the sign-in, the `state` and the `nonce`.
+fn begin(to: str = "/") -> (str, str, str) needs { http.App } {
+    let answer = http.call(.Get, "/login?to=$to")
+    let url = answer.header("Location") ?? ""
+    (kept(answer, "__Host-login"), from_query(url, "state"), from_query(url, "nonce"))
+}
+
+fn sign_in(before: str = "", roles: str = ",\"roles\":[\"admin\",\"reader\"]") -> str needs { http.App, http.ClientStubCtrl } {
+    let (cookie, state, nonce) = begin()
+    names(nonce, roles)
+    kept(http.call(.Get, "/login/callback?code=x&state=$state", "Cookie: $cookie; $before\r\n"), "__Host-session")
+}
+
+test "a browser signs in, works and signs out" {
+    provide { std.sys.Host } {
+        provide { std.Log.Null, http.Client.Stub(.empty()), crypto.Disabled, FirstByte, sql.sqlite.MemoryWith(.{ migrations: [sql.Migration { version: 1, name: "sessions", up: boot.login.TABLE }] }) } {
+            provider(",\"end_session_endpoint\":\"$PROVIDER/end\"")
+            let login = boot.login.Login.load(setup())?
+            defer login.close()
+            provide { boot.auth.Tokens(std.Redacted.new("robot=secret")), boot.login.Users(login), Echo, boot.login.Browser(login) } {
+                let started = http.call(.Get, "/login?to=%2Ftasks%3Fdone%3D1")
+                let url = started.header("Location") ?? ""
+                assert started.status == 303 && url.starts_with("$PROVIDER/auth?response_type=code&client_id=shop&redirect_uri=https%3A%2F%2Fapp.example%2Flogin%2Fcallback&scope=openid&")
+                let line = cookies(started)[0].clone()
+                for rule in ["__Host-login=", "; HttpOnly", "; Secure", "; SameSite=Lax", "; Path=/", "; Max-Age=600"] { assert line.contains(rule) }
+                let cookie = kept(started, "__Host-login")
+                assert from_query(url, "code_challenge") == std.enc.base64_str(std.crypto.sha256(cookie.split(".")[1]), .UrlNoPad)
+                names(from_query(url, "nonce"), ",\"roles\":[\"admin\"]")
+                let back = http.call(.Get, "/login/callback?code=c%2F1&state=${from_query(url, "state")}", "Cookie: $cookie\r\n")
+                assert back.status == 303 && back.header("Location") == .Some("/tasks?done=1")
+                let asked = http.ClientStubCtrl.requests()
+                let trade = asked[asked.len() - 1].clone()
+                assert trade.headers.get("Authorization") == .Some("Basic ${std.enc.base64_str("shop:a%20b", .Standard)}")
+
+                let session = "Cookie: a=b; ${kept(back, "__Host-session")}\r\n"
+                assert text(http.call(.Get, "/me", session)) == "ada true "
+                assert text(http.call(.Get, "/me")) == "nobody false "
+                assert text(http.call(.Get, "/me", "${session}Authorization: Bearer secret\r\n")) == "robot false "
+                // Nothing in the database opens a session.
+                let id = sql"SELECT id FROM boot_sessions".scalar<str>()?
+                assert !session.contains(id)
+
+                for allowed in ["Sec-Fetch-Site: same-origin", "Origin: https://app.example"] { assert text(http.call(.Post, "/me", "$session$allowed\r\n", "text")) == "ada true text" }
+                for foreign in ["", "Sec-Fetch-Site: cross-site\r\nOrigin: https://app.example\r\n", "Sec-Fetch-Site: same-site\r\n", "Origin: https://evil.example\r\n", "Origin: null\r\n"] {
+                    assert http.call(.Post, "/me", "$session$foreign").status == 403
+                    assert http.call(.Post, "/logout", "$session$foreign").status == 403
+                }
+                // A browser sends no cookie when a page of another site submits this.
+                let foreign = http.call(.Post, "/logout", "Sec-Fetch-Site: cross-site\r\nOrigin: https://evil.example\r\n")
+                assert foreign.status == 403 && cookies(foreign).is_empty() && foreign.header("Location") is .None
+                assert http.call(.Post, "/logout", "Sec-Fetch-Site: same-origin\r\n").status == 303
+                let gone = http.call(.Post, "/logout", "${session}Sec-Fetch-Site: same-origin\r\n")
+                assert gone.status == 303 && (gone.header("Location") ?? "") == "$PROVIDER/end?client_id=shop&post_logout_redirect_uri=https%3A%2F%2Fapp.example%2F"
+                assert cookies(gone)[0].contains("Max-Age=0")
+                assert text(http.call(.Get, "/me", session)) == "nobody false "
+            }
+        }
+    }
+}
+
+test "only the browser that started a sign-in can finish it" {
+    provide { std.sys.Host } {
+        provide { std.Log.Null, http.Client.Stub(.empty()), crypto.Disabled, FirstByte, sql.sqlite.MemoryWith(.{ migrations: [sql.Migration { version: 1, name: "sessions", up: boot.login.TABLE }] }) } {
+            provider()
+            let login = boot.login.Login.load(setup())?
+            defer login.close()
+            provide { boot.auth.Tokens(std.Redacted.new("robot=secret")), boot.login.Users(login), Echo, boot.login.Browser(login) } {
+                let (cookie, state, nonce) = begin()
+                let (_, other, _) = begin()
+                names(nonce)
+                for (query, sent) in [("code=x&state=$state", ""), ("code=x&state=$other", "$cookie"), ("code=x", "$cookie"), ("state=$state", "$cookie"), ("error=access_denied&state=$state", "$cookie")] {
+                    let refused = http.call(.Get, "/login/callback?$query", "Cookie: $sent\r\n")
+                    assert refused.status == 400 && kept(refused, "__Host-session") == ""
+                }
+                let back = "/login/callback?code=x&state=$state"
+                for (given, more, signature) in [("other", "", "_w"), ("$nonce", "", "AA"), ("$nonce", ",\"azp\":\"other\"", "_w"), ("$nonce", ",\"aud\":\"other\"", "_w")] {
+                    names(given, more, signature)
+                    assert http.call(.Get, back, "Cookie: $cookie\r\n").status == 400
+                }
+                // Links to other pages lead to the start page instead.
+                for to in ["//evil.example", "https://evil.example", "%2F%5Cevil.example", "%2F%09%2Fevil.example", "x"] {
+                    let (cookie, state, nonce) = begin(to)
+                    names(nonce)
+                    assert http.call(.Get, "/login/callback?code=x&state=$state", "Cookie: $cookie\r\n").header("Location") == .Some("/")
+                }
+            }
+        }
+    }
+}
+
+test "a path that does not exist never asks a signed-in user to sign in again" {
+    provide { std.sys.Host } {
+        provide { std.Log.Null, http.Client.Stub(.empty()), crypto.Disabled, FirstByte, sql.sqlite.MemoryWith(.{ migrations: [sql.Migration { version: 1, name: "sessions", up: boot.login.TABLE }] }) } {
+            provider()
+            let login = boot.login.Login.load(setup())?
+            defer login.close()
+            provide { boot.auth.Tokens(std.Redacted.new("robot=secret")), boot.login.Users(login), Echo, boot.auth.Guard, boot.login.Browser(login) } {
+                let session = "Cookie: ${sign_in()}\r\n"
+                assert http.call(.Get, "/me", session).status == 200
+                assert http.call(.Get, "/me").status == 401
+                assert http.call(.Get, "/missing", session).status == 404
+                let wrong = http.call(.Delete, "/me", session)
+                assert wrong.status == 405 && (wrong.header("Allow") ?? "").contains("POST")
+            }
+        }
+    }
+}
+
+/// Counts the warnings.
+layer Warnings(count: std.sync.Shared<std.sync.Mutex<u64>>): std.Log {
+    fn enabled(_: std.log.Level, _: str) -> bool { true }
+    fn emit(level: std.log.Level, _: str, _: Option<std.log.SpanContext>, _: str, _: [std.log.Field]) { if level == .Warn { count.with_mutex { mut n => n += 1 } } }
+    fn begin_span(_: std.log.Level, _: str, _: Option<std.log.SpanContext>, _: str, _: [std.log.Field]) -> Option<std.log.SpanOpen> { .None }
+    fn end_span(move open: std.log.SpanOpen, _: std.log.SpanStatus, _: [std.log.Field]) { let _ = std.log.SpanOpen.into_parts(move open) }
+}
+
+test "a session ends everywhere, in time and only as this app wrote it" {
+    provide { std.sys.Host } {
+        let warnings = std.sync.Shared.new_mutex<u64>(0)
+        defer std.sync.Shared.release_mutex(move warnings)
+        provide { Warnings(warnings), http.Client.Stub(.empty()), crypto.Disabled, FirstByte, sql.sqlite.MemoryWith(.{ migrations: [sql.Migration { version: 1, name: "sessions", up: boot.login.TABLE }] }) } {
+            provider()
+            let (one, two) = (boot.login.Login.load(setup())?, boot.login.Login.load(setup())?)
+            defer one.close()
+            defer two.close()
+            let first = ""
+            provide { boot.auth.Tokens(std.Redacted.new("robot=secret")), boot.login.Users(one), Echo, boot.login.Browser(one) } {
+                first = sign_in()
+                let _ = sign_in()
+                let sealed = http.Cookie.sign("guess", "{\"name\":\"ada\",\"roles\":[],\"ends\":4102444800}")
+                for forged in ["Session ", "Session x", "Session $sealed"] { assert text(http.call(.Get, "/me", "Authorization: $forged\r\n")) == "nobody false " }
+            }
+            provide { boot.auth.Tokens(std.Redacted.new("robot=secret")), boot.login.Users(two), Echo, boot.login.Browser(two) } {
+                assert text(http.call(.Get, "/me", "Cookie: $first\r\n")) == "ada true "
+                assert boot.login.end_all("grace")? == 0
+                assert boot.login.end_all("ada")? == 2
+                assert text(http.call(.Get, "/me", "Cookie: $first\r\n")) == "nobody false "
+                let old = sign_in()
+                assert warnings.with_mutex { mut n => n } == 0
+                let late = sign_in(old, "")
+                assert warnings.with_mutex { mut n => n } == 1
+                assert text(http.call(.Get, "/me", "Cookie: $old\r\n")) == "nobody false "
+                assert text(http.call(.Get, "/me", "Cookie: $late\r\n")) == "ada false "
+                let _ = sql"UPDATE boot_sessions SET ends = 1".exec()?
+                assert text(http.call(.Get, "/me", "Cookie: $late\r\n")) == "nobody false "
+                let _ = sign_in()
+                assert sql"SELECT COUNT(*) FROM boot_sessions".scalar<i64>()? == 1
+                let _ = sql"DROP TABLE boot_sessions".exec()?
+                assert http.call(.Get, "/me", "Cookie: $late\r\n").status == 503
+                assert http.call(.Get, "/me").status == 200
+            }
+        }
+    }
+}
+
+fn refused(setup: boot.login.Setup) -> bool needs { http.Client, std.Log, std.sys.Clock, std.sys.Random } {
+    let login: Option<boot.login.Login> = try boot.login.Login.load(setup)
+    let .Some(started) = login else { return true }
+    started.close()
+    false
+}
+
+test "a wrong setting shows at the start" {
+    provide { std.sys.Host } {
+        provide { std.Log.Null, http.Client.Stub(.empty()) } {
+            provider()
+            for address in ["", "app.example", "http://app.example", "https://", "https://app.example/", "https://App.example", "https://a@app.example", "http://localhost.evil.example"] { assert refused(setup(address)) }
+            for address in ["https://app.example/api", "http://localhost:3000"] { assert !refused(setup(address)) }
+            let wrong = setup()
+            wrong.issuer = "$PROVIDER/"
+            assert refused(wrong)
+        }
+    }
+}

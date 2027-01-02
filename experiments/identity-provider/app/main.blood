@@ -37,9 +37,10 @@ fn worker(run: boot.web.Run) needs { boot.auth.Auth, std.Log, std.sys.Net, std.s
     provide { Api.Live, Api.Http.App, boot.auth.Guard, boot.web.Logged, boot.web.Health } { boot.web.serve_thread(run) }
 }
 
-pub fn main() fails { boot.auth.KeysUnavailable, boot.web.ThreadFailed, config.Error, std.Malformed, std.sys.IoError } {
+pub fn main() fails { boot.login.InvalidAddress, boot.login.Unavailable, boot.auth.KeysUnavailable, boot.web.ThreadFailed, config.Error, http.RouteConflict, sql.Error, std.Malformed, std.sys.IoError } {
     // A real service leaves out both options of the client. Then it only accepts HTTPS and public addresses.
     provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, log.Stderr(.{ format: .Json }), crypto.awslc.Sys, crypto.awslc.Live, tls.awslc.Sys, tls.awslc.Live, http.DnsLookup, http.Client.Reactor(.{ allow_http: true, allow_private_ips: true }) } {
+        if std.os.args() == ["browser"] { return browser()? }
         let settings = config.Loader.new().with_env_keys(["PORT", "THREADS", "OIDC_ISSUER", "OIDC_AUDIENCE", "OIDC_KEYS_URL"]).decode<Settings>()?
         let keys = boot.auth.Keys.load(settings.keys_url)?
         defer keys.close()

@@ -38,6 +38,36 @@ The log names the reason for each refused token. The module tests check the same
 
 Checking a token takes processor time. On 2 threads with 16 connections, an operation that only returns the name answered about 32,500 requests per second, and 200,000 to 250,000 with the fixed tokens of `boot.auth.Tokens`. Asking for a role as well made no difference that we could measure (six rounds, provider: 30,972 to 33,890 without and 32,098 to 33,487 with the role). Each request checks its token twice, in `Guard` and in the operation, and `Limited` adds a third time. This was measured on one Linux machine together with the client, in three rounds of 3 seconds, without the log.
 
+## Sign in from a browser
+
+[browser.blood](app/browser.blood) is the same API for web pages, with `boot.login`. `/login` sends the user to the provider, and the way back starts a session. The browser gets a random cookie, and the database keeps only its hash. The [trial](../../tools/trials/browsers.blood) plays both sides:
+
+| Step | Answer |
+|---|---|
+| Way back in another browser, or with a code that was used | 400 |
+| Way back in the same browser | 303 to the page that the user wanted |
+| Cookie after a restart of the app | 200 |
+| `POST /logout` from a page of another site | 403 |
+| Cookie after signing out | 401 |
+
+[login_tests.blood](app/login_tests.blood) has the rest: an ID token that is forged or for another sign-in, links that lead to other sites, sessions that end, and a database that is away.
+
+Each request with the cookie asks the database once. With PostgreSQL 16 and 100,000 sessions on the same machine, 4 threads and 16 connections:
+
+| Operation | Token of `boot.auth.Tokens` | Cookie |
+|---|---|---|
+| Only returns the name | 125,616 per second | 34,184 |
+| Reads one row | 35,735 per second | 22,479 |
+
+Medians of four rounds of 3 seconds, with the client on the same machine and the log going nowhere. So a cookie costs about as much as reading one row.
+
+- The code flow with PKCE, `state` and `nonce`, and only for a client with a password.
+- The app does not keep the tokens of the provider, so it cannot call other services for the user.
+- Signing out at the provider does not end the session here. It ends after `hours`, or with `end_all`.
+- The page and the API must share an origin, and only one app with `boot.login` can use a host.
+- Anyone can start at `/login` and come back with an invented code. Each time, the app asks the provider, and one thread waits up to 5 seconds. Run several threads, and limit `/login` and `/login/callback` in the proxy.
+- A request with the cookie is copied once in memory, also its body.
+
 ## Limits
 
 - Only RS256, and only tokens and keys with a key ID.

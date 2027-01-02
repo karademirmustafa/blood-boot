@@ -172,7 +172,7 @@ fn Key.token(k: Key, claims: Claims) -> str needs { std.sys.Clock, std.sys.Env, 
 /// A service accepts tokens that OpenSSL signed, while the provider changes its keys and stops.
 fn try_identity_provider(folder: str) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { Refused, std.sys.IoError, std.Malformed } {
     let project = experiment(folder, "identity-provider")?
-    for words in ["check", "lint", "build app.main -o server"] { blood(project, words)? }
+    for words in ["check", "lint", "test", "build app.main -o server"] { blood(project, words)? }
     let (first, second, port, log) = (Key.new(folder, "first")?, Key.new(folder, "second")?, free_port()?, "$folder/log")
     let provider = Other.new([first.public()?, second.public()?])
     let settings: Vec<(str, str)> = [("OIDC_ISSUER", ISSUER), ("OIDC_AUDIENCE", AUDIENCE), ("OIDC_KEYS_URL", "http://127.0.0.1:$port/keys")]
@@ -210,6 +210,7 @@ fn try_identity_provider(folder: str) needs { std.sys.Clock, std.sys.Env, std.sy
     own.push(("PORT", "${free_port()?}"))
     let refused = output(project, "$project/server", [], own, 30)?
     expect("the service does not start without the provider:\n${refused.stderr}", code_of(refused) != 0 && !refused.timed_out && refused.stderr.contains("KeysUnavailable"))?
+    try_browser(folder, project, first)?
 }
 
 fn Server.names(s: Server, what: str, path: str, token: str, status: u64, name: str) needs { std.sys.Net, std.tasks.Tasks } fails { Refused } {

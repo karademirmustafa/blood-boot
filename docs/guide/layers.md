@@ -21,6 +21,7 @@ Blood Boot has no annotations that act at runtime, no reflection and no containe
 | Flyway | A list of `sql.Migration` and `boot.data.migrate` | [store.blood](../../experiments/layers/app/store.blood) |
 | `@Autowired`, `@Configuration`, `@Bean` | `needs` and `provide` | [Below](#putting-it-together) |
 | `@ConfigurationProperties` | A `struct` with `@derive(config.Config)` | [main.blood](../../experiments/layers/app/main.blood) |
+| Spring Security, `oauth2Login` and sessions | `boot.login.Browser` with `boot.login.Users` | [Sign in from a browser](../../experiments/identity-provider/README.md#sign-in-from-a-browser) |
 | Spring Security, tokens | `boot.auth.Guard` with `Tokens` or `Provider` | [Identity provider](../../experiments/identity-provider/README.md) |
 | `permitAll()` for a path | `public: true` in the declaration, with `boot.auth.GuardUnlessPublic` | [Skill](../../skills/blood-boot/SKILL.md#open-an-operation-to-everyone) |
 | Roles, `@PreAuthorize`, `@Secured` | `boot.auth.user_with_role` | [Below](#roles) |

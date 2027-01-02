@@ -11,6 +11,7 @@ Blood Boot is a set of small, independent modules on top of Blood's own `http` a
 |---|---|
 | `boot.web` | `serve` with a clean stop, `serve_threads` for several requests at once, `serve_checked` and `Ready` for `/readyz`, which says whether the instance [should get requests](#deploy), `Tagged` and `unchanged` for [answers and updates with an `ETag`](#notice-changes-of-others), `Cors` for web pages on other origins, `Secured` for security headers, `Logged` for a log of each request, `Traced` for calls to other services, and `Health`, which answers `/healthz` |
 | `boot.auth` | `Tokens` and `GuardUnlessPublic`: bearer tokens, checked before a handler runs, except for operations that are [open to everyone](#open-an-operation-to-everyone). `Provider`: tokens of an [identity provider](#accept-tokens-of-an-identity-provider). `user_with_role` and `Roles`: what only some users [may do](#allow-something-only-to-some-users). `Limited`: a limit of requests per user, see [Deploy](#deploy) |
+| `boot.login` | [Sign-in for web pages](#sign-in-users-of-a-web-page) at an identity provider, with a session cookie |
 | `boot.describe` | The API as an [OpenAPI document](#describe-the-api-as-openapi) for other languages and tools, or as short JSON |
 | `boot.query` | SQL conditions whose column and value must fit together, for filters that vary, and lists that a request can sort. See this [example](https://github.com/karademirmustafa/blood-boot/tree/main/experiments/queries) |
 | `boot.cache` | [Keep results](#keep-results-in-memory) of queries or calls that are read often and change seldom |
@@ -329,6 +330,20 @@ The templates read fixed tokens from `API_TOKENS`. To let users sign in with a s
 3. Create `boot.auth.Keys` once, and replace `boot.auth.Tokens(...)` with `boot.auth.Provider(...)`. Its last argument says where the token lists the roles of the user: `["realm_access", "roles"]` for Keycloak, `["roles"]` for Microsoft Entra, and the name of your own claim for Auth0. A wrong place gives nobody a role and is logged. Scopes are not roles: they say what the app asked for, not what its user may do. The guard, `boot.auth.user` and `boot.auth.Roles(...)` stay as they are, so `API_ROLES` can add roles. In `main`, replace `boot.auth.InvalidTokens` with `boot.auth.KeysUnavailable`.
 
 Pages must send the access token for your API, not the ID token. The name of the user is the `sub` of the token, so existing rows of `API_TOKENS` users do not belong to them. Run more than one thread if you can, because one waits while the service asks for keys. Tell the user that Blood calls its `jwt` package unaudited and not for production, and let them decide.
+
+## Sign in users of a web page
+
+A program sends a bearer token, as above. A web page should not keep one, because every script on the page could read it. `boot.login` signs its users in at the provider and gives the browser a cookie that scripts cannot read. Handlers stay as they are. The [example](https://github.com/karademirmustafa/blood-boot/blob/main/experiments/identity-provider/app/browser.blood) has all of it:
+
+1. Add `boot.login` to `app/package.blood` like `boot.auth`, with the path `packages/login`, and the client and `tls` packages of step 1 above. Run `blood pkg lock`.
+2. Append a migration with `up: boot.login.TABLE`.
+3. Create `boot.login.Login.load(...)` once at the start and close it at the end. `address` is where browsers find the app. At the provider, allow `<address>/login/callback` as the address to return to, and `<address>/` after signing out.
+4. Put `boot.login.Users(login)` after the layer that knows the tokens, and `boot.login.Browser(login)` right after the guard, inside `Cors`, `Secured` and `Logged`. `Browser` needs the database. Put `boot.auth.Roles(...)` after `Users` if `API_ROLES` should count for these users too. `LimitedByAddress` stays between the guard and `Browser`, so that it knows who is signed in. It does not see `/login` and `/login/callback`, where each call can make the app ask the provider, so limit those two in the proxy and run several threads.
+5. Let the provider put the roles into the ID token. Keycloak needs "Add to ID token" in the mapper of the roles for that. Otherwise users have no role, and the log says so at each sign-in.
+
+The page sends its user to `/login?to=/tasks`. If an answer is 401, the session is over: go there again. To sign out, submit `<form method="post" action="/logout">`. `boot.login.end_all(name)` signs a user out everywhere, such as after a role was taken away. Until then, the roles are those of the last sign-in, at most `hours` old.
+
+The page and the API must share an origin, so let the web server pass the API's paths on. If it passes on `/api/login` as `/login`, `address` ends with `/api`. With `Cors`, name that origin in `WEB_ORIGINS`. A request with the cookie that changes something must come from a page of that origin, otherwise it gets 403. A `GET` is not checked, so it must not change data. Only one app with `boot.login` can use a host, because the cookies have fixed names. A user of `API_TOKENS` with the same name as a `sub` of the provider is the same user for the app.
 
 ## Describe the API as OpenAPI
 
