@@ -61,7 +61,6 @@
 ["BB-073","Refuse requests when overloaded","Answer 503 with Retry-After beyond a limit of waiting requests, keep health checks open, and measure latency at twice the possible load."],
 ["BB-111","Limit the time of a request","End a request after a time set for the app or one route, also while it waits for the database, and measure the cost per request."],
 ["BB-074","Stop calling a failing service","Open a circuit after repeated failures, try again carefully, and measure the cost of a call while it is closed and the time saved while it is open."],
-["BB-076","Answer conditional requests","Return 304 for an unchanged resource and 412 when an update would overwrite a newer version, and measure the saved bytes and time."],
 ["BB-114","Repeat a request safely","Store the answer under the key that the client sends, return it for a repeat, handle two at the same time, and measure the cost per write."],
 ["BB-077","Compress large answers","Negotiate gzip or zstd above a size limit, never for answers that mix secrets with input of others, and weigh CPU time against bytes sent."],
 ["BB-078","Accept file uploads","Parse multipart forms as a stream with limits for size and count, and show that memory stays flat with a large file."],
