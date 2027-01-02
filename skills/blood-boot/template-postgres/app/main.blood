@@ -5,7 +5,7 @@ namespace app
 struct Settings {
     @config.Config(env: "HOST") host: str = "127.0.0.1",
     @config.Config(env: "PORT") port: u16 = 8080,
-    @config.Config(env: "THREADS") threads: u64 = 4,
+    @config.Config(env: "THREADS") threads: u64 = 10,
     /// Seconds to go on serving after SIGTERM, until a load balancer has seen that `/readyz` answers 503.
     @config.Config(env: "STOP_DELAY") stop_delay: u64 = 0,
     @config.Config(env: "API_TOKENS") tokens: std.Redacted<str>,
@@ -28,8 +28,8 @@ pub fn main() fails { UnknownCommand, boot.data.Pending, SslModeIsNotSet, tls.Er
     provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, log.Stderr(.{}), crypto.awslc.Sys, crypto.awslc.Live, tls.awslc.Sys, tls.awslc.Live } {
         let args = std.os.args()
         if args.len() > 0 && args != ["migrate"] && args != ["pending"] { fail UnknownCommand {} }
-        let storage = config.Loader.new().with_env_keys(["DATABASE_URL", "DATABASE_CA_FILE"]).decode<Storage>()?
-        let pool = open_database(storage)?
+        let storage = config.Loader.new().with_env_keys(["DATABASE_URL", "DATABASE_CA_FILE", "THREADS"]).decode<Storage>()?
+        let pool = open_database(storage, args.is_empty())?
         defer pool.close()
         provide { sql.pg.Pooled(pool), boot.data.Logged } {
             if args == ["pending"] {

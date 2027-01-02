@@ -16,26 +16,26 @@
 +
  @derive(http.Api)
  service Api {
-     @http.post(path: "/customers", status: 201)
+     @http.post(path: "/customers", status: 201, body_plan: .Worker)
 @@ -23,6 +33,23 @@
-     @http.get(path: "/customers/{id}")
+     @http.get(path: "/customers/{id}", body_plan: .Worker)
      @http.headers(auth: "Authorization")
      fn get_customer(auth: Option<str>, id: i64) -> Customer fails { boot.auth.Denied, std.NotFound, boot.data.Database }
 +
-+    @http.get(path: "/customers/{id}/addresses")
++    @http.get(path: "/customers/{id}/addresses", body_plan: .Worker)
 +    @http.headers(auth: "Authorization")
 +    fn list_addresses(auth: Option<str>, id: i64) -> Vec<Address> fails { boot.auth.Denied, std.NotFound, boot.data.Database }
 +
-+    @http.post(path: "/customers/{id}/addresses", status: 201)
++    @http.post(path: "/customers/{id}/addresses", status: 201, body_plan: .Worker)
 +    @http.headers(auth: "Authorization")
 +    @http.body(input)
 +    fn create_address(auth: Option<str>, id: i64, input: Address.Input) -> Address fails { boot.auth.Denied, std.NotFound, boot.data.Invalid, boot.data.Database }
 +
-+    @http.get(path: "/customers/{id}/addresses/{address_id}")
++    @http.get(path: "/customers/{id}/addresses/{address_id}", body_plan: .Worker)
 +    @http.headers(auth: "Authorization")
 +    fn get_address(auth: Option<str>, id: i64, address_id: i64) -> Address fails { boot.auth.Denied, std.NotFound, boot.data.Database }
 +
-+    @http.delete(path: "/customers/{id}/addresses/{address_id}", status: 204)
++    @http.delete(path: "/customers/{id}/addresses/{address_id}", status: 204, body_plan: .Worker)
 +    @http.headers(auth: "Authorization")
 +    fn delete_address(auth: Option<str>, id: i64, address_id: i64) fails { boot.auth.Denied, std.NotFound, boot.data.Database }
  }

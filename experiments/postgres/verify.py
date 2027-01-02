@@ -10,7 +10,7 @@ import sys
 import tempfile
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -56,6 +56,10 @@ def call(port, method, path, body=None):
     data = response.read()
     client.close()
     return response.status, data
+
+
+def healthy(port):
+    return call(port, "GET", "/healthz")[0]
 
 
 def transfer(port, source, target, amount):
@@ -187,17 +191,17 @@ def main():
             expect("concurrent transfers", {job.result() for job in jobs}, {204})
             expect("balances after them", balances(a), [900, 1100])
 
-            # While one transfer waits for a lock, other threads must still read.
-            lock = lock_account()
-            with ThreadPoolExecutor(33) as pool:
-                blocked = pool.submit(transfer, a, 1, 2, 1)
-                time.sleep(0.2)
-                reads = [pool.submit(balances, a) for _ in range(32)]
-                expect("a read during the lock", next(as_completed(reads)).result(), [900, 1100])
-                assert not blocked.done() and lock.poll() is None, "the read waited for the lock"
-                expect("the blocked transfer", blocked.result(), 204)
-            lock.wait()
-            expect("transfer back", transfer(a, 2, 1, 1), 204)
+            # While transfers wait for a lock, every other request must still get its answer.
+            for waiting, label, request, answer in ((1, "reads", balances, [900, 1100]), (20, "health checks", healthy, 200)):
+                lock = lock_account()
+                with ThreadPoolExecutor(waiting) as held, ThreadPoolExecutor(32) as pool:
+                    blocked = [held.submit(transfer, a, 1, 2, 1) for _ in range(waiting)]
+                    time.sleep(0.2)
+                    expect(f"{label} during the lock", list(pool.map(request, [a] * 64)), [answer] * 64)
+                    assert not any(job.done() for job in blocked) and lock.poll() is None, f"the {label} waited for the lock"
+                    expect("the blocked transfers", {job.result() for job in blocked}, {204})
+                lock.wait()
+                expect("transfer back", transfer(a, 2, 1, waiting), 204)
 
             taken = subprocess.run([server], env={**os.environ, "PORT": str(a)}, timeout=10, stderr=subprocess.DEVNULL)
             assert taken.returncode != 0, "a second server shared the port"

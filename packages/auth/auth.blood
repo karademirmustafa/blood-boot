@@ -98,6 +98,8 @@ priv fn parse(tokens: std.Redacted<str>) -> Vec<(str, std.Redacted<str>)> fails 
 }
 
 /// Refuses a request without a known token before its handler runs or its body is parsed.
+/// Answers 404 or 405 for a path without a route, without asking who it is: `boot.web.serve_threads` handles those on the thread
+/// that holds all connections, where the login must not wait. So a layer inside it that answers a path of its own must register a route, as `boot.metrics.Page` does.
 pub layer Guard: http.App needs { http.App, Auth } fails { http.RouteConflict } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { http.App.routes(mut b)? }
 
@@ -108,8 +110,7 @@ pub layer Guard: http.App needs { http.App, Auth } fails { http.RouteConflict } 
 
 /// Like `Guard`, but anyone may call an operation that says so, such as `@http.get(path: "/", public: true)`.
 /// Pass `Api.Http.contract()`. A route that the contract does not have stays closed.
-/// A layer inside it that answers a path of its own must register a route for it, as `boot.metrics.Page` does.
-/// Otherwise a public route such as `/{name}` opens that path too.
+/// Without a route of its own, a path that a layer inside it answers is also open if a public route such as `/{name}` matches it.
 pub layer GuardUnlessPublic(contract: http.ApiContract): http.App needs { http.App, Auth } fails { http.RouteConflict } {
     let open: Vec<(http.Method, str)> = public_routes(contract)
 
@@ -134,6 +135,9 @@ priv fn public_routes(contract: http.ApiContract) -> Vec<(http.Method, str)> {
 }
 
 priv fn refusal(req: http.Request) -> Option<http.Response> needs { Auth } {
+    if req.route_id == http.NO_ROUTE {
+        return .Some(if req.match_status == 405 { http.problem(405u16, "method not allowed").with_header("Allow", req.allow) } else { http.problem(404u16, "not found") })
+    }
     let caller: Option<str> = try Auth.user(req.header("Authorization"))
     if caller is .Some(_) { return .None }
     .Some(http.problem(401u16, "authentication required").with_header("WWW-Authenticate", "Bearer"))

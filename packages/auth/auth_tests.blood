@@ -88,6 +88,25 @@ test "only an operation that says so is open to everyone" {
     provide { Shop.Live, Root.Live, Root.Http.App, Tokens(std.Redacted.new("ada=one")), Guard } { assert http.call(.Get, "/shop").status == 401 }
 }
 
+/// A login that must not run.
+layer Busy: Auth {
+    fn user(_: Option<str>) -> str fails { Denied } { assert false; "" }
+    fn user_with_role(_: Option<str>, _: str) -> str fails { Denied, Forbidden } { assert false; "" }
+}
+
+fn refuses_unknown() needs { http.App } {
+    assert http.call(.Get, "/none").status == 404
+    let wrong = http.call(.Delete, "/shop/7")
+    assert wrong.status == 405 && wrong.header("Allow") is .Some(_)
+}
+
+test "a path without a route does not start the login" {
+    provide { Shop.Live, Root.Live, Root.Http.App, Busy } {
+        provide { Guard } { refuses_unknown() }
+        provide { GuardUnlessPublic(Root.Http.contract()) } { refuses_unknown() }
+    }
+}
+
 /// The status and `Retry-After`.
 fn send(header: str) -> (u16, Option<str>) needs { http.App } {
     let answer = http.call(.Get, "/", header)

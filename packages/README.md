@@ -22,7 +22,7 @@ provide { boot.auth.Tokens(tokens), Api.Live, Api.Http.App, boot.auth.Guard, boo
 }
 ```
 
-`serve` handles one request at a time. With a database that waits on the network, use `serve_threads`, as the [PostgreSQL example](../experiments/postgres/app/main.blood) does.
+`serve` handles one request at a time. With a database that waits on the network, use `serve_threads`, as the [PostgreSQL example](../experiments/postgres/app/main.blood) does. There, one more thread holds all connections, so slow requests delay the others only when each thread has one. Each route needs `body_plan: .Worker`, or the start fails and names the route.
 
 `boot.describe.json` lists the errors that an operation declares. Invalid input, `http.Answered` (used by `checked` and `Problems`) and layers such as a login can add others. Names have no namespace. A query struct appears as one optional input with the parameter's name, but a request sends the struct's fields.
 

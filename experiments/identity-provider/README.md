@@ -32,7 +32,7 @@ The log names the reason for each refused token. The module tests check the same
 - After that it asks every 10 minutes, and when a token names an unknown key, but at most every 30 seconds. So a withdrawn key stops working within about 10 minutes.
 - A token gets 401 if its key is new and the service has just asked, or another thread is asking. This lasts up to 30 seconds and does not happen if the provider announces a key at least 10 minutes before it uses it.
 - If the provider does not answer or sends no usable key, the known keys stay valid until it does, and the log has an error.
-- The request that finds the keys too old, or names an unknown one, waits for the answer, up to 2 seconds. Looking up the host name can take longer. Its thread serves nobody else meanwhile. Anyone can cause this once in 30 seconds, so run more than one thread.
+- The request that finds the keys too old, or names an unknown one, waits for the answer, up to 2 seconds. Looking up the host name can take longer. Its thread handles nothing else meanwhile. Anyone can cause this once in 30 seconds, so run more than one thread. A path without a route gets 404 without a look at the token.
 
 ## Cost
 

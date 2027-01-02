@@ -5,7 +5,7 @@ namespace app
 struct Settings {
     @config.Config(env: "HOST") host: str = "127.0.0.1",
     @config.Config(env: "PORT") port: u16 = 8080,
-    @config.Config(env: "THREADS") threads: u64 = 4,
+    @config.Config(env: "THREADS") threads: u64 = 10,
 }
 
 @derive(config.Config)
@@ -26,10 +26,10 @@ impl http.Status for InvalidTransfer {
 
 @derive(http.Api)
 service Api {
-    @http.get(path: "/accounts/{id}")
+    @http.get(path: "/accounts/{id}", body_plan: .Worker)
     fn get_account(id: i64) -> Account fails { std.NotFound, boot.data.Database }
 
-    @http.post(path: "/transfers", status: 204)
+    @http.post(path: "/transfers", status: 204, body_plan: .Worker)
     @http.body(input)
     fn transfer(input: Transfer) fails { InvalidTransfer, std.NotFound, boot.data.Database }
 }

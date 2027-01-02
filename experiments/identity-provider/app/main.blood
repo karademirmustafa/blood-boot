@@ -18,11 +18,11 @@ struct Caller { name: str }
 
 @derive(http.Api)
 service Api {
-    @http.get(path: "/me")
+    @http.get(path: "/me", body_plan: .Worker)
     @http.headers(auth: "Authorization")
     fn me(auth: Option<str>) -> Caller fails { boot.auth.Denied }
 
-    @http.get(path: "/admin")
+    @http.get(path: "/admin", body_plan: .Worker)
     @http.headers(auth: "Authorization")
     fn admin(auth: Option<str>) -> Caller fails { boot.auth.Denied, boot.auth.Forbidden }
 }
