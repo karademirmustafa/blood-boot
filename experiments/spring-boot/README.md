@@ -28,6 +28,7 @@ Median of three rounds. [results.txt](results.txt) has the ranges and the machin
 - Both check a token, use up to 10 database connections and log every request. Blood Boot writes two lines per request, Tomcat one.
 - The AOT cache was recorded while the app answered 10 seconds of reads and 10 seconds of writes. Both AOT columns run the extracted jar, the other two the single one. "Small heap" is `-Xmx128m -XX:+UseSerialGC`.
 - Memory is the resident size from Linux.
+- The start of Blood Boot was measured before the app checked its migrations at the start. On another machine that added about 6 ms with PostgreSQL.
 - Each first build started with the downloaded packages and an empty compiler cache. The [SQLite template](../build-latency/README.md) takes about 48 seconds instead of 15, because the compiler then also builds SQLite's driver and engine from their Blood source.
 - The images come from these Dockerfiles for [Blood Boot](../kubernetes/Dockerfile) and [Spring Boot](Dockerfile), compressed with gzip. They were built by hand, not by the script. A Java runtime with only the needed modules (`jlink`) would make the second one smaller.
 

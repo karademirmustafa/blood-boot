@@ -140,11 +140,14 @@ pub fn serve(host: str, port: u16) needs { http.App, std.sys.Net, std.sys.Poll, 
     let signals = std.sys.Signals.open([.Int, .Term])?
     defer signals.close() ?? ()
     // `http.serve_on_signals` cannot use io_uring, which made database reads about 1.5 times as fast.
-    http.serve_on(listener, http.ServeOptions { tick_ms: .Some(100) }, |_now: u64| -> http.TickAction {
+    http.serve_on(listener, options(), |_now: u64| -> http.TickAction {
         // Also stop when signals cannot be read: nothing else would end the process.
         match try std.sys.Signals.try_recv(signals) { .Ok(.None) => .Continue, _ => .Stop }
     })?
 }
+
+/// Browsers behind the proxy of a cloud can send more than the 32 headers or 8 KiB that Blood accepts by default.
+priv fn options() -> http.ServeOptions { http.ServeOptions { tick_ms: .Some(100), config: http.Config { max_head: 32768, max_headers: 100 } } }
 
 /// Well below what one process can run, so that a thread always stays free for signals.
 const MAX_THREADS: u64 = 64
@@ -259,7 +262,7 @@ pub fn serve_thread(run: Run) needs { http.App, std.sys.Net, std.sys.Poll, std.s
 priv fn serve_shared(run: Run) needs { http.App, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.Malformed, std.sys.IoError, http.RouteConflict } {
     let listener = http.listen_reuseport_on(std.sys.Ipv4Addr.parse(run.host)?.bits(), run.port)?
     defer { std.sys.Net.close(move listener) ?? () }
-    http.serve_on(listener, http.ServeOptions { tick_ms: .Some(100) }, |_now: u64| -> http.TickAction {
+    http.serve_on(listener, options(), |_now: u64| -> http.TickAction {
         if run.stop.load(.Acquire) { .Stop } else { .Continue }
     })?
 }

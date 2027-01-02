@@ -20,7 +20,7 @@ Reviewed on 2027-01-02. The goal is to offer what comparable frameworks offer, e
 |---|---|
 | `webmvc`, `jackson` | Typed routes and JSON from Blood's `http` package, served by `boot.web` |
 | `validation` | `boot.data.Problems`, every wrong field in one answer |
-| `jdbc`, `flyway` | Blood's `sql` package with migrations, on SQLite and PostgreSQL, and `boot.data` for errors |
+| `jdbc`, `flyway` | Blood's `sql` package with migrations, on SQLite and PostgreSQL, and `boot.data`, which shows pending ones and answers errors |
 | QueryDSL, jOOQ | `boot.query`: conditions, order and joins with typed columns beside plain SQL |
 | Filters, order and pages of lists (Spring Data, Django) | `boot.query.page`, written by the resource generator |
 | `security`, `security-oauth2-resource-server` | `boot.auth` with fixed tokens or an identity provider |
@@ -46,7 +46,6 @@ Reviewed on 2027-01-02. The goal is to offer what comparable frameworks offer, e
 | Generator for existing resources | Laravel, Django | `boot add` writes new ones, with optional, unique and limited fields | BB-056 |
 | Changes that break clients | [Moskito](MOSKITO.md) | Nothing | BB-054 |
 | Requests without a running server | [Moskito](MOSKITO.md) | Tests that call the app | BB-058 |
-| Pending migrations shown before they run | Django, Laravel | Nothing | BB-059 |
 | Durable background work | Laravel queues, NestJS, Django tasks | `schedule` for retries | BB-062 |
 | Rules declared on fields | Bean Validation, NestJS, Laravel | Nothing | BB-110 |
 | Fixed tokens without the package for an identity provider | Our addition | `jwt`, which both share today | BB-099 |
