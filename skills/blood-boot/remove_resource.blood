@@ -29,6 +29,7 @@ fn disconnect(api: str, service: str, table: str) -> str fails { Refused } {
     let close = text.find_from(" }", open) ?? text.len()
     let old = text[open..close].clone()
     let needs = [name.trim().clone() for name in old.split(",") if name.trim() != service]
+    if needs.is_empty() { fail Refused { reason: "`Api.Live` needs only `$service`. Add a resource of yours first. Nothing was changed" } }
     text = "${text[0..open]}${std.text.join(needs, ", ")}${text[close..text.len()]}"
 
     let migration = "        $service.migration("
@@ -48,7 +49,7 @@ fn declared(text: str) -> Vec<str> {
     for line in text.split("\n") {
         let words = line.split(" ")
         for i in 0..words.len() {
-            if words[i] == "pub" || words[i] == "priv" { continue }
+            if ["pub", "priv", "shareable", "linear"].any(|word| word == words[i]) { continue }
             if i + 1 < words.len() && ["struct", "enum", "fn", "const", "service", "layer", "type", "trait"].any(|kind| kind == words[i]) {
                 let end = 0
                 while end < words[i + 1].len() && part_of_name(words[i + 1].byte(end)) { end += 1 }
