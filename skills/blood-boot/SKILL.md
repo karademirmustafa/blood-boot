@@ -96,7 +96,7 @@ boot remove notes
 
 It removes any resource as `boot add` writes it, with its file and its tests, also if you changed them since. It changes nothing if another table links to it, if another file uses a name from its file, or if it is the only one, and then says where. A project from before the template had `app/api.blood` may have the notes in `app/main.blood`. Remove them there by hand. A database that already ran the migration keeps the table. Leave the numbers of the other migrations as they are.
 
-`boot add` refuses names and projects that it can see do not fit, and then changes nothing. If `blood check` then does not know a part of `boot.data` or `boot.query`, your modules are older than your `boot`: run `blood pkg update`. Commit first, so that you can undo the rest. Text is trimmed and holds 1 to 200 characters. The result is ordinary code: read it, then change the rules to what the user asked for. The migration and the test fit the database of the template you started from. If `Api.Live` needs a service of yours whose layer is not called `<service>.Live`, correct that name in the new test. If a linked table has rules of its own, such as a `CHECK`, correct its rows there too.
+`boot add` refuses names and projects that it can see do not fit, and then changes nothing. If `blood check` then does not know a part of `boot.data` or `boot.query`, your modules are older than your `boot`: change `tag` in `app/package.blood` if there is one, then run `blood pkg update`. Commit first, so that you can undo the rest. Text is trimmed and holds 1 to 200 characters. The result is ordinary code: read it, then change the rules to what the user asked for. The migration and the test fit the database of the template you started from. If `Api.Live` needs a service of yours whose layer is not called `<service>.Live`, correct that name in the new test. If a linked table has rules of its own, such as a `CHECK`, correct its rows there too.
 
 ## Add an endpoint by hand
 
@@ -219,7 +219,7 @@ Other languages can generate a client from an OpenAPI document, and API tools ca
 
 ## Deploy
 
-The result is one binary. Run `server migrate` once per release, before the new version starts. If it was interrupted or stopped with an error, fix the cause and run it again: each migration is saved completely or not at all. So it cannot contain statements that PostgreSQL refuses inside a transaction, such as `CREATE INDEX CONCURRENTLY`. If several `migrate` commands start at once, one works and the others wait. A project that still calls `sql.migrate` in `main` should call `boot.data.migrate` instead, after `blood pkg update`. Set `HOST=0.0.0.0` only in a container or behind a proxy, because the server has no TLS. SQLite ties the service to one machine.
+The result is one binary. Run `server migrate` once per release, before the new version starts. If it was interrupted or stopped with an error, fix the cause and run it again: each migration is saved completely or not at all. So it cannot contain statements that PostgreSQL refuses inside a transaction, such as `CREATE INDEX CONCURRENTLY`. If several `migrate` commands start at once, one works and the others wait. A project that still calls `sql.migrate` in `main` should call `boot.data.migrate` instead, after moving to newer modules. Set `HOST=0.0.0.0` only in a container or behind a proxy, because the server has no TLS. SQLite ties the service to one machine.
 
 - Container: adapt this [Dockerfile](https://github.com/karademirmustafa/blood-boot/blob/main/experiments/addresses/Dockerfile).
 - Licenses: the binary contains code of others, whose license texts have to go with it. Pass on `LICENSE`, `THIRD-PARTY-NOTICES.md` and `UNICODE-LICENSE.txt`, which are next to the real `blood` program, and the `LICENSE` of Blood Boot. With PostgreSQL, add the texts of AWS-LC from `pkgs/native/*/licenses` in Blood's cache, such as `~/.cache/blood/v1` on Linux.
@@ -240,4 +240,4 @@ The result is one binary. Run `server migrate` once per release, before the new 
 
 ## Finish
 
-Run `blood check`, `blood lint` and `blood test`, then build, start the server and request what you changed. `blood pkg update` moves to the newest modules: read what changed first.
+Run `blood check`, `blood lint` and `blood test`, then build, start the server and request what you changed. `blood pkg update` moves to the newest modules, or to the release that you name as `tag` in `app/package.blood`: read what changed first.

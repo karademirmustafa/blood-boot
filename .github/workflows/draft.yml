@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - .github/workflows/draft.yml
+      - cli/**
       - tools/release.sh
       - version.txt
   workflow_dispatch:
@@ -58,11 +59,16 @@ jobs:
     timeout-minutes: 5
     permissions:
       actions: read
-      contents: write
+      contents: read
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      - name: Compare the version with the manifest and the notes
+        run: |
+          version=$(cat version.txt)
+          test "$version" = "$(jq -r '.["."]' .release-please-manifest.json)"
+          test "$version" = 0.0.0 || grep -qxF "## $version" CHANGELOG.md
       - run: gh run download "$GITHUB_RUN_ID" --pattern 'boot-*' --dir parts && mkdir dist && mv parts/*/boot-*.tar.gz dist/
         env:
           GH_TOKEN: ${{ github.token }}
@@ -71,14 +77,28 @@ jobs:
         with:
           name: release
           path: dist/
-      - if: inputs.draft && github.ref == 'refs/heads/main'
-        env:
+  draft:
+    needs: package
+    if: inputs.draft && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - env:
           GH_TOKEN: ${{ github.token }}
         run: |
           version=$(cat version.txt)
           test "$version" != 0.0.0
-          grep -qF "\"$version\"" .release-please-manifest.json
-          grep -qF "$version" CHANGELOG.md
+          # A release on an existing tag would take the commit of that tag, not this one.
+          tags=$(git ls-remote --tags origin "refs/tags/v$version")
+          test -z "$tags"
           if gh release view "v$version" >/dev/null 2>&1; then exit 1; fi
+          gh run download "$GITHUB_RUN_ID" --name release --dir dist
+          awk -v heading="## $version" '/^## /{ on = ($0 == heading); next } on' CHANGELOG.md > notes.md
           case $version in *-*) set -- --prerelease ;; esac
-          gh release create "v$version" dist/* --draft "$@" --target "$GITHUB_SHA" --title "Blood Boot v$version" --notes-file CHANGELOG.md
+          gh release create "v$version" dist/* --draft "$@" --target "$GITHUB_SHA" --title "Blood Boot v$version" --notes-file notes.md
