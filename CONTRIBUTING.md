@@ -58,7 +58,7 @@ These take a few seconds and need no compiler. For a change to the modules, the 
 python3 tools/toolchain.py install .blood-toolchain
 ```
 
-After a change in `packages/`, run the tests of the modules:
+After a change in `packages/`, run the tests of the modules. After a change in `cli/`, run the same three in that folder, with `../.blood-toolchain/blood`:
 
 ```sh
 .blood-toolchain/blood check
@@ -66,12 +66,14 @@ After a change in `packages/`, run the tests of the modules:
 .blood-toolchain/blood test
 ```
 
+`cli/` carries a copy of the templates in `skills/`. Renew it after you change one: `.blood-toolchain/blood run tools/embed.blood`.
+
 Then run the test that uses what you changed the way a user does:
 
 | You changed | Run |
 |---|---|
-| `packages/` or `skills/` | `python3 tools/test_skill.py .blood-toolchain/blood` |
-| The guide, the template or the generator | `python3 tools/test_guide.py .blood-toolchain/blood` (needs port 8080) |
+| `packages/`, `cli/` or `skills/` | `python3 tools/test_skill.py .blood-toolchain/blood` |
+| The guide, the template or `boot` | `python3 tools/test_guide.py .blood-toolchain/blood` (needs port 8080) |
 | An experiment | The command in its README |
 
 CI runs these and the PostgreSQL tests, so you do not need a database for a small change. It does not run the measurements in `experiments/build-latency` and `experiments/change-impact` or the comparisons with Moskito and with other languages.

@@ -1,6 +1,8 @@
 """Follow docs/guide/first-api.md like a reader: run its commands, make its edits and compare its output."""
+import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -14,11 +16,10 @@ import test_skill
 ROOT = Path(__file__).resolve().parents[1]
 GUIDE = ROOT / "docs/guide/first-api.md"
 SERVE = "API_TOKENS=ada=secret ./server"
-# CI has installed the compiler before this test, so the first block is compared instead of run.
-INSTALL = """git clone https://github.com/karademirmustafa/blood-boot.git
-cd blood-boot
-python3 tools/toolchain.py install .blood-toolchain
-export PATH="$PWD/.blood-toolchain:$PATH"
+# The test uses the compiler that it was given, so the block that installs one is compared instead of run.
+INSTALL = f"""curl -fsSL https://blood-lang.org/install.sh | sh
+export PATH="$HOME/.blood/bin:$PATH"
+blood toolchain install {json.loads((ROOT / "tools/toolchain.json").read_text())["version"]}
 """
 # What each command in the table of short loops must print.
 SHORT_LOOPS = {
@@ -33,33 +34,35 @@ SHORT_LOOPS = {
 
 class Reader:
     def __init__(self, folder, compiler):
-        self.home, self.server = folder, None
-        # The guide clones the repository as blood-boot and works in a folder next to it.
-        (folder / "blood-boot").symlink_to(ROOT)
+        self.folder, self.server = folder, None
         self.project = folder / "my-api"
         self.source = folder / "source"
         test_skill.publish(self.source)
-        self.environment = {**os.environ, "PATH": f"{compiler.parent}:{os.environ['PATH']}", "BLOOD_PKG_ALLOW_LOCAL": "1"}
+        tools = folder / ".blood/bin"
+        tools.mkdir(parents=True)
+        (tools / "blood").symlink_to(compiler)
+        self.environment = {**os.environ, "HOME": str(folder), "PATH": f"{tools}:{os.environ['PATH']}", "BLOOD_PKG_ALLOW_LOCAL": "1",
+                            "BLOOD_CACHE_DIR": os.environ.get("BLOOD_CACHE_DIR") or str(Path.home() / ".cache/blood")}
 
     def run(self, command, expected=0):
         """The output as a reader sees it. None accepts any exit code."""
-        folder = self.project if self.project.exists() else self.home / "blood-boot"
-        done = subprocess.run(["bash", "-c", command], cwd=folder, env=self.environment, text=True, timeout=300,
+        done = subprocess.run(["bash", "-c", command], cwd=self.folder, env=self.environment, text=True, timeout=300,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         assert expected is None or done.returncode == expected, f"{command}\n{done.stdout}"
         return done.stdout
 
     def shell(self, block):
         for command in block.splitlines():
-            if command.startswith("cp -r "):
-                # A symlinked checkout would resolve .. elsewhere, so name the target in full.
-                self.run(command.replace("../my-api", str(self.project)))
-                # Use the modules of this checkout, not those already on main.
-                manifest = self.project / "app/package.blood"
-                manifest.write_text(manifest.read_text().replace(test_skill.URL, self.source.as_uri()))
+            if command.startswith("cd "):
+                self.folder = self.folder / command[3:]
+            elif command.startswith("git clone "):
+                # This checkout, not what is already on main.
+                shutil.copytree(ROOT / "cli", self.folder / "blood-boot/cli")
+            elif command == "boot new my-api":
+                self.run(f"{command} --modules {self.source.as_uri()}")
             elif command == SERVE:
                 self.serve()
-            elif command != "cd ../my-api":
+            else:
                 self.run(command)
 
     def serve(self):

@@ -1,6 +1,6 @@
 # Use Blood Boot
 
-Blood Boot is at the feasibility stage. Its modules, a project template and a generator for new resources work today. Nothing is released yet, and names can change.
+Blood Boot is at the feasibility stage. Its modules and a command line tool that starts projects and writes new resources work today. Nothing is released yet, and names can change.
 
 Start with [Build your first API](first-api.md). It goes from a clean checkout to a tested API with a login and a database. If you know Spring Boot, [Find each layer](layers.md) lists the counterpart of each part.
 
@@ -9,8 +9,8 @@ Start with [Build your first API](first-api.md). It goes from a clean checkout t
 | Part | Use it to | Status |
 |---|---|---|
 | [Modules](../../packages/README.md) | Add serving, login, database errors and API descriptions to a Blood service, one at a time | Available |
-| [Templates](../../skills/blood-boot/SKILL.md#start-a-project) | Start a project on SQLite or PostgreSQL | Available |
-| [Resource generator](../../skills/blood-boot/SKILL.md#add-a-resource) | Write a table, its API and its tests with one command | Available |
+| [`boot new`](../../skills/blood-boot/SKILL.md#start-a-project) | Start a project on SQLite or PostgreSQL | Available |
+| [`boot add` and `boot remove`](../../skills/blood-boot/SKILL.md#add-a-resource) | Write a table, its API and its tests with one command, or remove them | Available |
 | [Skill for coding agents](../../README.md#use-it-with-a-coding-agent) | Teach an agent all of this | Available |
 | [Pinned toolchain](../../experiments/toolchain/README.md) | Install one exact Blood release and prove that it builds the same binary twice | Available |
 | [Comparison of Blood backends](../../research/ALTERNATIVES.md) | Decide between plain Blood, Moskito and Plasma | Available |
