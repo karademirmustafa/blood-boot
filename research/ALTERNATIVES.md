@@ -16,6 +16,8 @@ Reviewed on 2027-01-01 for [BB-003](https://github.com/karademirmustafa/blood-bo
 
 ## Coverage
 
+This is the state before Blood Boot had modules. [A newer comparison](MOSKITO.md) with Moskito is kept up to date.
+
 "Run" means we ran it, with the evidence below the table. "Docs" means its documentation says so. "Planned" is on its roadmap. "No" means we found nothing.
 
 | Planned for Blood Boot | Blood packages | Moskito | Plasma |
