@@ -149,9 +149,9 @@ Lock {
       name: "rules"
       url: "https://github.com/karademirmustafa/blood-rules.git"
       version: "0.1.0"
-      ref: "refs/heads/main"
-      commit: "39d6a00742fe9847b6b697a6a76c7670c34e0411"
-      hash: "blake3:e8b53ca6c043594ae37b40e9867a358782d02d7bb600134f87d9acb720effd9b"
+      ref: "refs/tags/v0.1.0"
+      commit: "f475416b12aa63f88c7f088c0d16f9ed0fd3c84e"
+      hash: "blake3:7630f00b698a42448df7fcf43052aa05f26947d4f79da0de11545fe5022d430c"
     }
     LockedDep {
       name: "schedule"

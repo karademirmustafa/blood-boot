@@ -1,6 +1,6 @@
 # Use Blood Boot
 
-Blood Boot is a preview. Its modules and a command line tool that starts projects and writes new resources work today. Names can change until 0.1.0.
+Blood Boot has modules for the layers of an API, and a command line tool that starts projects and writes new resources. Names stay the same [within 0.1.x](../VERSIONS.md).
 
 Start with [Build your first API](first-api.md). It goes from a clean checkout to a tested API with a login and a database. If you know Spring Boot, [Find each layer](layers.md) lists the counterpart of each part.
 

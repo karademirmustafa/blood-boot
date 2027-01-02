@@ -20,7 +20,7 @@ The `export` lasts until you close the terminal. Then download `boot`, the comma
 (
   set -e
   file="boot-$(uname -s)-$(uname -m).tar.gz"
-  from=https://github.com/karademirmustafa/blood-boot/releases/download/v0.1.0-alpha.1
+  from=https://github.com/karademirmustafa/blood-boot/releases/download/v0.1.0
   cd "$(mktemp -d)"
   curl -fsSLO "$from/$file" -O "$from/SHA256SUMS"
   grep "$file" SHA256SUMS | shasum -a 256 -c

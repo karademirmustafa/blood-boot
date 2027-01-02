@@ -2,18 +2,21 @@
 /// The limits are so high that the load never reaches them.
 namespace app
 
+/// Every setting of the app. A variable that is not listed here is ignored.
+const NAMES: [str; 9] = ["DATABASE_URL", "DATABASE_CA_FILE", "HOST", "PORT", "THREADS", "STOP_DELAY", "API_TOKENS", "API_ROLES", "WEB_ORIGINS"]
+
 @derive(config.Config)
 struct Settings {
-    @config.Config(env: "HOST") host: str = "127.0.0.1",
-    @config.Config(env: "PORT") port: u16 = 8080,
-    @config.Config(env: "THREADS") threads: u64 = 10,
+    @config.Config(key: "HOST") host: str = "127.0.0.1",
+    @config.Config(key: "PORT") port: u16 = 8080,
+    @config.Config(key: "THREADS") threads: u64 = 10,
     /// Seconds to go on serving after SIGTERM, until a load balancer has seen that `/readyz` answers 503.
-    @config.Config(env: "STOP_DELAY") stop_delay: u64 = 0,
-    @config.Config(env: "API_TOKENS") tokens: std.Redacted<str>,
+    @config.Config(key: "STOP_DELAY") stop_delay: u64 = 0,
+    @config.Config(key: "API_TOKENS") tokens: std.Redacted<str>,
     /// Who may do more than others, such as `ada=admin,bob=editor`.
-    @config.Config(env: "API_ROLES") roles: str = "",
+    @config.Config(key: "API_ROLES") roles: str = "",
     /// Origins of the web pages that may call the API, such as `https://app.example.com`.
-    @config.Config(env: "WEB_ORIGINS") web_origins: str = "",
+    @config.Config(key: "WEB_ORIGINS") web_origins: str = "",
 }
 
 /// Each thread runs this, and all of them share the rest.
@@ -34,7 +37,8 @@ pub fn main() fails { UnknownCommand, boot.auth.InvalidLimit, boot.login.Invalid
     provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, log.Stderr(.{}), crypto.awslc.Sys, crypto.awslc.Live, tls.awslc.Sys, tls.awslc.Live } {
         let args = std.os.args()
         if args.len() > 0 && args != ["migrate"] && args != ["pending"] { fail UnknownCommand {} }
-        let storage = config.Loader.new().with_env_keys(["DATABASE_URL", "DATABASE_CA_FILE", "THREADS"]).decode<Storage>()?
+        let found = boot.settings.read(NAMES)?
+        let storage = boot.settings.decode<Storage>(found)?
         let pool = open_database(storage, args.is_empty())?
         defer pool.close()
         provide { sql.pg.Pooled(pool), Said, boot.data.Explained } {
@@ -48,7 +52,7 @@ pub fn main() fails { UnknownCommand, boot.auth.InvalidLimit, boot.login.Invalid
             }
             boot.data.migrated(migrations())?
         }
-        let settings = config.Loader.new().with_env_keys(["HOST", "PORT", "THREADS", "STOP_DELAY", "API_TOKENS", "API_ROLES", "WEB_ORIGINS"]).decode<Settings>()?
+        let settings = boot.settings.decode<Settings>(found)?
         let origins = boot.web.origins(settings.web_origins)?
         let login = boot.login.Login.own("http://localhost:${settings.port}")?
         defer login.close()
