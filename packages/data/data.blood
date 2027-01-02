@@ -40,13 +40,17 @@ const SQLITE_WAITS: u64 = 120
 /// `sql.migrate` for several processes at once: one applies a migration while the others wait, and
 /// then they find nothing to do. Each migration keeps a transaction of its own.
 pub fn migrate(migrations: [sql.Migration]) -> u64 needs { sql.Db } fails { sql.Error } {
-    // Two branches can add the same version. Notice that before the first of them is saved.
-    for i in 1..migrations.len() {
-        if migrations[i].version <= migrations[i - 1].version { fail sql.Error.Usage }
-    }
+    in_order(migrations)?
     let count: u64 = 0
     for i in 0..migrations.len() { count += migrate_last(migrations[0..i + 1])? }
     count
+}
+
+/// Two branches can add the same version. Notice that before the first of them is saved.
+priv fn in_order(migrations: [sql.Migration]) fails { sql.Error } {
+    for i in 1..migrations.len() {
+        if migrations[i].version <= migrations[i - 1].version { fail .Usage }
+    }
 }
 
 /// Applies the last one, because those before it are already saved.
@@ -86,8 +90,9 @@ priv fn migrate_locked(migrations: [sql.Migration]) -> u64 needs { sql.Db } fail
     })?
 }
 
-/// What `migrate` would apply now. Changes nothing.
-pub fn pending(migrations: [sql.Migration]) -> Vec<sql.Migration> needs { sql.Db } fails { sql.Error } {
+/// What `migrate` would apply now. Only reads, and fails where `migrate` would refuse the list.
+pub fn pending(migrations: [sql.Migration]) -> Vec<sql.Migration> needs { sql.Db, std.Log } fails { sql.Error } {
+    in_order(migrations)?
     let known = if sql.Db.dialect() is .Sqlite {
         sql"SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'".scalar<i64>()? > 0
     } else {
@@ -98,7 +103,13 @@ pub fn pending(migrations: [sql.Migration]) -> Vec<sql.Migration> needs { sql.Db
     for migration in migrations {
         match applied.find(|row| row.version == migration.version) {
             .Some(row) => { if row.checksum != sql.Migration.checksum(migration.up) { fail .MigrationMismatch { version: migration.version } } }
-            .None => waiting.push(migration.clone())
+            .None => {
+                if applied.any(|row| row.version > migration.version) {
+                    std.Log.error("a later migration already ran, give this one a higher version", [.Int("version", migration.version)])
+                    fail .Usage
+                }
+                waiting.push(migration.clone())
+            }
         }
     }
     waiting
@@ -135,25 +146,30 @@ pub fn plan(migrations: [sql.Migration]) -> str {
 /// it also finds them in a text or a comment, and cannot see what a function or trigger does.
 pub fn losses(statements: str) -> Vec<str> {
     let words: Vec<str> = []
-    let start: u64 = 0
+    // What stands in front of each word, such as spaces or the end of a statement.
+    let gaps: Vec<str> = []
+    let (start, end): (u64, u64) = (0, 0)
     for i in 0..statements.len() + 1 {
-        let inside = i < statements.len() && is_word(statements.byte(i))
-        if !inside {
-            if i > start { words.push(statements[start..i].clone()) }
-            start = i + 1
+        if i < statements.len() && is_word(statements.byte(i)) { continue }
+        if i > start {
+            words.push(statements[start..i].clone())
+            gaps.push(statements[end..start].clone())
+            end = i
         }
+        start = i + 1
     }
     let found: Vec<str> = []
     for i in 0..words.len() {
         let before = if i > 0 { words[i - 1].clone() } else { "" }
         let second = if i > 1 { words[i - 2].clone() } else { "" }
         let after = if i + 1 < words.len() { words[i + 1].clone() } else { "" }
+        let first = i == 0 || gaps[i].contains(";")
         let loses = match words[i].len() {
-            4 => one_of(words[i], "DROP") && !one_of(after, "INDEX NOT DEFAULT CONSTRAINT VIEW TRIGGER FUNCTION")
+            4 => one_of(words[i], "DROP") && !one_of(after, "NOT DEFAULT CONSTRAINT") && !(first && one_of(after, "INDEX VIEW TRIGGER FUNCTION"))
                 // `ALTER COLUMN x TYPE` can cut a value off.
                 || one_of(words[i], "TYPE") && (one_of(before, "DATA") || one_of(second, "COLUMN ALTER"))
             // `ON DELETE` belongs to a foreign key, and `FOR UPDATE` only locks.
-            _ => one_of(words[i], "DELETE TRUNCATE UPDATE REPLACE") && !one_of(before, "ON FOR")
+            _ => one_of(words[i], "DELETE TRUNCATE UPDATE REPLACE") && !(one_of(before, "ON FOR") && gaps[i].trim_matches(" ").is_empty())
         }
         if loses && !found.any(|word| word.eq_ignore_ascii_case(words[i])) { found.push(words[i].clone()) }
     }
