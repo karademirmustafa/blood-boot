@@ -17,10 +17,10 @@ sql"SELECT ${Task.cols()} FROM ${Task.table()} $only ORDER BY ${boot.query.asc(t
 
 ## Check it
 
-From the repository root, with the [pinned toolchain](../toolchain/README.md). `--measure` adds the timings.
+From the repository root, with the [pinned toolchain](../toolchain/README.md). `query-cost` in place of `queries` takes the timings below.
 
 ```sh
-python3 experiments/queries/verify.py .blood-toolchain/blood
+(cd tools/trials && PATH="$PWD/../../.blood-toolchain:$PATH" blood run -- queries)
 ```
 
 The compiler refuses a value of another type, a column that does not exist, `.None` for a column without NULL, and a join of an id and a text. It does not read the SQL around these parts. Columns written as text, such as those of `Line`, are only checked when a test runs the query.

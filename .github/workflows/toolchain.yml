@@ -86,10 +86,11 @@ jobs:
             grep -q '"http"' "$module/package.blood" || sed -i.bak '/\["http"/d' "$alone/workspace.blood"
             (cd "$alone" && "$blood" pkg lock && "$blood" check && "$blood" test) || exit 1
           done
-      - run: python3 experiments/http/verify.py .blood-toolchain/blood
-      - run: python3 experiments/queries/verify.py .blood-toolchain/blood
-      - run: python3 experiments/service-call/verify.py .blood-toolchain/blood
-      - run: python3 experiments/identity-provider/verify.py .blood-toolchain/blood
+      - name: Try the experiments
+        run: |
+          PATH="$PWD/.blood-toolchain:$PATH"
+          cd tools/trials
+          for trial in http queries service-call identity-provider; do blood run -- "$trial" || exit 1; done
       - run: python3 experiments/openapi/verify.py .blood-toolchain/blood
   # Apart from `verify`, so that both end within their limit on macOS.
   projects:
@@ -105,7 +106,7 @@ jobs:
           persist-credentials: false
       - run: sh tools/install-blood.sh .blood-toolchain
       - run: python3 experiments/addresses/run.py .blood-toolchain/blood
-      - run: python3 experiments/layers/verify.py .blood-toolchain/blood
+      - run: PATH="$PWD/.blood-toolchain:$PATH" && cd tools/trials && blood run -- layers
       - run: PATH="$PWD/.blood-toolchain:$PATH" && cd tools/trials && blood run -- sqlite
       - run: PATH="$PWD/.blood-toolchain:$PATH" && cd tools/trials && blood run -- guide
   container:

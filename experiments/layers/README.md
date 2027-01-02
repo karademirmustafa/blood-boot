@@ -5,7 +5,7 @@ A small shop with a file for each layer: [requests, responses and the mapper](ap
 From the repository root, with the [pinned toolchain](../toolchain/README.md):
 
 ```sh
-python3 experiments/layers/verify.py .blood-toolchain/blood
+(cd tools/trials && PATH="$PWD/../../.blood-toolchain:$PATH" blood run -- layers)
 ```
 
 It tests and builds the app and fails if the guide quotes code that the app does not have.

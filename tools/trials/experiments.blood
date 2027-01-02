@@ -1,0 +1,91 @@
+/// The checks of the experiments that need no other program.
+namespace boot.trials
+
+/// A copy of an experiment, next to the modules of this checkout.
+fn experiment(folder: str, name: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let project = "$folder/project"
+    copy_tree("experiments/$name", project)?
+    copy_tree("packages", "$project/packages")?
+    project
+}
+
+/// The HTTP reference answers several requests over one connection.
+fn try_http(folder: str) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { Refused, std.sys.IoError } {
+    let binary = "$folder/server"
+    blood("$ROOT/experiments/http", "build -o $binary")?
+    let port = free_port()?
+    let server = Server { child: start(folder, binary, ["$port"], [], .Inherit)?, port }
+    defer { server.stop() }
+    let waited = std.time.Timer.start()
+    while !listens(port) {
+        expect("the server starts", waited.elapsed_ms() < 5_000)?
+        pause(10)?
+    }
+    with_timeout(std.time.seconds(10)) { converse(port)? } catch { std.tasks.Timeout {} => fail Refused { reason: "The server does not answer" }, _ => ?, }
+    server.ends()?
+    say("The server has ${std.sys.Fs.read(binary)?.len()} bytes")
+}
+
+fn converse(port: u16) needs { std.sys.Net } fails { Refused, std.sys.IoError } {
+    let server = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None)?
+    defer { std.sys.Net.close_quiet(move server) }
+    let json = "{\"message\":\"Hello, World!\"}"
+    for (line, status, kind, body, length) in [
+        ("GET /plaintext", 200u64, "text/plain", "Hello, World!", 13u64),
+        ("GET /json", 200, "application/json", json, 27),
+        ("HEAD /json", 200, "application/json", "", 27),
+        ("GET /missing", 404, "text/plain", "Not Found\n", 10),
+        ("POST /json", 405, "text/plain", "Method Not Allowed\n", 19),
+    ] {
+        std.sys.Net.send(server, std.bytes.of_str("$line HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\n\r\n").view_of())?
+        let rx = std.bytes.Bytes.new()
+        // Anything after the body would be the start of the next answer.
+        while true {
+            let parts = std.text.from_utf8_lossy(rx.view_of()).splitn("\r\n\r\n", 2)
+            if parts.len() == 2 && parts[1].len() >= body.len() { break }
+            expect("the server keeps the connection for $line", std.sys.Net.recv(server, mut rx)? > 0)?
+        }
+        let reply = reply_of(std.text.from_utf8_lossy(rx.view_of()))
+        expect("$line answers $status with `$body` as $kind, not:\n${reply.head}\n\n${reply.body}", reply.status == status && reply.header("Content-Type") == kind && reply.body == body)?
+        expect("$line has the right headers:\n${reply.head}", reply.header("Content-Length") == "$length" && !reply.header("Date").is_empty() && (status != 405 || reply.header("Allow") == "GET, HEAD"))?
+    }
+}
+
+/// The typed queries work, and the compiler refuses wrong ones.
+fn try_queries(folder: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Refused, std.sys.IoError } {
+    let project = "$folder/project"
+    copy_tree("experiments/queries", project)?
+    copy_tree("packages/query", "$project/query")?
+    for words in ["check", "test"] { blood(project, words)? }
+    for (what, query, reason) in [
+        ("a value of another type", "boot.query.eq(Task.c().minutes, \"long\")", "expected `i64`, found `str`"),
+        ("a column that does not exist", "boot.query.eq(Task.c().titel, \"milk\")", "did you mean `title`"),
+        ("NULL in a column that has none", "boot.query.eq(Task.c().title, .None)", "type_mismatch"),
+        ("a join of an id and a text", "boot.query.same(Task.c().project_id, Project.c().name)", "type_mismatch"),
+    ] {
+        std.sys.write_text("$project/app/wrong.blood", "namespace app\n\nfn wrong() -> sql.Query { $query }\n")?
+        let done = output(project, "blood", ["check"], [], 300)?
+        let text = "${done.stdout}${done.stderr}"
+        expect("the compiler refuses $what with $reason:\n$text", code_of(done) != 0 && text.contains(reason) && text.contains("1 definition(s) refused"))?
+    }
+}
+
+/// What typed columns cost, on a machine that does nothing else.
+fn time_queries(folder: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Refused, std.sys.IoError } {
+    let project = "$folder/project"
+    copy_tree("experiments/queries", project)?
+    copy_tree("packages/query", "$project/query")?
+    blood(project, "build app.main -o server")?
+    say(output(project, "$project/server", [], [], 300)?.stderr)
+}
+
+/// The example works, and the guide quotes it exactly.
+fn try_layers(folder: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Refused, std.sys.IoError, std.Malformed } {
+    let project = experiment(folder, "layers")?
+    let code = ""
+    for entry in std.sys.Fs.list("$project/app")? { if entry.name.ends_with(".blood") { code.push("${std.sys.Fs.read_text("$project/app/${entry.name}")?}\n") } }
+    let quotes: Vec<str> = [part.splitn("\n```", 2)[0].clone() for part in std.sys.Fs.read_text("$ROOT/docs/guide/layers.md")?.split("```blood\n")[1..]]
+    expect("the guide quotes the example", !quotes.is_empty())?
+    for quote in quotes { expect("the example has what the guide quotes:\n$quote", code.contains("$quote\n"))? }
+    for words in ["check", "test", "build app.main -o server"] { blood(project, words)? }
+}

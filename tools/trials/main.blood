@@ -32,7 +32,13 @@ fn run(name: str) -> str needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys
             "sqlite" => try_template(folder, false)?,
             "postgres" => try_template(folder, true)?,
             "guide" => try_guide(folder)?,
-            _ => fail Refused { reason: "Name a trial: sqlite, postgres or guide" },
+            "http" => try_http(folder)?,
+            "queries" => try_queries(folder)?,
+            "query-cost" => time_queries(folder)?,
+            "layers" => try_layers(folder)?,
+            "service-call" => try_service_call(folder)?,
+            "identity-provider" => try_identity_provider(folder)?,
+            _ => fail Refused { reason: "Name a trial: sqlite, postgres, guide, http, queries, query-cost, layers, service-call or identity-provider" },
         }
         if std.tasks.scope_cancelled() { "Interrupted" } else { "" }
     } catch {
