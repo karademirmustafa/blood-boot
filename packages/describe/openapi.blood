@@ -76,7 +76,11 @@ fn operation(e: http.EndpointContract, types: Types, mut ids: Vec<str>) -> std.j
         match p.location {
             .Header if p.wire_name.lower() == "authorization" => op.push("security", list([object([("bearer", list([]))])])),
             .Body => op.push("requestBody", body("application/json", schema(p.type_name, type_of(e, known, p.name)?))),
-            .Form => op.push("requestBody", body("application/x-www-form-urlencoded", schema(p.type_name, type_of(e, known, p.name)?))),
+            .Form => {
+                let t = type_of(e, known, p.name)?
+                check_fields(e, t)?
+                op.push("requestBody", body("application/x-www-form-urlencoded", schema(p.type_name, t)))
+            },
             // With `@http.body` or `@http.form` beside it, that one says more.
             .RawBody => if !e.params.any({ q => q.location is .Body | .Form }) { op.push("requestBody", body("application/octet-stream", object([]))) },
             _ => push_parameters(mut parameters, e, p, type_of(e, known, p.name)?)?,
@@ -123,13 +127,26 @@ fn push_parameters(mut out: Vec<std.json.Value>, e: http.EndpointContract, p: ht
     }
     // The contract marks a query struct only by this. Any other struct is one value with a text form of its own.
     if !(p.location is .Query) || p.required || optional is .Some(_) || inside(p.type_name, "Vec<") is .Some(_) {
-        fail unsupported(e, "reads ${p.wire_name} as a struct, whose text form is not known")
+        fail struct_as_text(e, p.wire_name)
     }
+    check_fields(e, t)?
     for i in 0..keys.len() {
         let field = without_null(values.get(i))
         // A missing list is an empty one.
         let list = field.get_view("type") is .Some(.Str { value }) && value == "array"
         out.push(parameter(keys.get(i), p.location, field, !list && is_required(t.schema, keys.get(i))))
+    }
+}
+
+fn struct_as_text(e: http.EndpointContract, name: str) -> Unsupported { unsupported(e, "reads $name as a struct, whose text form is not known") }
+
+/// Each field of a query struct or a form arrives as text.
+fn check_fields(e: http.EndpointContract, t: Type) fails { Unsupported } {
+    let .Some(.Object { keys, values }) = t.schema.get_view("properties") else { return }
+    for i in 0..keys.len() {
+        let field = without_null(values.get(i))
+        let item = field.get_view("items") ?? field
+        if item.get_view("properties") is .Some(_) { fail struct_as_text(e, keys.get(i)) }
     }
 }
 

@@ -61,6 +61,26 @@ service Teams {
     fn read_team(team: TeamId) -> str
 }
 
+@derive(Copy, http.Query, std.Json, std.JsonSchema)
+struct OneTeam { team: Option<TeamId> }
+
+@derive(http.Query, std.Json, std.JsonSchema)
+struct ManyTeams { teams: Vec<TeamId> }
+
+@derive(http.Api, Typed)
+service QueryTeam {
+    @http.get(path: "/one")
+    @http.query_struct(filter)
+    fn one(filter: OneTeam) -> str
+}
+
+@derive(http.Api, Typed)
+service FormTeams {
+    @http.post(path: "/many")
+    @http.form(teams)
+    fn many(teams: ManyTeams) -> str
+}
+
 /// Another namespace with a type of the same name.
 @derive(Copy, std.Json, std.JsonSchema)
 struct other.Item { size: u8 }
@@ -153,6 +173,8 @@ test "what cannot be described is refused by name" {
     assert reason(Files.Http.contract(), Files.types()) == "GET /files/*path has a wildcard, which OpenAPI does not know"
     assert reason(Outer.Http.contract(), Outer.types()) == "GET /v1/teams/{team}/items has no types. Add those of a mounted service with `mounted`"
     assert reason(Teams.Http.contract(), Teams.types()) == "GET /teams reads team as a struct, whose text form is not known"
+    assert reason(QueryTeam.Http.contract(), QueryTeam.types()) == "GET /one reads team as a struct, whose text form is not known"
+    assert reason(FormTeams.Http.contract(), FormTeams.types()) == "POST /many reads teams as a struct, whose text form is not known"
     assert reason(Mall.Http.contract(), Mall.types().mounted("/shop", other.Shop.types())) == "two different types are called Item"
     assert reason(Files.Http.contract(), Items.types()) == "GET /files/*path has no types. Add those of a mounted service with `mounted`"
 }
