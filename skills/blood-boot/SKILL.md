@@ -10,7 +10,7 @@ Blood Boot is a set of small, independent modules on top of Blood's own `http` a
 | Module | Use it for |
 |---|---|
 | `boot.web` | `serve` with a clean stop, `serve_threads` for several requests at once, `Cors` for web pages on other origins, `Logged` for a log of each request, `Traced` for calls to other services, and `Health`, which answers `/healthz` |
-| `boot.auth` | `Tokens` and `Guard`: bearer tokens, checked before a handler runs. `Limited`: a limit of requests per user, see [Deploy](#deploy) |
+| `boot.auth` | `Tokens` and `Guard`: bearer tokens, checked before a handler runs. `Provider`: tokens of an [identity provider](#accept-tokens-of-an-identity-provider). `Limited`: a limit of requests per user, see [Deploy](#deploy) |
 | `boot.metrics` | Requests, errors and times by route for Prometheus. See [Deploy](#deploy) |
 | `boot.data` | `stored`, `found` and `text`: database results and input as 404, 409, 422, 500 or 503. `Problems`: every wrong field in one 422. `Logged`: failed SQL in the log |
 
@@ -95,6 +95,16 @@ Follow this [example](https://github.com/karademirmustafa/blood-boot/tree/main/e
 - Set `with_timeout` on each request and `deadline_ms` for all attempts. The defaults wait up to 60 seconds for each attempt, and the thread serves nobody else meanwhile, not even `/healthz`.
 - `Retry` repeats a GET, PUT or DELETE, but not a POST. Keep it so, unless the other service recognizes a repeated request.
 - Answer 503 when the other service does not answer, and do not pass its error text on.
+
+## Accept tokens of an identity provider
+
+The templates read fixed tokens from `API_TOKENS`. To let users sign in with a service such as Auth0 or Keycloak, follow this [example](https://github.com/karademirmustafa/blood-boot/tree/main/experiments/identity-provider):
+
+1. Add `tls` and the two `awslc` packages of the example to `app/package.blood`, and `std.tasks.PoolTasks` and its layers from `crypto.awslc.Sys` to `http.Client.Reactor` to `main`, each only if it is not there yet. Write `http.Client.Reactor(.{})`, which accepts only HTTPS and public addresses. In the SQLite template, also remove the grant for `["http", "tls"]` from `workspace.blood`. Run `blood pkg lock`.
+2. Replace the setting `API_TOKENS` with the three `OIDC_` settings. The audience is the name of your API at the provider.
+3. Create `boot.auth.Keys` once, and replace `boot.auth.Tokens(...)` with `boot.auth.Provider(...)`. `Guard` and `boot.auth.user` stay as they are. In `main`, replace `boot.auth.InvalidTokens` with `boot.auth.KeysUnavailable`.
+
+Pages must send the access token for your API, not the ID token. The name of the user is the `sub` of the token, so existing rows of `API_TOKENS` users do not belong to them. Tell the user that Blood calls its `jwt` package unaudited and not for production, and let them decide.
 
 ## Avoid these mistakes
 

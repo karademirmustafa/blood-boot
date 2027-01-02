@@ -17,14 +17,19 @@ pub layer Tokens(tokens: std.Redacted<str>): Auth fails { InvalidTokens } {
     let users: Vec<(str, std.Redacted<str>)> = parse(tokens)?
 
     fn user(header: Option<str>) -> str fails { Denied } {
-        let .Some(value) = header else { fail Denied.Unknown }
-        let given = value.trim().split_once(" ") ?? fail Denied.Unknown
-        if given.before.lower() != "bearer" { fail Denied.Unknown }
+        let given = bearer(header)?
         for i in 0..users.len() {
-            if users[i].1.eq_str(given.after.trim()) { return users[i].0.clone() }
+            if users[i].1.eq_str(given) { return users[i].0.clone() }
         }
         fail Denied.Unknown
     }
+}
+
+priv fn bearer(header: Option<str>) -> str fails { Denied } {
+    let .Some(value) = header else { fail Denied.Unknown }
+    let given = value.trim().split_once(" ") ?? fail Denied.Unknown
+    if given.before.lower() != "bearer" { fail Denied.Unknown }
+    given.after.trim()
 }
 
 /// The token setting is empty, has an entry without a name or a token, or repeats a token.

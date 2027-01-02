@@ -1,0 +1,114 @@
+namespace boot.auth
+
+/// Providers announce a new key before they use it, so this finds it in time and drops a withdrawn one.
+const MAX_AGE_NS: u64 = 600_000_000_000
+/// Anyone can send a token with an unknown key. This limits how often that makes the service ask the provider.
+const RETRY_NS: u64 = 30_000_000_000
+
+/// The public keys of an identity provider. Create one for all threads.
+pub struct Keys { priv url: str, priv ring: std.sync.Shared<std.sync.Mutex<Ring>> }
+
+priv struct Ring { keys: Vec<(str, crypto.rsa.PublicKey)>, loaded: u64, tried: Option<u64> }
+
+/// An entry of RFC 7517. Other kinds of keys have other fields.
+@derive(std.Json)
+priv struct Jwk { kty: str, kid: Option<str> = .None, alg: Option<str> = .None, @std.Json(rename: "use") purpose: Option<str> = .None, n: Option<str> = .None, e: Option<str> = .None }
+
+@derive(std.Json)
+priv struct Jwks { keys: Vec<Jwk> }
+
+/// The provider did not answer, or not with usable keys.
+@derive(Eq, Show)
+pub struct KeysUnavailable { pub reason: str }
+
+/// `url` is the `jwks_uri` of the provider. Fails if it does not answer now, so that a wrong address shows at the start.
+pub fn Keys.load(url: str) -> Keys needs { http.Client, std.sys.Clock } fails { KeysUnavailable } {
+    let keys = ask(url)?
+    Keys { url: url.clone(), ring: std.sync.Shared.new_mutex<Ring>(Ring { keys, loaded: std.sys.Clock.now(), tried: .None }) }
+}
+
+pub fn Keys.close(move keys: Keys) {
+    let Keys { ring, .. } = move keys
+    ring.release_mutex()
+}
+
+priv fn ask(url: str) -> Vec<(str, crypto.rsa.PublicKey)> needs { http.Client } fails { KeysUnavailable } {
+    let request = http.ClientRequest.get(url).with_timeout(http.ClientTimeout { total_ms: 2_000 }).with_max_response_bytes(256 * 1024)
+    let answer = try { http.Client.execute(request)?.filter_status_ok()?.json<Jwks>()? } catch { error => fail KeysUnavailable { reason: "$error" } }
+    let keys: Vec<(str, crypto.rsa.PublicKey)> = []
+    for entry in answer.keys {
+        if entry.kty != "RSA" || (entry.alg ?? "RS256") != "RS256" || (entry.purpose ?? "sig") != "sig" { continue }
+        let .Some(id) = entry.kid else { continue }
+        let key = try {
+            crypto.rsa.PublicKey.from_components(std.enc.base64_decode_vec(entry.n ?? "", .UrlNoPad)?, std.enc.base64_decode_vec(entry.e ?? "", .UrlNoPad)?)?
+        } catch { _ => fail KeysUnavailable { reason: "a key is not valid" } }
+        keys.push((id.clone(), key))
+    }
+    if keys.is_empty() { fail KeysUnavailable { reason: "no RS256 key with an ID" } }
+    keys
+}
+
+/// Asks for the keys again if they are old or one is missing. Keeps the old ones if the provider does not answer.
+priv fn Keys.renew(keys: Keys, missing: bool) needs { http.Client, std.Log, std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    let due = keys.ring.with_mutex { mut ring =>
+        let waits = match ring.tried { .Some(at) => std.u64.saturating_sub(now, at) < RETRY_NS, .None => false }
+        if waits || !missing && std.u64.saturating_sub(now, ring.loaded) < MAX_AGE_NS { false } else { ring.tried = .Some(now); true }
+    }
+    if !due { return }
+    match try ask(keys.url) {
+        .Ok(fresh) => keys.ring.with_mutex { mut ring =>
+            ring.keys = fresh
+            ring.loaded = now
+        }
+        .Err(error) => std.Log.error("the identity provider's keys are unavailable", [.Str("error", error.reason)])
+    }
+}
+
+/// Accepts access tokens that an identity provider signed with RS256 for this `audience`. The name of the user is `sub`.
+/// Asks the provider only for its keys, so a token works until it expires, also after a logout.
+pub layer Provider(keys: Keys, issuer: str, audience: str): Auth needs { http.Client, crypto.Crypto, std.Log, std.sys.Clock } {
+    fn user(header: Option<str>) -> str fails { Denied } {
+        let token = bearer(header)?
+        keys.renew(false)
+        match try checked(keys, token, issuer, audience) {
+            .Ok(name) => name
+            .Err(error) => {
+                let reason = "$error"
+                std.Log.info("token refused", [.Str("error", reason)])
+                fail Denied.Unknown
+            }
+        }
+    }
+}
+
+priv fn checked(keys: Keys, token: str, issuer: str, audience: str) -> str needs { http.Client, crypto.Crypto, std.Log, std.sys.Clock } fails { jwt.Error } {
+    let id = jwt.peek_raw_header_with(token)?.kid ?? ""
+    let key = keys.find(id)
+    if key is .None {
+        keys.renew(true)
+        key = keys.find(id)
+    }
+    let .Some(key) = key else { fail .InvalidSignature }
+    let rules = jwt.Validation {
+        allowed_algorithms: jwt.AlgorithmSet.empty(),
+        now: std.sys.Clock.wall().ns / 1_000_000_000,
+        leeway: 60,
+        require_sub: true,
+        issuer: .Some(issuer.clone()),
+        audience: .Contains(audience.clone()),
+    }
+    let verified = jwt.verify_with(token, ["RS256"], rules, jwt.MAX_EXTERNAL_SIG_BYTES) { _, signed, signature =>
+        key.verify(.Pkcs1v15, .Sha256, signed, signature) ?? false
+    }?
+    let name = verified.claims.sub ?? ""
+    if name.is_empty() { fail .InvalidSubject }
+    name
+}
+
+priv fn Keys.find(keys: Keys, id: str) -> Option<crypto.rsa.PublicKey> {
+    keys.ring.with_mutex { mut ring =>
+        for i in 0..ring.keys.len() { if ring.keys[i].0 == id { return .Some(ring.keys[i].1.clone()) } }
+        .None
+    }
+}
