@@ -11,7 +11,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
-import test_skill  # noqa: E402
+import project as starter  # noqa: E402
 
 DEFINITION = re.compile(r'^(?:(?:pub|priv|shareable) )*(fn|struct|enum|const|service|layer|impl|type|test)\b ?("[^"]*"|[\w.]*)')
 
@@ -84,10 +84,10 @@ def main(compiler):
         for file in ("workspace.blood", "package.lock"):
             shutil.copy(ROOT / file, modules)
         source, project = work / "source", work / "project"
-        test_skill.publish(source)
-        tool = test_skill.build_tool(compiler, work)
-        test_skill.start(tool, compiler, project, source)
-        test_skill.run(tool, "add", "Task", "tasks", "title:text", "minutes:int", cwd=project)
+        starter.publish(source)
+        tool = starter.build_tool(compiler, work)
+        starter.start(tool, compiler, project, source)
+        starter.run(tool, "add", "Task", "tasks", "title:text", "minutes:int", cwd=project)
         for label, folder, place in (("API with two resources", "app", project), ("Modules", "packages", modules)):
             print(label, dict(measure(compiler, place, folder)))
 

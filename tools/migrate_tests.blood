@@ -1,4 +1,4 @@
-// test_skill.py copies this into a project made from the SQLite template.
+// tools/trials copies this into a project made from the SQLite template.
 namespace app
 
 fn step(version: i64, move up: str) -> sql.Migration { sql.Migration { version, name: "step", up } }

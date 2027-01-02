@@ -1,0 +1,260 @@
+/// What only the PostgreSQL template has to get right: its addresses, certificates, a pooler, and a database that goes away.
+namespace boot.trials
+
+fn database(name: str = "DATABASE_URL") -> str needs { std.sys.Env } fails { Refused } { std.sys.Env.var_non_empty(name) ?? fail Refused { reason: "Name an empty PostgreSQL database in $name" } }
+
+/// What follows # hides the schema from the driver. The test must stop before it writes anywhere else.
+fn try_wrong_addresses(project: str) needs { std.sys.Env, std.sys.Process } fails { Refused } {
+    let url = database("TEST_DATABASE_URL")?
+    for (wrong, error) in [("$url#x", "SearchPathIsIgnored"), (url.split("?")[0].clone(), "SslModeIsNotSet")] {
+        let refused = output(project, "blood", ["test"], [("TEST_DATABASE_URL", wrong.clone())])?
+        expect("the tests stop with $error, not ${refused.stdout}${refused.stderr}", code_of(refused) != 0 && "${refused.stdout}${refused.stderr}".contains(error))?
+    }
+}
+
+/// PostgreSQL and PgBouncer refuse to run as root.
+fn unprivileged(program: str, args: Vec<str>) -> (str, Vec<str>) needs { std.sys.Env, std.sys.Process } fails { Refused } {
+    if output(".", "id", ["-u"])?.stdout.trim() != "0" { return (program.clone(), args.clone()) }
+    let all: Vec<str> = ["-u", "postgres", "--", program.clone()]
+    for one in args { all.push(one.clone()) }
+    ("runuser", all)
+}
+
+/// A PostgreSQL of its own in `folder`, which shows one certificate at a time.
+struct Cluster { folder: str, project: str, programs: str, port: u16 }
+
+fn Cluster.run(c: Cluster, name: str, more: Vec<str>) needs { std.sys.Env, std.sys.Process } fails { Refused, std.sys.IoError } {
+    let args: Vec<str> = ["-D", "data"]
+    for one in more { args.push(one.clone()) }
+    let (program, all) = unprivileged("${c.programs}/$name", args)?
+    // The database server inherits the output and would keep a pipe open.
+    let child = start(c.folder, program, all, [], .Inherit)?
+    defer { (move child).abort() }
+    ends_well(name, mut child, 60)?
+}
+
+/// Gives files to the user that runs the database.
+fn hand_over(path: str) needs { std.sys.Env, std.sys.Process, std.sys.Stdio } fails { Refused } {
+    if unprivileged("", [])?.0 == "runuser" { let _ = must(".", "chown", ["-R", "postgres", path.clone()])? }
+}
+
+/// `hostssl` lets in encrypted connections alone, and `host` all of them.
+fn Cluster.allow(c: Cluster, connections: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Refused, std.sys.IoError } {
+    std.sys.write_text("${c.folder}/data/pg_hba.conf", "$connections all all 127.0.0.1/32 scram-sha-256\n")?
+    hand_over(c.folder)?
+}
+
+fn Cluster.present(c: Cluster, certificate: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Refused, std.sys.IoError } {
+    let file = "${c.folder}/$certificate"
+    c.run("pg_ctl", ["-w", "-l", "log", "-o", "-p ${c.port} -k ${c.folder} -c listen_addresses=127.0.0.1 -c ssl=on -c ssl_cert_file=$file.pem -c ssl_key_file=$file.key", "restart"]) catch { Refused { reason } => fail Refused { reason: "$reason\n${std.sys.Fs.read_text("${c.folder}/log") ?? ""}" }, _ => ?, }
+}
+
+fn Cluster.settings(c: Cluster, mode: str, host: str, trust: str) -> Vec<(str, str)> {
+    let all: Vec<(str, str)> = [("DATABASE_URL", "postgres://boot:secret@$host:${c.port}/postgres$mode")]
+    if !trust.is_empty() { all.push(("DATABASE_CA_FILE", "${c.folder}/$trust.pem")) }
+    all
+}
+
+/// What the app says when it migrates this database.
+fn Cluster.migrate(c: Cluster, mode: str, host: str, trust: str) -> std.sys.Output needs { std.sys.Env, std.sys.Process } fails { Refused } {
+    output(c.project, "${c.project}/server", ["migrate"], c.settings(mode, host, trust))?
+}
+
+/// Two authorities, and certificates of the first one for localhost and for another name.
+fn make_certificates(folder: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Refused, std.sys.IoError } {
+    let key = "-newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes"
+    for name in ["ca", "stranger"] {
+        let _ = must(folder, "openssl", "req -x509 $key -keyout $name.key -out $name.pem -days 2 -subj /CN=$name -addext keyUsage=critical,keyCertSign".split(" "))?
+    }
+    for (name, host) in [("right", "localhost"), ("wrong", "database.example")] {
+        std.sys.write_text("$folder/$name.ext", "subjectAltName=DNS:$host\nextendedKeyUsage=serverAuth\n")?
+        let _ = must(folder, "openssl", "req $key -keyout $name.key -out $name.csr -subj /CN=$host".split(" "))?
+        let _ = must(folder, "openssl", "x509 -req -in $name.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 2 -extfile $name.ext -out $name.pem".split(" "))?
+    }
+}
+
+/// How the app treats certificates.
+fn try_certificates(folder: str, project: str) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { Refused, std.sys.IoError } {
+    let c = Cluster { folder: "$folder/cluster", project: project.clone(), programs: must(".", "pg_config", ["--bindir"])?.trim(), port: free_port()? }
+    std.sys.Fs.create_dir(c.folder)?
+    make_certificates(c.folder)?
+    std.sys.write_text("${c.folder}/password", "secret")?
+    hand_over(c.folder)?
+    c.run("initdb", ["-U", "boot", "--auth=scram-sha-256", "--pwfile=password"])?
+    defer { c.run("pg_ctl", ["-m", "immediate", "stop"]) ?? () }
+    let full = "?sslmode=verify-full"
+    c.allow("hostssl")?
+    c.present("right")?
+    for (what, works, mode, host, trust) in [
+        ("a trusted certificate", true, full.clone(), "localhost", "ca"),
+        ("a certificate unknown to the system", false, full.clone(), "localhost", ""),
+        ("a certificate of another authority", false, full.clone(), "localhost", "stranger"),
+        ("a certificate without this address", false, "?sslmode=require", "127.0.0.1", "ca"),
+    ] { c.accepts(what, works, mode, host, trust)? }
+    try_shared_connections(c)?
+    c.present("wrong")?
+    for mode in [full, "?sslmode=require"] { c.accepts("a certificate for another name with $mode", false, mode, "localhost", "ca")? }
+    c.allow("host")?
+    c.present("right")?
+    c.accepts("a connection without encryption", true, "?sslmode=disable", "localhost", "ca")?
+    for mode in ["", "?sslmode=prefer"] { expect("an address that allows both is refused: $mode", c.migrate(mode, "localhost", "ca")?.stderr.contains("SslModeIsNotSet"))? }
+}
+
+fn Cluster.accepts(c: Cluster, what: str, works: bool, mode: str, host: str, trust: str) needs { std.sys.Env, std.sys.Process } fails { Refused } {
+    let done = c.migrate(mode, host, trust)?
+    if done.timed_out || (code_of(done) == 0) != works { fail Refused { reason: "The app ${if works { "refused" } else { "accepted" }} $what:\n${done.stderr}" } }
+}
+
+/// Several threads share encrypted connections.
+fn try_shared_connections(c: Cluster) needs { std.sys.Clock, std.sys.Env, std.sys.Net, std.sys.Process, std.tasks.Tasks } fails { Refused, std.sys.IoError } {
+    let server = serve(c.project, c.settings("?sslmode=verify-full", "localhost", "ca"), .Inherit)?
+    defer { server.stop() }
+    server.answers(201, "POST /notes", ADA, "{\"text\":\"milk\"}")?
+    let right = std.sync.Atomic.new(0u64)
+    let port = server.port
+    std.tasks.parallel_for(16) { _ => for _ in 0..25 { if ask(port, "GET /notes/1", ADA).status == 200 { let _ = right.fetch_add(1, .AcqRel) } } }
+    expect("400 answers over encrypted connections, not ${right.load(.Acquire)}", right.load(.Acquire) == 400)?
+    server.ends()?
+}
+
+/// The parts of postgres://user:password@host:port/name?settings
+struct Address { user: str, password: str, host: str, port: u16, rest: str }
+
+fn address() -> Address needs { std.sys.Env } fails { Refused } {
+    let url = database()?
+    let parts = (url.split("://").get(1) ?? "").splitn("@", 2)
+    let login = parts[0].splitn(":", 2)
+    let place = (parts.get(1) ?? "").splitn("/", 2)
+    let host = place[0].splitn(":", 2)
+    expect("DATABASE_URL as postgres://user:password@127.0.0.1:5432/name", login.len() == 2 && place.len() == 2 && (host[0] == "127.0.0.1" || host[0] == "localhost"))?
+    let port = (host.get(1) ?? "5432").parse_u64() ?? 5432
+    Address { user: login[0].clone(), password: login[1].clone(), host: host[0].clone(), port: port.to_u16(), rest: place[1].clone() }
+}
+
+/// Two instances read the right rows through a PgBouncer that shares two connections between them.
+fn try_pooler(folder: str, project: str) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { Refused, std.sys.IoError } {
+    let (a, port) = (address()?, free_port()?)
+    // Without max_prepared_statements, PgBouncer does not tell apart what its clients prepared.
+    std.sys.write_text("$folder/pgbouncer.ini", "[databases]\n* = host=${a.host} port=${a.port} user=${a.user} password=${a.password}\n[pgbouncer]\nlisten_addr = 127.0.0.1\nlisten_port = $port\nunix_socket_dir =\nauth_type = any\npool_mode = transaction\nmax_prepared_statements = 0\ndefault_pool_size = 2\n")?
+    hand_over("$folder/pgbouncer.ini")?
+    let (program, args) = unprivileged("pgbouncer", ["-q", "$folder/pgbouncer.ini"])?
+    let pooler = start(folder, program, args, [], .Inherit)?
+    defer {
+        signal(pooler)
+        let _ = pooler.wait_within(5_000_000_000) ?? .None
+        (move pooler).abort()
+    }
+    let waited = std.time.Timer.start()
+    while !listens(port) {
+        expect("PgBouncer starts", waited.elapsed_ms() < 10_000)?
+        pause(50)
+    }
+    let settings: Vec<(str, str)> = [("DATABASE_URL", "postgres://${a.user}@127.0.0.1:$port/${a.rest}")]
+    let first = serve(project, settings, .Inherit)?
+    defer { first.stop() }
+    let second = serve(project, settings, .Inherit)?
+    defer { second.stop() }
+    let (wrong, ports) = (std.sync.Atomic.new(0u64), [first.port, second.port])
+    std.tasks.parallel_for(12) { client => for turn in 0..25u64 {
+        let text = "$client.$turn"
+        let made = ask(ports[client % 2], "POST /notes", ADA, "{\"text\":\"$text\"}").json()
+        let read = ask(ports[(client + turn) % 2], "GET /notes/${(made.get("id") ?? .Null).encode()}", ADA).json()
+        if (read.get("text") ?? .Null).as_str() != .Some(text) { let _ = wrong.fetch_add(1, .AcqRel) }
+    } }
+    expect("every note comes back through the pooler, but ${wrong.load(.Acquire)} of 300 did not", wrong.load(.Acquire) == 0)?
+}
+
+fn listens(port: u16) -> bool needs { std.sys.Net } {
+    let found = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .Some(std.os.Timespec { sec: 1, nsec: 0 })) catch { std.sys.IoError { .. } => return false }
+    std.sys.Net.close_quiet(move found)
+    true
+}
+
+const UP: u8 = 0
+const DOWN: u8 = 1
+const SILENT: u8 = 2
+
+/// Passes connections on to PostgreSQL. It can cut them, or go silent like a network that loses packets.
+struct Link { target: u16, state: std.sync.Atomic<u8>, age: std.sync.Atomic<u64> }
+
+fn Link.set(l: Link, state: u8) {
+    l.state.store(state, .SeqCst)
+    // A silent network loses nothing that arrives later, so end those connections when it is back.
+    if state != SILENT { let _ = l.age.fetch_add(1, .SeqCst) }
+}
+
+fn Link.pass(l: Link, listener: std.os.Fd) needs { std.sys.Net, std.tasks.Tasks } {
+    while !std.tasks.scope_cancelled() {
+        let client = std.sys.Net.accept(listener) catch { std.sys.IoError { .. } => continue }
+        defer { std.sys.Net.close_quiet(move client) }
+        let age = l.age.load(.SeqCst)
+        if l.state.load(.SeqCst) == DOWN { continue }
+        let server = std.sys.Net.connect(std.sys.SocketAddr.localhost(l.target), .None) catch { std.sys.IoError { .. } => continue }
+        defer { std.sys.Net.close_quiet(move server) }
+        std.sys.Net.set_nonblocking(client, true) ?? ()
+        std.sys.Net.set_nonblocking(server, true) ?? ()
+        let over = std.sync.Atomic.new(false)
+        std.tasks.parallel_for(2) { way =>
+            let done = if way == 0 { try l.carry(client, server, age, over) } else { try l.carry(server, client, age, over) }
+            let _ = done
+            over.store(true, .SeqCst)
+        }
+    }
+}
+
+fn Link.carry(l: Link, source: std.os.Fd, sink: std.os.Fd, age: u64, over: std.sync.Atomic<bool>) needs { std.sys.Net, std.tasks.Tasks } fails { std.sys.IoError } {
+    let rx = std.bytes.Bytes.new()
+    while !over.load(.SeqCst) && l.age.load(.SeqCst) == age && !std.tasks.scope_cancelled() {
+        // Never waits in here, because a cut has to end a connection without traffic too.
+        let count = std.sys.Net.recv(source, mut rx) catch { std.sys.IoError { kind: .WouldBlock, .. } => { pause(1); continue }, _ => ?, }
+        if count == 0 { return }
+        if l.state.load(.SeqCst) != SILENT { std.sys.Net.send(sink, rx.view_of())? }
+        rx.clear()
+    }
+}
+
+/// The milliseconds until /readyz answers `status`.
+fn Server.ready(s: Server, status: u64) -> u64 needs { std.sys.Clock, std.sys.Net, std.tasks.Tasks } fails { Refused } {
+    let waited = std.time.Timer.start()
+    while s.get("/readyz", "") != status {
+        expect("/readyz answers $status within 15 seconds", waited.elapsed_ms() < 15_000)?
+        pause(20)
+    }
+    waited.elapsed_ms()
+}
+
+/// /readyz follows the database and a stop, while /healthz and the other requests go on.
+fn try_ready(project: str) needs { std.sys.Clock, std.sys.Env, std.sys.Net, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { Refused, std.sys.IoError } {
+    let a = address()?
+    let link = Link { target: a.port, state: std.sync.Atomic.new(UP), age: std.sync.Atomic.new(0u64) }
+    let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+    defer { std.sys.Net.close_quiet(move listener) }
+    let through = "postgres://${a.user}:${a.password}@127.0.0.1:${std.sys.Net.local_port(listener)?}/${a.rest}"
+    scope {
+        // Each one carries a connection at a time. The app opens fewer.
+        let links = fork { std.tasks.parallel_for(32) { _ => link.pass(listener) } }
+        defer { links.cancel() }
+        let server = serve(project, [("DATABASE_URL", through), ("STOP_DELAY", "3")], .Null)?
+        defer { server.stop() }
+        let times: Vec<u64> = [server.ready(200)?]
+        for (state, status) in [(DOWN, 503u64), (UP, 200), (SILENT, 503), (UP, 200)] {
+            link.set(state)
+            times.push(server.ready(status)?)
+            expect("the server stays healthy", server.get("/healthz", "") == 200)?
+        }
+        signal(server.child)
+        let stopping = std.time.Timer.start()
+        times.push(server.ready(503)?)
+        expect("a stopping server still answers", server.get("/notes", ADA) == 200)?
+        ends_well("The stopped server", mut server.child, 10)?
+        expect("the server waits for STOP_DELAY", stopping.elapsed_ms() > 2_500 && stopping.elapsed_ms() < 5_000)?
+        say("Milliseconds until /readyz showed the start, cut, back, silent, back and stop: $times")
+    }
+    let server = serve(project, [("STOP_DELAY", "60")], .Null)?
+    defer { server.stop() }
+    let _ = server.ready(200)?
+    signal(server.child)
+    let _ = server.ready(503)?
+    // A second signal does not wait.
+    server.ends()?
+}

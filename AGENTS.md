@@ -25,7 +25,7 @@ git log --format=%B origin/main..HEAD | (cd tools/checks && ../../.blood-toolcha
 
 In a fork, compare with `upstream/main` instead.
 
-These checks never qualify as product validation alone. Also run the product tests and the benchmark for the changed behavior. Each directory in `experiments/` lists its own commands. After a change to a template, run `.blood-toolchain/blood run tools/embed.blood`, which copies it into `cli/`. After a change to `cli/` or `tools/checks/`, run `blood check`, `blood lint` and `blood test` of that compiler in that folder. After a change to `packages/`, `cli/` or `skills/`, run `python3 tools/test_skill.py .blood-toolchain/blood`, and `tools/test_guide.py` in the same way after a change to the guide or the template. With `--postgres` it tests the PostgreSQL template and needs `DATABASE_URL`, `TEST_DATABASE_URL`, openssl, PgBouncer and the programs of a PostgreSQL server.
+These checks never qualify as product validation alone. Also run the product tests and the benchmark for the changed behavior. Each directory in `experiments/` lists its own commands. After a change to a template, run `.blood-toolchain/blood run tools/embed.blood`, which copies it into `cli/`. After a change to `cli/`, `tools/checks/` or `tools/trials/`, run `blood check`, `blood lint` and `blood test` of that compiler in that folder. After a change to `packages/`, `cli/` or `skills/`, run `(cd tools/trials && PATH=$PWD/../../.blood-toolchain:$PATH blood run -- sqlite)`, and `python3 tools/test_guide.py .blood-toolchain/blood` after a change to the guide or the template. `sqlite` needs the `sqlite3` command. With `postgres` instead, the trial tests the PostgreSQL template and needs `DATABASE_URL`, `TEST_DATABASE_URL`, openssl, PgBouncer and the programs of a PostgreSQL server.
 
 ## Layout
 
@@ -36,7 +36,7 @@ These checks never qualify as product validation alone. Also run the product tes
 | `experiments/` | Feasibility trials in Blood, each with a README and a verifier |
 | `skills/blood-boot` | Skill and project template for people who build with Blood Boot. Not rules for this repository. |
 | `.githooks/` | Fast checks before each commit |
-| `tools/` | Checks and task queue in Blood (`tools/checks`), the pinned compiler, tests and the benchmark runner |
+| `tools/` | Checks and task queue (`tools/checks`) and long tests (`tools/trials`) in Blood, the pinned compiler, older tests and the benchmark runner |
 | `benchmarks/` | Measurement policy and guide |
 | `research/` | Comparisons with existing projects |
 | `docs/` | Workflow, review rubric, writing guide and releases |

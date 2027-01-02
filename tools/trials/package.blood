@@ -1,0 +1,6 @@
+Package {
+    name: "boot.trials"
+    toolchain: "0.0.30"
+    entry: "boot.trials.main"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Scheduler, .Stdio]
+}

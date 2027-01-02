@@ -10,7 +10,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-import test_skill
+import project as starter
 
 ROOT = Path(__file__).resolve().parents[1]
 GUIDE = ROOT / "docs/guide/first-api.md"
@@ -38,8 +38,8 @@ class Reader:
         self.folder, self.server = folder, None
         self.project = folder / "my-api"
         self.source = folder / "source"
-        test_skill.publish(self.source)
-        test_skill.run("git", "tag", f"v{VERSION}", cwd=self.source)
+        starter.publish(self.source)
+        starter.run("git", "tag", f"v{VERSION}", cwd=self.source)
         tools = folder / ".blood/bin"
         tools.mkdir(parents=True)
         (tools / "blood").symlink_to(compiler)
@@ -60,7 +60,7 @@ class Reader:
             lines = [line.strip() for line in (ROOT / copy).read_text().splitlines()]
             assert "\n".join(line.strip() for line in block.splitlines()) in "\n".join(lines), f"{copy} installs in another way than the guide"
         compiler = (self.folder / ".blood/bin/blood").resolve()
-        test_skill.run(ROOT / "tools/release.sh", compiler.parent, cwd=ROOT)
+        starter.run(ROOT / "tools/release.sh", compiler.parent, cwd=ROOT)
         self.run(f"cd {ROOT}/dist && shasum -a 256 boot-*.tar.gz > SHA256SUMS")
         self.run(block.replace(RELEASE, (ROOT / "dist").as_uri()))
 

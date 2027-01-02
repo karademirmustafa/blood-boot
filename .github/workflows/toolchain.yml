@@ -11,16 +11,15 @@ on:
       - tools/embed.blood
       - tools/migrate_tests.blood
       - tools/release.sh
-      - tools/test_skill.py
+      - tools/project.py
       - tools/test_guide.py
-      - tools/test_pooler.py
-      - tools/test_tls.py
       - version.txt
       - workspace.blood
       - package.lock
       - tools/toolchain.json
       - tools/install-blood.sh
       - tools/checks/**
+      - tools/trials/**
   push:
     branches: [main]
     paths:
@@ -33,16 +32,15 @@ on:
       - tools/embed.blood
       - tools/migrate_tests.blood
       - tools/release.sh
-      - tools/test_skill.py
+      - tools/project.py
       - tools/test_guide.py
-      - tools/test_pooler.py
-      - tools/test_tls.py
       - version.txt
       - workspace.blood
       - package.lock
       - tools/toolchain.json
       - tools/install-blood.sh
       - tools/checks/**
+      - tools/trials/**
   workflow_dispatch:
 concurrency:
   group: toolchain-${{ github.event_name }}-${{ github.ref }}
@@ -64,12 +62,14 @@ jobs:
           persist-credentials: false
       - run: clang --version && python3 --version
       - run: sh tools/install-blood.sh .blood-toolchain
-      - name: Test the checks and build the probe twice
+      - name: Test the checks, build the probe twice and check the trials
         shell: bash
         run: |
           cd tools/checks
           for step in check lint test; do ../../.blood-toolchain/blood $step; done
           ../../.blood-toolchain/blood run -- probe .blood-toolchain/blood | tee -a "$GITHUB_STEP_SUMMARY"
+          cd ../trials
+          for step in check lint; do ../../.blood-toolchain/blood $step; done
       - run: .blood-toolchain/blood check && .blood-toolchain/blood lint && .blood-toolchain/blood test
       - name: Test the command line tool
         run: |
@@ -108,7 +108,7 @@ jobs:
       - run: sh tools/install-blood.sh .blood-toolchain
       - run: python3 experiments/addresses/run.py .blood-toolchain/blood
       - run: python3 experiments/layers/verify.py .blood-toolchain/blood
-      - run: python3 tools/test_skill.py .blood-toolchain/blood
+      - run: PATH="$PWD/.blood-toolchain:$PATH" && cd tools/trials && blood run -- sqlite
       - run: python3 tools/test_guide.py .blood-toolchain/blood
   container:
     strategy:
@@ -189,7 +189,7 @@ jobs:
           SERVER: postgres://boot:local-test@127.0.0.1:5432
           DATABASE_URL: postgres://boot:local-test@127.0.0.1:5432/spring?sslmode=disable
       - run: sudo apt-get update -q && sudo apt-get install -yq pgbouncer
-      - run: psql "$SERVER/demo" -c 'CREATE DATABASE skill' && python3 tools/test_skill.py .blood-toolchain/blood --postgres
+      - run: psql "$SERVER/demo" -c 'CREATE DATABASE skill' && PATH="$PWD/.blood-toolchain:$PATH" && cd tools/trials && blood run -- postgres
         env:
           SERVER: postgres://boot:local-test@127.0.0.1:5432
           DATABASE_URL: postgres://boot:local-test@127.0.0.1:5432/skill?sslmode=disable

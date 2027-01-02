@@ -53,7 +53,7 @@ python3 tools/test_cloud.py
 
 The last two take a few seconds. Delete `.blood-toolchain` and install it again if the pinned version changed. Blood needs Clang 16 or newer (18 or newer on Linux arm64, Apple Clang 17 or newer on a Mac).
 
-For a change to the modules, the skill, the guide or an experiment, run more. After a change in `packages/`, run the tests of the modules. After a change in `cli/` or `tools/checks/`, run the same three in that folder, with the same compiler:
+For a change to the modules, the skill, the guide or an experiment, run more. After a change in `packages/`, run the tests of the modules. After a change in `cli/`, `tools/checks/` or `tools/trials/`, run the same three in that folder, with the same compiler:
 
 ```sh
 .blood-toolchain/blood check
@@ -67,7 +67,7 @@ Then run the test that uses what you changed the way a user does:
 
 | You changed | Run |
 |---|---|
-| `packages/`, `cli/` or `skills/` | `python3 tools/test_skill.py .blood-toolchain/blood` |
+| `packages/`, `cli/` or `skills/` | `(cd tools/trials && PATH=$PWD/../../.blood-toolchain:$PATH blood run -- sqlite)` |
 | The guide, the template or `boot` | `python3 tools/test_guide.py .blood-toolchain/blood` (needs port 8080) |
 | An experiment | The command in its README |
 

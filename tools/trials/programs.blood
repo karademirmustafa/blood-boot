@@ -1,0 +1,141 @@
+namespace boot.trials
+
+/// `own` replaces settings of the same name. The modules of a project come from a folder on this machine, which has to be allowed.
+fn environment(own: Vec<(str, str)>) -> Option<Vec<str>> needs { std.sys.Env } {
+    let all = ["$key=$value" for (key, value) in std.sys.Env.vars() if key != "BLOOD_PKG_ALLOW_LOCAL" && !own.any { mine => mine.0 == key }]
+    for (key, value) in own { all.push("$key=$value") }
+    all.push("BLOOD_PKG_ALLOW_LOCAL=1")
+    .Some(all)
+}
+
+/// Runs a program to its end and returns everything it wrote.
+fn output(folder: str, program: str, args: Vec<str>, own: Vec<(str, str)> = []) -> std.sys.Output needs { std.sys.Env, std.sys.Process } fails { Refused } {
+    let command = std.sys.command(program)
+    command.args = args.clone()
+    command.cwd = folder.clone()
+    command.env = environment(own)
+    command.stdout = .Capture
+    command.stderr = .Capture
+    command.timeout_ns = 300_000_000_000
+    std.sys.Process.run_status(command) catch { std.sys.IoError { .. } => fail Refused { reason: "`$program` could not start. Is it on the PATH?" } }
+}
+
+fn code_of(o: std.sys.Output) -> i32 { match o.status { .Code { code } => code.to_i32(), _ => -1 } }
+
+/// Runs a program that has to work, and returns what it wrote to standard output.
+fn must(folder: str, program: str, args: Vec<str>, own: Vec<(str, str)> = []) -> str needs { std.sys.Env, std.sys.Process, std.sys.Stdio } fails { Refused } {
+    say("$program ${std.text.join(args, " ")}")
+    let done = output(folder, program, args, own)?
+    if code_of(done) != 0 { fail Refused { reason: "`$program ${std.text.join(args, " ")}` ended with ${done.status}:\n${done.stdout}${done.stderr}" } }
+    done.stdout
+}
+
+fn blood(folder: str, words: str) needs { std.sys.Env, std.sys.Process, std.sys.Stdio } fails { Refused } { let _ = must(folder, "blood", words.split(" "))? }
+
+fn change(path: str, old: str, new: str) needs { std.sys.Fs } fails { Refused, std.sys.IoError, std.Malformed } {
+    let text = std.sys.Fs.read_text(path)?
+    expect("$path contains `$old` once", text.split(old).len() == 2)?
+    std.sys.write_text(path, text.replace(old, new))?
+}
+
+fn start(folder: str, program: str, args: Vec<str>, own: Vec<(str, str)>, log: std.sys.Stream) -> std.sys.IoChild needs { std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
+    let command = std.sys.command(program)
+    command.args = args.clone()
+    command.cwd = folder.clone()
+    command.env = environment(own)
+    let options = std.sys.SpawnOptions.piped()
+    options.stdin = .Null
+    options.stdout = .Null
+    options.stderr = log.clone()
+    std.sys.spawn_io(command, options)?
+}
+
+fn signal(child: std.sys.IoChild) needs { std.sys.Process } { std.sys.Process.kill(child.pid().to_u64(), 15) ?? () }
+
+/// Waits for the end of a program that has to succeed.
+fn ends_well(what: str, mut child: std.sys.IoChild, seconds: u64) fails { Refused } {
+    let end = child.wait_within(seconds * 1_000_000_000) ?? .None
+    if !(end is .Some(.Code { code: 0 })) { fail Refused { reason: "$what did not end well: $end" } }
+}
+
+/// The server of a project, with its port.
+struct Server { child: std.sys.IoChild, port: u16 }
+
+fn serve(project: str, own: Vec<(str, str)>, log: std.sys.Stream, files: u64 = 0) -> Server needs { std.sys.Clock, std.sys.Env, std.sys.Net, std.sys.Process, std.tasks.Tasks } fails { Refused, std.sys.IoError } {
+    let port = free_port()?
+    let settings = own.clone()
+    for (key, value) in [("PORT", "$port"), ("API_TOKENS", "ada=secret,bob=other"), ("API_ROLES", "ada=admin"), ("WEB_ORIGINS", "https://app.example")] { settings.push((key.clone(), value.clone())) }
+    let limit = if files == 0 { "" } else { "ulimit -n $files && " }
+    let server = Server { child: start(project, "sh", ["-c", "${limit}exec \"$$0\"", "$project/server"], settings, log)?, port }
+    let waited = std.time.Timer.start()
+    while server.get("/healthz", "") != 200 {
+        if waited.elapsed_ms() > 10_000 || !((server.child.try_wait() ?? .None) is .None) {
+            server.stop()
+            fail Refused { reason: "The server does not start" }
+        }
+        pause(20)
+    }
+    server
+}
+
+fn Server.stop(move s: Server) needs { std.sys.Process } { (move s.child).abort() }
+
+/// Lets the server finish its requests.
+fn Server.ends(mut s: Server) needs { std.sys.Process } fails { Refused } {
+    signal(s.child)
+    ends_well("The stopped server", mut s.child, 10)?
+}
+
+fn free_port() -> u16 needs { std.sys.Net } fails { std.sys.IoError } {
+    let probe = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+    defer { std.sys.Net.close_quiet(move probe) }
+    std.sys.Net.local_port(probe)?
+}
+
+/// Status 0 means that no answer came.
+struct Reply { status: u64, head: str, body: str }
+
+fn Reply.header(r: Reply, name: str) -> str {
+    for line in r.head.split("\r\n") { if line.lower().starts_with("${name.lower()}: ") { return line[name.len() + 2..].clone() } }
+    ""
+}
+
+fn Reply.json(r: Reply) -> std.json.Value { std.json.Value.parse(r.body) ?? .Null }
+
+/// Sends raw bytes and reads until `end` or until the server closes. It may answer and close before it has read them all.
+fn exchange(port: u16, data: str, end: str) -> str needs { std.sys.Net, std.tasks.Tasks } {
+    let read: Option<str> = try { with_timeout(std.time.seconds(5)) { exchange_patiently(port, data, end)? } }
+    read ?? ""
+}
+
+fn exchange_patiently(port: u16, data: str, end: str) -> str needs { std.sys.Net } fails { std.sys.IoError } {
+    let server = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None)?
+    defer { std.sys.Net.close_quiet(move server) }
+    std.sys.Net.send(server, std.bytes.of_str(data).view_of()) ?? ()
+    let rx = std.bytes.Bytes.new()
+    while (std.sys.Net.recv(server, mut rx) ?? 0) > 0 { if !end.is_empty() && std.text.from_utf8_lossy(rx.view_of()).contains(end) { break } }
+    std.text.from_utf8_lossy(rx.view_of())
+}
+
+/// 200 in `HTTP/1.1 200 OK`.
+fn status_of(answer: str) -> u64 { (answer.split(" ").get(1) ?? "").parse_u64() ?? 0 }
+
+/// `line` is the method and the path. An empty token asks without a login.
+fn ask(port: u16, line: str, token: str, body: str = "", fields: Vec<(str, str)> = []) -> Reply needs { std.sys.Net, std.tasks.Tasks } {
+    let head = "$line HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\nContent-Length: ${body.len()}\r\n"
+    if !token.is_empty() { head.push("Authorization: Bearer $token\r\n") }
+    if !fields.any({ one => one.0 == "Content-Type" }) { head.push("Content-Type: application/json\r\n") }
+    for (name, value) in fields { head.push("$name: $value\r\n") }
+    let text = exchange(port, "$head\r\n$body", "")
+    let parts = text.splitn("\r\n\r\n", 2)
+    Reply { status: status_of(text), head: parts[0].clone(), body: (parts.get(1) ?? "").clone() }
+}
+
+fn Server.ask(s: Server, line: str, token: str, body: str = "") -> Reply needs { std.sys.Net, std.tasks.Tasks } { ask(s.port, line, token, body) }
+
+fn Server.get(s: Server, path: str, token: str) -> u64 needs { std.sys.Net, std.tasks.Tasks } { s.ask("GET $path", token).status }
+
+fn Server.answers(s: Server, wanted: u64, line: str, token: str, body: str = "") needs { std.sys.Net, std.tasks.Tasks } fails { Refused } {
+    let reply = s.ask(line, token, body)
+    expect("$wanted for $line $body, not ${reply.status} ${reply.body}", reply.status == wanted)?
+}

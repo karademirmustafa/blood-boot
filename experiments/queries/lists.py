@@ -13,7 +13,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
-import test_skill  # noqa: E402
+import project as starter  # noqa: E402
 
 LISTS = {
     "by id": "",
@@ -35,7 +35,7 @@ def fill(project, postgres, script):
 
 
 def measure(project):
-    with test_skill.serving(project, stderr=subprocess.DEVNULL) as (_, base):
+    with starter.serving(project, stderr=subprocess.DEVNULL) as (_, base):
         for name, query in LISTS.items():
             rates = []
             for _ in range(3):
@@ -49,11 +49,11 @@ def measure(project):
 def main(compiler, postgres):
     with tempfile.TemporaryDirectory() as temporary:
         source, project = Path(temporary, "source"), Path(temporary, "project")
-        test_skill.publish(source)
-        tool = test_skill.build_tool(compiler, Path(temporary))
-        test_skill.start(tool, compiler, project, source, *(["--postgres"] if postgres else []))
-        test_skill.run(tool, "add", "Task", "tasks", "title:text", "done:bool:filter", "minutes:int:filter:sort", cwd=project)
-        test_skill.run(compiler, "build", "app.main", "-o", "server", cwd=project)
+        starter.publish(source)
+        tool = starter.build_tool(compiler, Path(temporary))
+        starter.start(tool, compiler, project, source, *(["--postgres"] if postgres else []))
+        starter.run(tool, "add", "Task", "tasks", "title:text", "done:bool:filter", "minutes:int:filter:sort", cwd=project)
+        starter.run(compiler, "build", "app.main", "-o", "server", cwd=project)
         subprocess.run([project / "server", "migrate"], cwd=project, check=True)
         rows = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 100000) SELECT"
         fill(project, postgres, "INSERT INTO tasks(owner, title, done, minutes) " + rows +
