@@ -13,6 +13,7 @@ Blood Boot is a set of small, independent modules on top of Blood's own `http` a
 | `boot.auth` | `Tokens` and `GuardUnlessPublic`: bearer tokens, checked before a handler runs, except for operations that are [open to everyone](#open-an-operation-to-everyone). `Provider`: tokens of an [identity provider](#accept-tokens-of-an-identity-provider). `user_with_role` and `Roles`: what only some users [may do](#allow-something-only-to-some-users). `Limited`: a limit of requests per user, see [Deploy](#deploy) |
 | `boot.describe` | The API as an [OpenAPI document](#describe-the-api-as-openapi) for other languages and tools, or as short JSON |
 | `boot.query` | SQL conditions whose column and value must fit together, for filters that vary, and lists that a request can sort. See this [example](https://github.com/karademirmustafa/blood-boot/tree/main/experiments/queries) |
+| `boot.cache` | [Keep results](#keep-results-in-memory) of queries or calls that are read often and change seldom |
 | `boot.jobs` | [Scheduled work](#run-work-at-fixed-times) that runs once across instances, on PostgreSQL |
 | `boot.otel` | Traces, logs and metrics for OpenTelemetry. See [Send traces](#send-traces-logs-and-metrics) |
 | `boot.metrics` | Requests, errors and times by route for Prometheus. See [Deploy](#deploy) |
@@ -188,6 +189,24 @@ Follow this [example](https://github.com/karademirmustafa/blood-boot/tree/main/e
 5. Set `OTEL_EXPORTER_OTLP_ENDPOINT`, such as `http://127.0.0.1:4318`, and `OTEL_SERVICE_NAME`. Without the endpoint, the service runs and sends nothing.
 
 Do not put `boot.web.Traced` around `sending`, or each message would record itself. Log messages and their fields are sent too, and with `boot.data.Logged` to the right of `Recorded` also the SQL text of failed statements, without its parameters. So never log personal data or secrets, and never build SQL from values. Allow 10 seconds more for a stop.
+
+## Keep results in memory
+
+`boot.cache` is not part of the templates. Use it for what is read often and changes seldom, after you have measured that the query matters:
+
+1. Add `boot.cache` to `app/package.blood` like `boot.data`, with the path `packages/cache` and `caps: [.Clock, .Scheduler]`, and `Dep { name: "cache", source: .Blood }`. Run `blood pkg lock`.
+2. In `main`, before the settings are read, create `let memory = boot.cache.Memory.new(64_000_000, 60)?` once, for at most 64 MB and 60 seconds. Close it with `defer memory.close()` and add `cache.Error` to what `main` fails with. Put `boot.cache.Memory.Live(memory)` before `Notes.Live`. In `template-postgres`, pass `memory` to `worker` like `pool`, so that all threads share it.
+3. Add `boot.cache.Store` to the `needs` of the layer and wrap the query:
+
+   ```blood
+   boot.data.found(boot.cache.cached("notes/$owner/$id", || try sql"SELECT id, text FROM notes WHERE id = $id AND owner = $owner".query_opt<Note>()))?
+   ```
+
+   The key must name everything that the result depends on. Without `$owner`, one user would see the note of another. Build keys from IDs and names of your own, not from free text of a request.
+4. After every statement that changes the row, and after its transaction has ended, call `boot.cache.forget("notes/$owner/$id")`. Do it also when the statement failed, because a connection can break after the change was stored: keep the result of `try sql"..."` in a variable, forget, and only then pass it to `boot.data.found` or `stored`.
+5. In tests, provide `boot.cache.Off` instead, and test one read after a write with `Memory.Live`.
+
+Failures and missing rows are not kept. The result must be the same after it became JSON and back, which `std.Redacted` is not. The query in `cached` must not call `cached` itself. Each instance has its own memory, so after a write another instance can show the old value until its time is over. Keep that time as short as the data needs, and do not cache what a decision depends on, such as a balance or a permission. With `boot.metrics`, `memory.measured(meter.registry)?` shows `cache_hits_total` and `cache_misses_total`.
 
 ## Run work at fixed times
 

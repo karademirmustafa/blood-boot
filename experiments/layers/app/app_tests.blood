@@ -1,10 +1,13 @@
 namespace app
 
 test "a request passes every layer" {
+    let memory = boot.cache.Memory.new(1_000_000, 30)?
+    defer memory.close()
     provide { std.sys.Host } {
-        provide { sql.sqlite.MemoryWith(.{ migrations: migrations() }), std.Log.Null, boot.auth.Tokens(std.Redacted.new("ada=ada-token,bob=bob-token")), boot.auth.Roles([("bob", "keeper")]), Store.Sql, Orders.Live, Api.Live, Api.Http.App, NeedsClient, boot.auth.Guard } {
+        provide { sql.sqlite.MemoryWith(.{ migrations: migrations() }), std.Log.Null, boot.auth.Tokens(std.Redacted.new("ada=ada-token,bob=bob-token")), boot.auth.Roles([("bob", "keeper")]), boot.cache.Memory.Live(memory), Store.Sql, Orders.Live, Api.Live, Api.Http.App, NeedsClient, boot.auth.Guard } {
             let ada = "Authorization: Bearer ada-token\r\nContent-Type: application/json\r\nX-Client: test\r\n"
             let bob = "Authorization: Bearer bob-token\r\nContent-Type: application/json\r\nX-Client: test\r\n"
+            assert http.call(.Get, "/products/tea", ada).body.as_bytes().to_str()? == r#"{"name":"tea","cents":250,"stock":3}"#
             let order = r#"{"id":1,"product":"tea","count":2,"total":"5.00"}"#
             let placed = http.call(.Post, "/orders", ada, r#"{"product":"tea","count":2}"#)
             assert placed.status == 201
@@ -12,6 +15,8 @@ test "a request passes every layer" {
             assert placed.body.as_bytes().to_str()? == order
             assert http.call(.Get, "/orders/1", ada).body.as_bytes().to_str()? == order
             assert http.call(.Get, "/orders/1", bob).status == 404
+            for _ in 0..2 { assert http.call(.Get, "/products/tea", ada).body.as_bytes().to_str()? == r#"{"name":"tea","cents":250,"stock":1}"# }
+            assert memory.hits.get() == 1
 
             let refused = http.call(.Post, "/orders", ada, r#"{"product":"tea","count":2}"#)
             assert refused.status == 409
@@ -22,7 +27,8 @@ test "a request passes every layer" {
             assert http.call(.Post, "/products/tea/deliveries", ada, r#"{"count":5}"#).status == 403
             assert http.call(.Post, "/products/tea/deliveries", bob, r#"{"count":5}"#).status == 204
             assert http.call(.Post, "/products/ink/deliveries", bob, r#"{"count":5}"#).status == 404
-            assert Store.left("tea")? == .Some(6)
+            assert http.call(.Get, "/products/tea", ada).body.as_bytes().to_str()? == r#"{"name":"tea","cents":250,"stock":6}"#
+            assert http.call(.Get, "/products/ink", ada).status == 404
 
             let anonymous = http.call(.Get, "/orders/1", "Authorization: Bearer ada-token\r\n")
             assert anonymous.status == 400 && anonymous.headers.contains("X-Api-Version: 1\r\n")
@@ -33,7 +39,7 @@ test "a request passes every layer" {
 
 test "a failed order leaves the stock as it was" {
     provide { std.sys.Host } {
-        provide { sql.sqlite.MemoryWith(.{ migrations: migrations() }), std.Log.Null, Store.Sql } {
+        provide { sql.sqlite.MemoryWith(.{ migrations: migrations() }), std.Log.Null, boot.cache.Off, Store.Sql } {
             // The table refuses more than 100, after the stock was already reduced.
             let _ = sql"UPDATE products SET stock = 500".exec()?
             assert (try Store.take("ada", "tea", 101)) is .Err(_)
@@ -47,6 +53,7 @@ layer Store.Empty: Store {
     fn take(user: str, product: str, count: i64) -> Option<Order> fails { boot.data.Database } { .None }
     fn left(product: str) -> Option<i64> fails { boot.data.Database } { if product == "tea" { .Some(0) } else { .None } }
     fn get(user: str, id: i64) -> Option<Order> fails { boot.data.Database } { fail boot.data.Database.Unavailable }
+    fn product(name: str) -> Option<Product> fails { boot.data.Database } { .None }
     fn add(product: str, count: i64) -> bool fails { boot.data.Database } { false }
 }
 

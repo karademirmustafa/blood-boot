@@ -6,6 +6,7 @@ service Store {
     fn take(user: str, product: str, count: i64) -> Option<Order> fails { boot.data.Database }
     fn left(product: str) -> Option<i64> fails { boot.data.Database }
     fn get(user: str, id: i64) -> Option<Order> fails { boot.data.Database }
+    fn product(name: str) -> Option<Product> fails { boot.data.Database }
     /// False when there is no such product.
     fn add(product: str, count: i64) -> bool fails { boot.data.Database }
 }
@@ -15,9 +16,15 @@ struct OrderRow { id: i64, product: str, count: i64, cents_each: i64 }
 
 fn OrderRow.order(move row: OrderRow) -> Order { Order { id: row.id, product: row.product, count: row.count, cents_each: row.cents_each } }
 
-layer Store.Sql: Store needs { sql.Db, std.Log } {
+/// Shown often and changed seldom, so it comes from the cache. Each write below forgets it, also after a failure, because a
+/// connection can break when the change is already stored.
+fn product_key(name: str) -> str { "product/$name" }
+
+layer Store.Sql: Store needs { boot.cache.Store, sql.Db, std.Log } {
     fn take(user: str, product: str, count: i64) -> Option<Order> fails { boot.data.Database } {
-        boot.data.stored(try take(user, product, count))?
+        let order = try take(user, product, count)
+        boot.cache.forget(product_key(product))
+        boot.data.stored(order)?
     }
 
     fn left(product: str) -> Option<i64> fails { boot.data.Database } {
@@ -29,8 +36,14 @@ layer Store.Sql: Store needs { sql.Db, std.Log } {
         match row { .Some(found) => .Some(found.order()), .None => .None }
     }
 
+    fn product(name: str) -> Option<Product> fails { boot.data.Database } {
+        boot.data.stored(boot.cache.cached(product_key(name), || try sql"SELECT name, cents, stock FROM products WHERE name = $name".query_opt<Product>()))?
+    }
+
     fn add(product: str, count: i64) -> bool fails { boot.data.Database } {
-        boot.data.stored(try sql"UPDATE products SET stock = stock + $count WHERE name = $product".exec())? == 1
+        let changed = try sql"UPDATE products SET stock = stock + $count WHERE name = $product".exec()
+        boot.cache.forget(product_key(product))
+        boot.data.stored(changed)? == 1
     }
 }
 

@@ -30,7 +30,7 @@ Blood Boot has no annotations that act at runtime, no reflection and no containe
 | Actuator `health` and `prometheus` | `boot.web.Health` and `Ready`, `boot.metrics` | [Modules](../../packages/README.md) |
 | OpenTelemetry export (OTLP) | `boot.otel` | [Telemetry](../../experiments/telemetry/README.md) |
 | `@MockitoBean` | Another layer for the same service | [Below](#tests-without-a-database) |
-| `@Cacheable` | Planned | |
+| `@Cacheable`, `@CacheEvict`, Caffeine | `boot.cache.cached` and `boot.cache.forget` | [Below](#caching) |
 
 Small resources do not need every layer. The [generator](first-api.md#3-add-a-resource) keeps routes, rules and SQL of a resource in one file. Split a resource as shown here when it gets rules of its own.
 
@@ -108,12 +108,28 @@ Unlike `@Transactional`, this does not reach into other functions. A query witho
 
 `$count` is sent as a parameter and never becomes part of the SQL.
 
+## Caching
+
+`cached` returns the value of a key, or runs the query and keeps its result. Threads that ask for the same missing value wait for one query. Only if it fails or finds nothing does each ask again:
+
+```blood
+        boot.data.stored(boot.cache.cached(product_key(name), || try sql"SELECT name, cents, stock FROM products WHERE name = $name".query_opt<Product>()))?
+```
+
+Each write forgets the key, also when it seems to have failed, because a connection can break after the change was stored. If you leave this out, callers see the old value until its time is over:
+
+```blood
+        boot.cache.forget(product_key(product))
+```
+
+Name everything in the key that the result depends on. For data of one user, that includes the user.
+
 ## Putting it together
 
 `main` lists the layers. Each one uses those to its left:
 
 ```blood
-        provide { std.Log.Null, log.Stderr(.{}), sql.sqlite.Open("shop.db", .{}), boot.auth.Tokens(settings.tokens.clone()), boot.auth.Roles(boot.auth.roles(settings.roles)?), Store.Sql, Orders.Live, Api.Live, Api.Http.App, NeedsClient, boot.auth.Guard, boot.web.Logged } {
+        provide { std.Log.Null, log.Stderr(.{}), sql.sqlite.Open("shop.db", .{}), boot.auth.Tokens(settings.tokens.clone()), boot.auth.Roles(boot.auth.roles(settings.roles)?), boot.cache.Memory.Live(memory), Store.Sql, Orders.Live, Api.Live, Api.Http.App, NeedsClient, boot.auth.Guard, boot.web.Logged } {
 ```
 
 A request therefore goes from right to left. It is logged first, then its token is checked, then the header. Move `NeedsClient` to the right of `boot.auth.Guard` to check the header before the token. The [templates](../../skills/blood-boot/SKILL.md#start-a-project) also log failed SQL, answer health checks and can allow web pages of other origins.
