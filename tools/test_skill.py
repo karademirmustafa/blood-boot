@@ -188,7 +188,13 @@ def check_limits(project):
             pass
         for client in slow:
             client.close()
-        assert status(f"{base}/healthz") == 200
+        for _ in range(50):
+            with contextlib.suppress(ConnectionResetError):
+                assert status(f"{base}/healthz") == 200
+                break
+            time.sleep(0.1)
+        else:
+            raise AssertionError("the server did not recover")
 
 
 def check_server(project):
