@@ -30,9 +30,10 @@ priv fn send(outbox: Outbox, registry: metrics.Registry) needs { http.Client, st
     let (begun, sent, measured) = (now(), std.sys.Clock.now(), std.sys.Clock.now())
     let progress = Progress { lost: 0, failing: [] }
     loop {
-        let (last, many) = outbox.waiting.with_mutex { mut waiting => (waiting.stop_by is .Some(_), waiting.spans.len() >= MANY || waiting.logs.len() >= MANY) }
+        let (last, spans, logs) = outbox.waiting.with_mutex { mut waiting => (waiting.stop_by is .Some(_), waiting.spans.len(), waiting.logs.len()) }
+        let many = spans >= MANY && progress.works("traces") || logs >= MANY && progress.works("logs")
         let time = std.sys.Clock.now()
-        if !last && time - sent < SEND_EVERY_NS && (!many || progress.blocked()) {
+        if !last && time - sent < SEND_EVERY_NS && !many {
             std.tasks.sleep(std.time.millis(PAUSE_MS)) ?? ()
             continue
         }
@@ -48,7 +49,7 @@ priv fn send(outbox: Outbox, registry: metrics.Registry) needs { http.Client, st
             let all = registry.gather()
             if !all.is_empty() { let _ = to.pass(mut progress, "metrics", .Numbers(all, begun)) }
         }
-        if progress.lost > 0 && (last || !progress.blocked()) {
+        if progress.lost > 0 && (last || progress.works("traces") && progress.works("logs")) {
             std.Log.warn("telemetry was dropped", [.Uint("count", progress.lost)])
             progress.lost = 0
         }
@@ -104,16 +105,15 @@ priv fn Exporters.pass(mut to: Exporters, mut progress: Progress, kind: str, mes
     problem is .None
 }
 
-/// Whether spans or log lines do not get through. Numbers alone may fail, because a service can accept only traces.
-priv fn Progress.blocked(progress: Progress) -> bool { progress.failing.contains("traces") || progress.failing.contains("logs") }
+priv fn Progress.works(progress: Progress, kind: str) -> bool { !progress.failing.contains(kind) }
 
 priv fn Progress.note(mut progress: Progress, kind: str, problem: Option<str>) needs { std.Log } {
-    match (problem, progress.failing.contains(kind)) {
-        (.Some(reason), false) => {
+    match (problem, progress.works(kind)) {
+        (.Some(reason), true) => {
             std.Log.warn("telemetry is not sent", [.Str("kind", kind), .Str("error", reason)])
             progress.failing.push(kind.clone())
         }
-        (.None, true) => {
+        (.None, false) => {
             std.Log.info("telemetry is sent again", [.Str("kind", kind)])
             progress.failing = [k.clone() for k in progress.failing if k != kind]
         }

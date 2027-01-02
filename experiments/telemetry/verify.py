@@ -182,7 +182,7 @@ def main(compiler, collector):
             stop(partly, 5)
             expect("sent to a service for traces only", Odd.seen, ["/v1/traces", "/v1/metrics"])
             expect("told about a refused span", told(), ["telemetry is not sent metrics", "telemetry was dropped 1"])
-            Odd.delay, Odd.refused = 2, 0
+            Odd.delay, Odd.refused = 4, 0
             slow = serve("front", front, **endpoint)
             for _ in range(3000):
                 call(front, "/people/1")
@@ -195,7 +195,7 @@ def main(compiler, collector):
             with socket.create_server(("127.0.0.1", receiver)):
                 hanging = serve("front", front, **endpoint)
                 call(front, "/people/1")
-                stop(hanging, 15)
+                stop(hanging, 11)
             silent = serve("front", front)
             expect("without an endpoint", call(front, "/people/1")[0], 200)
             stop(silent, 2)
