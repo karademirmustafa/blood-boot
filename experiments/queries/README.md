@@ -46,5 +46,5 @@ Blood prepares most queries once and keeps them. It prepares a query with `one_o
 - Conditions name the table, so they do not work with an alias. Write a self-join with Blood's `Col.of`, or in plain SQL.
 - `same` refuses a link that can be missing, such as an `Option<i64>` to an `i64`. Write that join in plain SQL.
 - `.None` looks for NULL in `eq` and `ne` only. In `one_of` and `gt` it matches nothing, as in SQL.
-- `asc` and `desc` leave the place of NULL to the database. Blood's own `sql.desc` adds `NULLS LAST`, and then PostgreSQL 16 planned to sort a whole table of 100,000 rows in our trial instead of reading the last 100 from the index.
+- `asc` and `desc` leave the place of NULL to the database: in `asc`, SQLite puts it first and PostgreSQL last. Use `sql.asc` or `sql.desc` where that matters. Blood's own `sql.desc` adds `NULLS LAST`, and then PostgreSQL 16 planned to sort a whole table of 100,000 rows in our trial instead of reading the last 100 from the index.
 - These queries are tested on SQLite. On PostgreSQL only the text of the conditions is tested.

@@ -13,13 +13,13 @@ pub fn ne<T: sql.ToVal>(column: sql.Col<T>, value: T) -> sql.Query {
     match try sql.ToVal.to_val(value) { .Ok(.Null) => sql.is_not_null(full(column)), _ => sql.ne(full(column), value) }
 }
 
-/// Here and in the next four, `.None` matches nothing, as in SQL.
+/// Here and in the next three, `.None` matches nothing, as in SQL.
 pub fn lt<T: sql.ToVal>(column: sql.Col<T>, value: T) -> sql.Query { sql.lt(full(column), value) }
 pub fn le<T: sql.ToVal>(column: sql.Col<T>, value: T) -> sql.Query { sql.le(full(column), value) }
 pub fn gt<T: sql.ToVal>(column: sql.Col<T>, value: T) -> sql.Query { sql.gt(full(column), value) }
 pub fn ge<T: sql.ToVal>(column: sql.Col<T>, value: T) -> sql.Query { sql.ge(full(column), value) }
 
-/// The database prepares such a query again each time, because the length varies.
+/// `.None` matches nothing. The query is prepared again each time, because the length varies.
 pub fn one_of<T: sql.ToVal>(column: sql.Col<T>, values: [T]) -> sql.Query { sql.in_list(full(column), values) }
 
 /// For a join. Both columns must have the same type, so a link that can be missing needs plain SQL.
