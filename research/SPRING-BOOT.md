@@ -1,14 +1,15 @@
-# Spring Boot features and Blood Boot
+# Features of other frameworks and Blood Boot
 
-Reviewed on 2027-01-02. We read the [starters](https://docs.spring.io/spring-boot/reference/using/build-systems.html) and [actuator endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html) of Spring Boot 4.2.1, the titles of the [Quarkus guides](https://quarkus.io/guides/) and the chapters of the [Micronaut 5.1 documentation](https://docs.micronaut.io/5.1.x/core/). Blood Boot at `main`, Blood at 0.0.30. The list is a selection, and corrections are welcome.
+Reviewed on 2027-01-02. The goal is to offer what comparable frameworks offer, each part as a package that an app adds when it needs it.
 
-**Result** · The core of a JSON API with PostgreSQL exists: routes, validation, login, migrations, metrics, scheduled work and releases under load. The largest gaps are caching, readiness, protection against overload, trace export, files, messaging and sign-in for browsers. Each gap below is a task in our [catalog](../tools/backlog.json).
+**Result** · The base of a JSON API with PostgreSQL exists: routes, validation, login, migrations, metrics, scheduled work and releases under load. What is missing is split in two. The **core** is what most services need in production. We build and [measure](../experiments/spring-boot/README.md) it first. The **extras** follow as separate packages. Each row names its task in our [catalog](../tools/backlog.json), which lists the core first, then BB-115, then the extras.
 
-[The same API in Spring Boot](../experiments/spring-boot/README.md) compares speed, memory, start and builds. [Blood Boot and Moskito](MOSKITO.md) compares the features inside the Blood ecosystem.
+**Sources** · Spring Boot 4.2.1 ([starters](https://docs.spring.io/spring-boot/reference/using/build-systems.html), [actuator endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html)), the contents of the documentation of [Quarkus](https://quarkus.io/guides/), [Micronaut 5.1](https://docs.micronaut.io/5.1.x/core/), [Laravel 13](https://laravel.com/docs/13.x/documentation) and [Django 6.1](https://docs.djangoproject.com/en/6.1/), the [middleware](https://learn.microsoft.com/en-us/aspnet/core/fundamentals/middleware/?view=aspnetcore-11.0) of ASP.NET Core 11, and how NestJS compares itself with [ASP.NET Core](https://docs.nestjs.com/migrating/aspnet-core) and [Laravel](https://docs.nestjs.com/migrating/laravel). "Found in" gives examples, not every framework that has the feature. [Blood Boot and Moskito](MOSKITO.md) and [existing Blood backends](ALTERNATIVES.md) cover Moskito and Plasma. [Youngblood](https://github.com/withyoungblood/youngblood) and [Bloodline](https://github.com/anything-that-has-blood/bloodline) are not reviewed yet. The list is a selection, and corrections are welcome.
 
 ## Rules for every added feature
 
-- It is an optional module. A service that does not use it gets no larger and no slower.
+- It is an optional package. A service that does not use it does not build it and gets no larger and no slower.
+- Where several products do the same job, such as message brokers, we follow the [proposal for providers](../docs/decisions/0002-providers.md): an app adds only the package of the product it runs.
 - We check Blood's own packages first and add only what is missing.
 - Its pull request records requests per second, latency, memory and binary size with and without the feature. Where Spring Boot has the same feature, it is measured on the same machine.
 - It works with several instances, or its documentation says that it does not.
@@ -25,53 +26,101 @@ Reviewed on 2027-01-02. We read the [starters](https://docs.spring.io/spring-boo
 | `quartz` | `boot.jobs`, in one of several instances. Effects outside its database transaction can happen twice after a crash. |
 | `micrometer-metrics`, `prometheus` endpoint | `boot.metrics` |
 | `mappings` endpoint | `boot.describe`, as JSON and OpenAPI |
+| CORS, request log | `boot.web.Cors` and `boot.web.Logged` |
+| Limit of requests per user (Quarkus, Laravel, ASP.NET Core) | `boot.auth.Limited`, per instance |
 | `test` | Blood's tests call the app without a socket, each on an empty database |
 | Executable jar, AOT cache, native image | One native binary. There is no JVM to start or warm up. |
 
-## Gaps, most useful first
+## Core, built first
 
-"Blood has" means that the pinned release ships a package for it. Only `http`, `jwt`, `schedule`, `config` and `log` are in use here already, the others are untried.
+"Blood has" means that Blood 0.0.30 ships a package for it. Only `http`, `sql`, `jwt`, `crypto`, `schedule`, `config`, `log`, `metrics` and `ratelimit` are in use here already, the others are untried.
 
 | Feature | Found in | Blood has | Task |
 |---|---|---|---|
-| Roles | `security` | `jwt` | BB-060 |
-| Security headers | `security` | Nothing | BB-061 |
-| Durable background work | `rabbitmq`, `jms`, `kafka` with a broker | `schedule` for retries | BB-062 |
-| Rebuild on save, checks of the setup | Developer tools, Quarkus dev mode | `watch` | BB-057, BB-065 |
-| Public routes beside protected ones | `security` | A mark in the route description (`is_public`). We did not find how to set it. | BB-070 |
-| Readiness that checks the database | `health` endpoint | Nothing | BB-071 |
-| Cached results | `cache` | `cache` | BB-072 |
-| Refuse work when overloaded | Quarkus load shedding, `@ConcurrencyLimit` in [Spring](https://docs.spring.io/spring-framework/reference/core/resilience.html) | `http.OffloadGate`, which limits work in flight, and an overload answer | BB-073 |
-| Stop calling a failing service | Quarkus fault tolerance, Spring Cloud | Parts only, no circuit breaker | BB-074 |
-| Export traces | `opentelemetry`, `zipkin` | `otel` | BB-075 |
-| Unchanged answers and lost updates (`ETag`) | [Spring MVC](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-caching.html) | `http.check_conditions`. Its use from an `http.App` is unproven. | BB-076 |
-| Compressed answers | Setting of the web server | The algorithms, not for answers | BB-077 |
-| File uploads | `webmvc` | No multipart parser found | BB-078 |
-| State shared by instances | `data-redis` | `redis` | BB-079, BB-092 |
-| Messages between services | `kafka`, `rabbitmq`, `pulsar` | `redis`. No Kafka or AMQP client. | BB-080 |
-| Sign-in for browsers | `security-oauth2-client`, `session-jdbc`, `session-data-redis` | Cookies and password hashing | BB-081 |
-| gRPC | `grpc-server`, `grpc-client` | `grpc` | BB-067 |
-| Server-sent events | `webmvc` | `http` | BB-063 |
-| WebSockets | `websocket` | `http` | BB-068 |
-| XML | `webservices` for SOAP | `xml` | BB-069 |
-| Database started for development | [Docker Compose support](https://docs.spring.io/spring-boot/reference/features/dev-services.html), Quarkus Dev Services | Nothing | BB-082 |
-| Email | `mail` | Nothing | BB-083 |
-| Object storage | No starter | Signing for S3 | BB-084 |
-| API versions | [Spring MVC](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-config/api-version.html) | Nothing | BB-085 |
-| HTTPS and HTTP/2 without a proxy | Setting of the web server | `http`, `tls` (unaudited) | BB-086 |
-| Large imports in steps | `batch-jdbc` | `csv` | BB-087 |
-| Settings from files, log levels at runtime | Core, `loggers` endpoint | `config`, `log` | BB-088, BB-091 |
-| Operations as tools for AI agents | Our addition | `mcp` | BB-089 |
-| GraphQL | `graphql` | Nothing | BB-090 |
+| Generator for more kinds of fields, and for existing resources | Laravel, Django | Nothing | BB-055, BB-056 |
+| Changes that break clients | [Moskito](MOSKITO.md) | Nothing | BB-054 |
+| Requests without a running server | [Moskito](MOSKITO.md) | Tests that call the app | BB-058 |
+| Pending migrations shown before they run | Django, Laravel | Nothing | BB-059 |
+| Roles | Spring Security, Django | `jwt` | BB-060 |
+| Security headers | Spring Security, Django | Nothing | BB-061 |
+| Durable background work | Laravel queues, NestJS, Django tasks | `schedule` for retries | BB-062 |
+| Rules declared on fields | Bean Validation, NestJS, Laravel | Nothing | BB-110 |
+| Fixed tokens without the package for an identity provider | Our addition | `jwt`, which both share today | BB-099 |
+| Public routes beside protected ones | Spring Security, ASP.NET Core | A mark in the route description (`is_public`). We did not find how to set it. | BB-070 |
+| Readiness that checks the database | `health` endpoint, ASP.NET Core | Nothing | BB-071 |
+| Cached results | Spring Boot, Laravel, Django | `cache` | BB-072 |
+| Refuse work when overloaded | Quarkus, [Spring](https://docs.spring.io/spring-framework/reference/core/resilience.html) | `http.OffloadGate`, which limits work in flight, and an overload answer | BB-073 |
+| Time limit per request | [ASP.NET Core](https://learn.microsoft.com/en-us/aspnet/core/fundamentals/middleware/?view=aspnetcore-11.0) | Limits for reading and writing. `with_timeout` in the standard library for the work between. | BB-111 |
+| Caller's address behind a proxy | ASP.NET Core | Nothing | BB-112 |
+| Stop calling a failing service | Quarkus, NestJS, Spring Cloud | Parts only, no circuit breaker | BB-074 |
+| Export traces | `opentelemetry`, Quarkus | `otel` | BB-075 |
+| Unchanged answers and lost updates (`ETag`) | [Spring MVC](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-caching.html), Django | `http.check_conditions`. Its use from an `http.App` is unproven. | BB-076 |
+| Safe repeats of a request | [NestJS](https://docs.nestjs.com/reliability/idempotency) | Nothing for a server | BB-114 |
+| Filters and order in lists | Spring Data, Django | `sql.order_by` | BB-113 |
+| Compressed answers | Spring Boot, ASP.NET Core | The algorithms, not for answers | BB-077 |
+| File uploads | Spring Boot, Laravel, Django | No multipart parser found | BB-078 |
+| Sign-in for browsers | Spring Security, Django, Laravel | Cookies and password hashing | BB-081 |
+| Settings from files, log levels at runtime | Spring Boot | `config`, `log` | BB-088, BB-091 |
+| Faster clean builds, rebuild on save, checks of the setup | Developer tools, Quarkus dev mode | `watch` | BB-064, BB-057, BB-065 |
 
-## Not planned
+BB-115 then measures the complete core next to Spring Boot.
+
+## Extras, as separate packages
+
+| Feature | Found in | Blood has | Task |
+|---|---|---|---|
+| **Data** |  |  |  |
+| State shared by instances | `data-redis`, Laravel | `redis` | BB-079, BB-092 |
+| MySQL and MariaDB, SQL Server, Oracle | Spring Boot, Quarkus, Django in part | The SQL dialect of MySQL, no driver. Young clients by others exist, none for Oracle. | BB-093, BB-097, BB-098 |
+| Elasticsearch and OpenSearch, ClickHouse, MongoDB | Starters for the first and the last | Nothing. Young clients by others exist. | BB-094 to BB-096 |
+| Cassandra, Couchbase, Neo4j | Starters | Nothing | BB-123 |
+| Queries without SQL, linked rows | JPA, Django, Laravel Eloquent | `sql.Table` for single tables | BB-116 |
+| Test data | Laravel | Nothing | BB-117 |
+| Text search | Laravel Scout, Django on PostgreSQL | Nothing for PostgreSQL | BB-118 |
+| Large imports in steps | `batch-jdbc` | `csv` | BB-087 |
+| Encrypted columns | Laravel | `crypto` | BB-119 |
+| Tenants, audit, locks across instances | Micronaut, `auditevents` endpoint, NestJS | Nothing | BB-120 to BB-122 |
+| Places on a map | GeoDjango | Nothing | BB-148 |
+| **Protocols** |  |  |  |
+| Server-sent events, WebSockets | `webmvc`, `websocket`, SignalR | `http` | BB-063, BB-068 |
+| gRPC | `grpc-server`, `grpc-client` | `grpc` | BB-067 |
+| XML, SOAP | `webservices` | `xml` | BB-069, BB-153 |
+| GraphQL | `graphql` | Nothing | BB-090 |
+| RSocket | `rsocket` | Nothing | BB-154 |
+| HTTPS and HTTP/2, HTTP/3 | Spring Boot, Quarkus | `http`, `tls` (unaudited), `http.h3` | BB-086, BB-152 |
+| API versions | [Spring MVC](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-config/api-version.html), [NestJS](https://docs.nestjs.com/techniques/versioning) | Nothing | BB-085 |
+| Other formats, links in answers | `hateoas` | `csv`, `msgpack`, `cbor` | BB-139, BB-140 |
+| Whole answers in a cache | [ASP.NET Core](https://learn.microsoft.com/en-us/aspnet/core/performance/caching/output?view=aspnetcore-10.0) | `cache` | BB-138 |
+| **Messages and work** |  |  |  |
+| Messages between services | `kafka`, `rabbitmq`, `pulsar`, `activemq`, NestJS | `redis` only | BB-080, BB-132 to BB-134 |
+| Long processes | [NestJS](https://docs.nestjs.com/reliability/workflows), Quarkus LRA | Nothing | BB-135 |
+| Webhooks | [NestJS](https://docs.nestjs.com/http/webhooks) | Signatures in `mcp.events`, untested outside MCP | BB-130, BB-155 |
+| Email, notifications | `mail`, Laravel | Nothing | BB-083, BB-131 |
+| Object storage, images | Laravel | Signing for S3, `image` | BB-084, BB-146 |
+| **Users** |  |  |  |
+| Accounts, passkeys, second factor | ASP.NET Core Identity, Django, Laravel | Password hashing | BB-124, BB-125, BB-156 |
+| Keys for an API | Laravel Sanctum | Nothing | BB-126 |
+| LDAP, SAML | `ldap`, `security-saml2` | Nothing | BB-127, BB-128 |
+| Issue tokens for other apps | `security-oauth2-authorization-server`, Laravel Passport | `jwt` | BB-129 |
+| Languages | Spring, Django, Laravel | Nothing | BB-137 |
+| Feature switches | Laravel Pennant | Nothing | BB-136 |
+| **Development and operation** |  |  |  |
+| Database started for development | [Docker Compose support](https://docs.spring.io/spring-boot/reference/features/dev-services.html), Quarkus Dev Services | Nothing | BB-082 |
+| Web page of the API, recent requests | Quarkus, Laravel Telescope | Nothing | BB-141, BB-142 |
+| State of a running service | `info`, `threaddump` and `heapdump` endpoints | Nothing tried | BB-143 |
+| Admin page | Django | Nothing | BB-144 |
+| Own commands | Laravel, Django, Micronaut | `cli.Command` | BB-145 |
+| Central settings, service discovery | Micronaut, Quarkus Stork, Spring Cloud | Nothing | BB-149, BB-150 |
+| AWS Lambda | Quarkus, Micronaut | Nothing | BB-151 |
+| Operations as tools for AI agents, language models | Laravel | `mcp`, nothing for models | BB-089, BB-147 |
+
+## Left out
 
 | Feature | Reason |
 |---|---|
 | Dependency injection, AspectJ, auto-configuration | Blood's layers do this, and the compiler checks them |
-| JPA and Hibernate | SQL stays visible in the code |
-| Thymeleaf and other templates | Pages belong to a separate frontend such as [Veinlet](https://github.com/karademirmustafa/veinlet) |
-| LDAP, SAML, own authorization server | An identity provider can offer these and give the service a token |
-| Service discovery, configuration server | Kubernetes and its settings cover this |
-| MongoDB, Cassandra, Couchbase, Neo4j, Elasticsearch | Blood has no clients. A concrete request would change this. |
-| JMS, RSocket, SOAP | Little use in new services. A concrete request would change this. |
+| Reactive types, virtual threads | Blood has its own tasks and threads, so an app needs no second model |
+| Events inside one process, CQRS | A function call is checked by the compiler. Work after a commit belongs to BB-062, messages to BB-080. |
+| HTML templates, forms, static pages, sitemaps, feeds | Pages are a project of their own, [Veinlet](https://github.com/karademirmustafa/veinlet), so that frontend and backend are deployed apart |
+| Packages for one company's service, such as Laravel Cashier for payments | The service's HTTP API and webhooks (BB-130, BB-155) cover them without code of ours to maintain |
+| Rule engines and connector collections (Drools, Apache Camel) | Products of their own, which Quarkus only includes |
