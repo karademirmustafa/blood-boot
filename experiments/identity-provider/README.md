@@ -22,6 +22,7 @@ The script plays the provider and signs tokens with OpenSSL.
 | Expired more than a minute ago | 401 |
 | Signed with a key that the provider has just added | 200 without a restart, in rare cases [only after 30 seconds](#keys) |
 | Valid, while the provider is stopped | 200 |
+| Valid, for an operation that needs a role | 200 if the token lists the role, otherwise 403 |
 
 The log names the reason for each refused token. The module tests check the same rules and the times below with a test clock.
 
@@ -35,11 +36,12 @@ The log names the reason for each refused token. The module tests check the same
 
 ## Cost
 
-Checking a token takes processor time. On 2 threads with 16 connections, an operation that only returns the name answered about 32,500 requests per second, and 200,000 to 250,000 with the fixed tokens of `boot.auth.Tokens`. Each request checks its token twice, in `Guard` and in the operation, and `Limited` adds a third time. This was measured on one Linux machine together with the client, in three rounds of 3 seconds, without the log.
+Checking a token takes processor time. On 2 threads with 16 connections, an operation that only returns the name answered about 32,500 requests per second, and 200,000 to 250,000 with the fixed tokens of `boot.auth.Tokens`. Asking for a role as well made no difference that we could measure (six rounds, provider: 30,972 to 33,890 without and 32,098 to 33,487 with the role). Each request checks its token twice, in `Guard` and in the operation, and `Limited` adds a third time. This was measured on one Linux machine together with the client, in three rounds of 3 seconds, without the log.
 
 ## Limits
 
 - Only RS256, and only tokens and keys with a key ID.
 - A token works until it expires, also after the user signed out at the provider. Keep their lifetime short.
-- The name of the user is `sub`. Roles and other claims are not passed on.
+- The name of the user is `sub`. Roles are read from one place in the token, which `main` names. Other claims are not passed on.
+- A role that is taken away at the provider works until the token expires.
 - We tested no real provider. The script uses HTTP, a real service needs HTTPS.

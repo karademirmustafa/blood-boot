@@ -6,6 +6,8 @@ service Store {
     fn take(user: str, product: str, count: i64) -> Option<Order> fails { boot.data.Database }
     fn left(product: str) -> Option<i64> fails { boot.data.Database }
     fn get(user: str, id: i64) -> Option<Order> fails { boot.data.Database }
+    /// False when there is no such product.
+    fn add(product: str, count: i64) -> bool fails { boot.data.Database }
 }
 
 @derive(sql.Row)
@@ -25,6 +27,10 @@ layer Store.Sql: Store needs { sql.Db, std.Log } {
     fn get(user: str, id: i64) -> Option<Order> fails { boot.data.Database } {
         let row = boot.data.stored(try sql"SELECT id, product, count, cents_each FROM orders WHERE id = $id AND owner = $user".query_opt<OrderRow>())?
         match row { .Some(found) => .Some(found.order()), .None => .None }
+    }
+
+    fn add(product: str, count: i64) -> bool fails { boot.data.Database } {
+        boot.data.stored(try sql"UPDATE products SET stock = stock + $count WHERE name = $product".exec())? == 1
     }
 }
 

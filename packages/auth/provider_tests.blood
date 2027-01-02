@@ -35,7 +35,7 @@ test "only a valid token of this provider for this service names its user" {
         published(["one"])
         let keys = Keys.load(URL)?
         defer keys.close()
-        provide { Provider(keys, "login", "shop") } {
+        provide { Provider(keys, "login", "shop", ["roles"]) } {
             assert caller(token("one")) == .Some("ada")
             for claims in [
                 r##""sub":"ada","iss":"evil","aud":"shop","exp":1000"##,
@@ -65,7 +65,7 @@ test "a new key works at once, and a withdrawn one stops after ten minutes" {
         published(["one"])
         let keys = Keys.load(URL)?
         defer keys.close()
-        provide { Provider(keys, "login", "shop") } {
+        provide { Provider(keys, "login", "shop", ["roles"]) } {
             published(["one", "two"])
             assert caller(token("two")) == .Some("ada") && asked() == 2
             // Invented keys cannot make the service ask more often than every 30 seconds.
@@ -93,7 +93,7 @@ test "the old keys stay while the provider does not answer" {
         published(["one"])
         let keys = Keys.load(URL)?
         defer keys.close()
-        provide { Provider(keys, "login", "shop") } {
+        provide { Provider(keys, "login", "shop", ["roles"]) } {
             http.ClientStubCtrl.clear_routes()
             std.sys.Clock.Test.advance(std.time.seconds(600))
             for _ in 0..3 { assert caller(token("one")) == .Some("ada") }
@@ -109,6 +109,29 @@ test "unusable keys are refused at the start" {
             http.ClientStubCtrl.on_get("/keys", 200, body)
             let refused = match try Keys.load(URL) { .Ok(keys) => { keys.close(); false }, .Err(_) => true }
             assert refused
+        }
+    }
+}
+
+test "roles come from the place in the token that the service names" {
+    provide { std.sys.Clock.Test, std.Log.Null, http.Client.Stub(.empty()), crypto.Disabled, FirstByte } {
+        published(["one"])
+        let keys = Keys.load(URL)?
+        defer keys.close()
+        for (place, claim, granted) in [
+            ("roles", r##""roles":["reader","admin"]"##, true),
+            ("realm_access roles", r##""realm_access":{"roles":["admin"]}"##, true),
+            ("scope", r##""scope":"read admin""##, false),
+            ("roles", r##""roles":["administrator",1,null]"##, false),
+            ("roles", r##""roles":{"admin":true}"##, false),
+            ("roles", r##""role":["admin"]"##, false),
+            ("roles admin", r##""roles":["admin"]"##, false),
+            ("", r##""roles":["admin"]"##, false),
+        ] {
+            provide { Provider(keys, "login", "shop", place.split(" ")) } {
+                assert as_admin(token("one", "$CLAIMS,$claim")) == (if granted { 200 } else { 403 })
+                assert as_admin(token("one", "$CLAIMS,$claim", "RS256", "AA")) == 401
+            }
         }
     }
 }

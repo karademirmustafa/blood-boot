@@ -22,12 +22,12 @@ Blood Boot has no annotations that act at runtime, no reflection and no containe
 | `@Autowired`, `@Configuration`, `@Bean` | `needs` and `provide` | [Below](#putting-it-together) |
 | `@ConfigurationProperties` | A `struct` with `@derive(config.Config)` | [main.blood](../../experiments/layers/app/main.blood) |
 | Spring Security, tokens | `boot.auth.Guard` with `Tokens` or `Provider` | [Identity provider](../../experiments/identity-provider/README.md) |
+| Roles, `@PreAuthorize`, `@Secured` | `boot.auth.user_with_role` | [Below](#roles) |
 | `RestClient`, `@HttpExchange` | `http.Client`, or the client that `@derive(http.Api)` writes | [Service call](../../experiments/service-call/README.md) |
 | `@Scheduled`, Quartz | `boot.jobs`, on PostgreSQL | [Scheduled jobs](../../experiments/scheduled-jobs/README.md) |
 | Tracing with Micrometer | `boot.web.Logged` and `Traced`. They continue a `traceparent` and write to the log. | [Service call](../../experiments/service-call/README.md) |
 | Actuator `health` and `prometheus` | `boot.web.Health`, `boot.metrics` | [Modules](../../packages/README.md) |
 | `@MockitoBean` | Another layer for the same service | [Below](#tests-without-a-database) |
-| Roles, `@PreAuthorize` | Planned | |
 | OpenTelemetry export (OTLP) | Planned | |
 | `@Cacheable` | Planned | |
 
@@ -74,9 +74,19 @@ layer NeedsClient: http.App needs { http.App } fails { http.RouteConflict } {
 
 `boot.auth.Guard`, `boot.web.Cors` and `boot.web.Logged` are built the same way.
 
+## Roles
+
+`boot.auth.Guard` lets only known users in. An operation that only some of them may use names the role, and every other user gets 403:
+
+```blood
+        let _ = boot.auth.user_with_role(auth, "keeper")?
+```
+
+Here `API_ROLES=bob=keeper` gives the role. With an identity provider, it can come from the token.
+
 ## Errors
 
-A function lists its failures after `fails`. The compiler refuses a caller that neither handles nor lists one of them, so no declared failure is forgotten. A bug such as an index out of range is not a failure and still stops the process. `std.NotFound` answers 404 and `boot.auth.Denied` 401. An error of your own either gets a status with `impl http.Status`, or the API turns it into an answer:
+A function lists its failures after `fails`. The compiler refuses a caller that neither handles nor lists one of them, so no declared failure is forgotten. A bug such as an index out of range is not a failure and still stops the process. `std.NotFound` answers 404, `boot.auth.Denied` 401 and `boot.auth.Forbidden` 403. An error of your own either gets a status with `impl http.Status`, or the API turns it into an answer:
 
 ```blood
             OutOfStock { left } => fail http.Answered { answer: http.problem(409u16, "only $left left") },
@@ -102,7 +112,7 @@ Unlike `@Transactional`, this does not reach into other functions. A query witho
 `main` lists the layers. Each one uses those to its left:
 
 ```blood
-        provide { std.Log.Null, log.Stderr(.{}), sql.sqlite.Open("shop.db", .{}), boot.auth.Tokens(tokens), Store.Sql, Orders.Live, Api.Live, Api.Http.App, NeedsClient, boot.auth.Guard, boot.web.Logged } {
+        provide { std.Log.Null, log.Stderr(.{}), sql.sqlite.Open("shop.db", .{}), boot.auth.Tokens(settings.tokens.clone()), boot.auth.Roles(boot.auth.roles(settings.roles)?), Store.Sql, Orders.Live, Api.Live, Api.Http.App, NeedsClient, boot.auth.Guard, boot.web.Logged } {
 ```
 
 A request therefore goes from right to left. It is logged first, then its token is checked, then the header. Move `NeedsClient` to the right of `boot.auth.Guard` to check the header before the token. The [templates](../../skills/blood-boot/SKILL.md#start-a-project) also log failed SQL, answer health checks and can allow web pages of other origins.

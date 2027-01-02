@@ -1,10 +1,10 @@
 /// How the layers are put together. A request passes them from right to left.
 namespace app
 
-pub fn main() fails { boot.auth.InvalidTokens, config.Error, std.Malformed, std.sys.IoError, http.RouteConflict, sql.Error } {
+pub fn main() fails { boot.auth.InvalidTokens, boot.auth.InvalidRoles, config.Error, std.Malformed, std.sys.IoError, http.RouteConflict, sql.Error } {
     provide { std.sys.Host } {
-        let tokens = config.Loader.new().with_env_keys(["API_TOKENS"]).decode<Settings>()?.tokens
-        provide { std.Log.Null, log.Stderr(.{}), sql.sqlite.Open("shop.db", .{}), boot.auth.Tokens(tokens), Store.Sql, Orders.Live, Api.Live, Api.Http.App, NeedsClient, boot.auth.Guard, boot.web.Logged } {
+        let settings = config.Loader.new().with_env_keys(["API_TOKENS", "API_ROLES"]).decode<Settings>()?
+        provide { std.Log.Null, log.Stderr(.{}), sql.sqlite.Open("shop.db", .{}), boot.auth.Tokens(settings.tokens.clone()), boot.auth.Roles(boot.auth.roles(settings.roles)?), Store.Sql, Orders.Live, Api.Live, Api.Http.App, NeedsClient, boot.auth.Guard, boot.web.Logged } {
             let _ = boot.data.migrate(migrations())?
             boot.web.serve("127.0.0.1", 8080)?
         }
@@ -12,4 +12,8 @@ pub fn main() fails { boot.auth.InvalidTokens, config.Error, std.Malformed, std.
 }
 
 @derive(config.Config)
-struct Settings { @config.Config(env: "API_TOKENS") tokens: std.Redacted<str> }
+struct Settings {
+    @config.Config(env: "API_TOKENS") tokens: std.Redacted<str>,
+    /// Written as `user=role,user=role`.
+    @config.Config(env: "API_ROLES") roles: str = "",
+}

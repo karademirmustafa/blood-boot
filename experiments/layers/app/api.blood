@@ -13,6 +13,9 @@ fn Order.View.of(move order: Order) -> Order.View {
     Order.View { id: order.id, product: order.product, count: order.count, total: "${cents / 100}.${(cents % 100) / 10}${cents % 10}" }
 }
 
+@derive(Copy, std.Json)
+struct Delivery { count: i64 }
+
 @derive(http.Api)
 service Api {
     @http.post(path: "/orders", status: 201)
@@ -23,6 +26,11 @@ service Api {
     @http.get(path: "/orders/{id}")
     @http.headers(auth: "Authorization")
     fn get(auth: Option<str>, id: i64) -> Order.View fails { boot.auth.Denied, std.NotFound, boot.data.Database }
+
+    @http.post(path: "/products/{name}/deliveries", status: 204)
+    @http.headers(auth: "Authorization")
+    @http.body(input)
+    fn deliver(auth: Option<str>, name: str, input: Delivery) fails { boot.auth.Denied, boot.auth.Forbidden, http.Answered, std.NotFound, boot.data.Database }
 }
 
 layer Api.Live: Api needs { boot.auth.Auth, Orders } {
@@ -43,5 +51,14 @@ layer Api.Live: Api needs { boot.auth.Auth, Orders } {
     fn get(auth: Option<str>, id: i64) -> Order.View fails { boot.auth.Denied, std.NotFound, boot.data.Database } {
         let user = boot.auth.user(auth)?
         Order.View.of(move Orders.get(user, id)?)
+    }
+
+    /// Only for users with the role `keeper`.
+    fn deliver(auth: Option<str>, name: str, input: Delivery) fails { boot.auth.Denied, boot.auth.Forbidden, http.Answered, std.NotFound, boot.data.Database } {
+        let _ = boot.auth.user_with_role(auth, "keeper")?
+        let problems = boot.data.Problems.new()
+        problems.check("count", input.count >= 1 && input.count <= 1000, "must be from 1 to 1000")
+        problems.done()?
+        Orders.restock(name, input.count)?
     }
 }

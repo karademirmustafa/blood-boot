@@ -61,9 +61,9 @@ def free_port():
         return probe.getsockname()[1]
 
 
-def call(port, token):
+def call(port, token, path="/me"):
     client = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
-    client.request("GET", "/me", headers={"Authorization": f"Bearer {token}"})
+    client.request("GET", path, headers={"Authorization": f"Bearer {token}"})
     answer = client.getresponse()
     body = json.loads(answer.read())
     client.close()
@@ -78,6 +78,8 @@ def expect(what, got, wanted):
 def check(port, folder, provider, first):
     good = first.token()
     expect("valid token", call(port, good), "ada")
+    expect("operation for admins, without the role", call(port, good, "/admin"), 403)
+    expect("operation for admins, with the role", call(port, first.token(realm_access={"roles": ["admin"]}), "/admin"), "ada")
     head, claims, signature = good.split(".")
     other = encoded(json.dumps({"iss": ISSUER, "aud": AUDIENCE, "sub": "grace", "exp": int(time.time()) + 600}).encode())
     expect("another name under the same signature", call(port, f"{head}.{other}.{signature}"), 401)

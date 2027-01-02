@@ -75,23 +75,50 @@ priv fn Keys.renew(keys: Keys, missing: bool) needs { http.Client, std.Log, std.
 
 /// Accepts access tokens that an identity provider signed with RS256 for this `audience`. The name of the user is `sub`.
 /// Asks the provider only for its keys, so a token works until it expires, also after a logout.
-pub layer Provider(keys: Keys, issuer: str, audience: str): Auth needs { http.Client, crypto.Crypto, std.Log, std.sys.Clock } {
-    fn user(header: Option<str>) -> str fails { Denied } {
-        let token = bearer(header)?
-        keys.renew(false)
-        let reason = try { return checked(keys, token, issuer, audience)? } catch {
-            UnknownKey {} => "UnknownKey",
-            error => "$error",
-        }
-        std.Log.info("token refused", [.Str("error", reason)])
-        fail Denied.Unknown
+/// `roles` is where the token lists the roles of the user, such as `["roles"]` or `["realm_access", "roles"]`.
+/// The place must hold a list. `scope` does not count: it says what an app asked for, not what its user may do.
+pub layer Provider(keys: Keys, issuer: str, audience: str, roles: Vec<str>): Auth needs { http.Client, crypto.Crypto, std.Log, std.sys.Clock } {
+    fn user(header: Option<str>) -> str fails { Denied } { accepted(keys, header, issuer, audience)?.0 }
+
+    fn user_with_role(header: Option<str>, role: str) -> str fails { Denied, Forbidden } {
+        let (name, claims) = accepted(keys, header, issuer, audience)?
+        if lists(claims, roles, role) { name } else { fail Forbidden {} }
     }
+}
+
+/// The name of the user and the claims as JSON.
+priv fn accepted(keys: Keys, header: Option<str>, issuer: str, audience: str) -> (str, str) needs { http.Client, crypto.Crypto, std.Log, std.sys.Clock } fails { Denied } {
+    let token = bearer(header)?
+    keys.renew(false)
+    let reason = try { return checked(keys, token, issuer, audience)? } catch {
+        UnknownKey {} => "UnknownKey",
+        error => "$error",
+    }
+    std.Log.info("token refused", [.Str("error", reason)])
+    fail Denied.Unknown
+}
+
+priv fn lists(claims: str, place: Vec<str>, role: str) -> bool needs { std.Log } {
+    let found = try {
+        let value = std.json.decode_value_bytes(claims, 16)?
+        for key in place { value = value.get(key)? }
+        value
+    } catch {
+        std.NotFound {} => std.json.Value.Null,
+        std.json.Bad { .. } => std.json.Value.Null,
+    }
+    let .List { items } = found else {
+        std.Log.info("the token has no list of roles at the configured place", [])
+        return false
+    }
+    for i in 0..items.len() { if items.get(i) is .Str { value } && value == role { return true } }
+    false
 }
 
 @derive(Copy)
 priv struct UnknownKey {}
 
-priv fn checked(keys: Keys, token: str, issuer: str, audience: str) -> str needs { http.Client, crypto.Crypto, std.Log, std.sys.Clock } fails { jwt.Error, UnknownKey } {
+priv fn checked(keys: Keys, token: str, issuer: str, audience: str) -> (str, str) needs { http.Client, crypto.Crypto, std.Log, std.sys.Clock } fails { jwt.Error, UnknownKey } {
     let id = jwt.peek_raw_header_with(token)?.kid ?? ""
     let key = keys.find(id)
     if key is .None {
@@ -112,7 +139,7 @@ priv fn checked(keys: Keys, token: str, issuer: str, audience: str) -> str needs
     }?
     let name = verified.claims.sub ?? ""
     if name.is_empty() { fail .InvalidSubject }
-    name
+    (name, verified.payload_json)
 }
 
 priv fn Keys.find(keys: Keys, id: str) -> Option<crypto.rsa.PublicKey> {
