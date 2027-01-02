@@ -33,7 +33,7 @@ import tools.jackson.databind.cfg.CoercionAction;
 import tools.jackson.databind.cfg.CoercionInputShape;
 import tools.jackson.databind.type.LogicalType;
 
-/** The API of template-postgres: notes that belong to the caller. */
+/** Creates and reads notes like template-postgres. They belong to the caller. */
 @SpringBootApplication
 public class Application {
     public static void main(String[] args) {

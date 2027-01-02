@@ -395,7 +395,7 @@ fn add(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { Refused, std.
         files.push(File { path: "app/$name", text: std.sys.Fs.read_text("app/$name")? })
     }
     // The API was part of main.blood in the first templates.
-    let home = if files.any(|f| f.path == "app/api.blood") { "app/api.blood" } else { "app/main.blood" }
+    let home = if files.any(|f| f.path == "app/api.blood" && f.text.contains("service Api {")) { "app/api.blood" } else { "app/main.blood" }
     let links = [f.clone() for f in fields if f.kind == .Link]
     let parents = ""
     let done: Vec<str> = []

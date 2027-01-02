@@ -14,7 +14,7 @@ An agent or a person waits for the compiler after every edit. This trial times t
 | `blood build --dev` | 20.03 s (20.01 to 21.12) | 0.08 s (0.08 to 0.09) | `blood build --dev` | 1.74 s (1.64 to 1.83) |
 | `blood build` | 48.47 s (46.91 to 49.82) | 0.09 s (0.08 to 0.09) | `blood build` | 3.76 s (3.63 to 3.87) |
 
-Median and range of three runs with Blood 0.0.30 on a shared 4 vCPU Linux machine (Intel Xeon, 2.1 GHz, 15 GB). Each run has its own project folder and cache. "Clean" has the downloaded packages and nothing else. "No change" repeats the first commands. The edit changes the longest note from 200 to 300 characters.
+Median and range of three runs with Blood 0.0.30 on a shared 4 vCPU Linux machine (Intel Xeon, 2.1 GHz, 15 GB). Each run has its own project folder and cache. "Clean" has the downloaded packages and nothing else. "No change" repeats the first commands. The edit changed the longest note from 200 to 300 characters in one handler. The template has a second one since then, which [measure.py](measure.py) edits too.
 
 The wait does not go away by itself. In a single run by hand, a second edit without a check took 14.3 s again, and the edits after one `blood check` took 4.6 s and 3.7 s.
 
@@ -32,6 +32,6 @@ python3 experiments/build-latency/measure.py .blood-toolchain/blood
 
 - One small project on one machine. Larger projects and macOS are not measured.
 - The linked C libraries of the PostgreSQL template are not part of it.
-- One edit inside a handler. Edits to a type, a signature or a migration may take longer. `blood lint` is not timed.
+- Only an edit inside handlers. Edits to a type, a signature or a migration may take longer. `blood lint` is not timed.
 - The commands ran in the same order each time, and the file cache of the system was not cleared.
 - It compares Blood commands with each other, not with other languages or frameworks.

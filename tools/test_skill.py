@@ -47,15 +47,20 @@ def status(request):
         return error.code
 
 
-def check_notes(compiler, template, folder):
-    """The resource of the template is what the script writes, so that there is one way to lay out a resource."""
+def check_notes(compiler, template, folder, old):
+    """The resource of the template is what the script writes, also in an `old` project, which has its API in main.blood."""
     shutil.copytree(template, folder)
     for name in ("notes.blood", "notes_tests.blood"):
         (folder / "app" / name).unlink()
     for name in ("api.blood", "main.blood"):
         file = folder / "app" / name
         file.write_text(file.read_text().replace("Notes", "Others").replace("notes", "others"))
+    main, api = folder / "app/main.blood", folder / "app/api.blood"
+    if old:
+        main.write_text(main.read_text() + api.read_text().split("namespace app\n", 1)[1])
+        api.write_text("namespace app\n\nconst UNRELATED: u64 = 1\n")
     run(compiler, "run", SKILL / "add_resource.blood", "--", "Note", "notes", "text:text", cwd=folder)
+    assert '@http.mount(path: "/notes")' in (main if old else api).read_text()
     for name in ("notes.blood", "notes_tests.blood"):
         assert (folder / "app" / name).read_text().replace("Others.Live, ", "") == (template / "app" / name).read_text(), name
 
@@ -291,7 +296,8 @@ def main(compiler, template):
     with tempfile.TemporaryDirectory() as temporary:
         source, project = Path(temporary, "source"), Path(temporary, "project")
         publish(source)
-        check_notes(compiler, template, Path(temporary, "notes"))
+        for old in (False, True):
+            check_notes(compiler, template, Path(temporary, f"notes-{old}"), old)
         shutil.copytree(template, project)
         manifest = project / "app/package.blood"
         text = manifest.read_text()

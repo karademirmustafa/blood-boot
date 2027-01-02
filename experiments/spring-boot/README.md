@@ -1,6 +1,6 @@
 # The same API in Spring Boot
 
-[template-postgres](../../skills/blood-boot/template-postgres) and a [Spring Boot app](src/main/java/app/Application.java) with the same routes, rules and table. [compare.py](compare.py) sends both the same 22 requests, and they must agree on every status and every successful answer. Only then does it measure.
+[template-postgres](../../skills/blood-boot/template-postgres) and a [Spring Boot app](src/main/java/app/Application.java) that create and read notes by the same rules, in the same table. The template can also list, change and delete notes, which it could not when these numbers were measured. [compare.py](compare.py) sends both the same 22 requests, and they must agree on every status and every successful answer. Only then does it measure.
 
 **Result** · Blood Boot starts in 14 ms instead of 1.1 to 2.8 seconds, needs 6 MB of memory instead of 300 to 430 MB, and is as fast in the first 2 seconds as later. After a warm-up, Spring Boot reaches 48 to 61 percent of its reads per second. Writes are about equally fast, but cost Spring Boot more than twice the CPU time. A first build is much faster with Spring Boot, a build after an edit a little faster with Blood Boot.
 
