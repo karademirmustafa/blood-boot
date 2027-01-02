@@ -127,6 +127,53 @@ def add_resources(compiler, project):
         tests.write_text(before[tests.name])
 
 
+def check_removal(compiler, template, folder, url):
+    """A project without the sample works, and what one script writes the other one removes."""
+    def script(name, *arguments):
+        return subprocess.run([compiler, "run", SKILL / name, "--", *arguments], cwd=folder, capture_output=True, text=True, timeout=300)
+
+    def files():
+        return {path.name: path.read_text() for path in (folder / "app").rglob("*.blood")}
+
+    def add(*arguments):
+        done = script("add_resource.blood", *arguments)
+        assert done.returncode == 0, done.stderr
+
+    def refused(reason):
+        before, done = files(), script("remove_resource.blood", "notes")
+        assert (done.returncode, files()) == (2, before) and reason in done.stderr, done.stderr
+
+    shutil.copytree(template, folder)
+    manifest = folder / "app/package.blood"
+    manifest.write_text(manifest.read_text().replace(URL, url))
+    refused("only resource")
+    add("Task", "tasks", "title:text")
+    one = files()
+    add("Link", "links", "note:notes")
+    refused("links to `notes`")
+    assert script("remove_resource.blood", "links").returncode == 0
+    left = files()
+    mark = "        // version: 3 was removed. Databases may have it, so do not use it again.\n"
+    assert mark in left["api.blood"] and {**left, "api.blood": left["api.blood"].replace(mark, "")} == one
+    add("Tag", "tags", "name:text")
+    assert "Tags.migration(4)," in files()["api.blood"]
+    other = folder / "app/reports/other.blood"
+    other.parent.mkdir()
+    for use in ('const MOST: str = "SELECT count(*) FROM notes"', "fn short(note: Note) -> str { note.text }", "fn first() -> sql.Migration { Notes.migration(1) }"):
+        other.write_text(f"namespace app\n\n{use}\n")
+        refused(use)
+    shutil.rmtree(other.parent)
+    api = folder / "app/api.blood"
+    text = api.read_text()
+    api.write_text(text.replace("Notes.migration(1),\n        ", "Notes.migration(1), "))
+    refused("not alone on its line")
+    api.write_text(text)
+    assert script("remove_resource.blood", "notes").returncode == 0
+    assert not [name for name, text in files().items() if "note" in (name + text).lower()]
+    for command in (["pkg", "lock"], ["check"], ["lint"], ["test"]):
+        run(compiler, *command, cwd=folder)
+
+
 @contextlib.contextmanager
 def serving(project, **options):
     """The server and its address, once it answers."""
@@ -298,6 +345,7 @@ def main(compiler, template):
         publish(source)
         for old in (False, True):
             check_notes(compiler, template, Path(temporary, f"notes-{old}"), old)
+        check_removal(compiler, template, Path(temporary, "removal"), source.as_uri())
         shutil.copytree(template, project)
         manifest = project / "app/package.blood"
         text = manifest.read_text()
