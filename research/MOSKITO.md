@@ -37,7 +37,7 @@ Reviewed on 2027-01-02. [Moskito](https://github.com/DarthBenro008/moskito/tree/
 | Every route needs a token | Yes, in every new project. Single routes cannot be public, BB-070. | Once `Guard` is added. Single routes can be public. |
 | Tokens of an identity provider (OIDC, RS256) | Yes | Planned (OAuth) |
 | Limit of requests per user | Yes, per instance | Planned |
-| Roles | No, BB-060 | Planned. An example checks an admin flag by hand. |
+| Roles | Yes, from a setting or the token of an identity provider | Planned. An example checks an admin flag by hand. |
 | CORS, request IDs, request log | Yes | Yes |
 | Security headers | No, BB-061 | Yes |
 | **Run it** | | |

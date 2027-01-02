@@ -36,7 +36,7 @@ The log names the reason for each refused token. The module tests check the same
 
 ## Cost
 
-Checking a token takes processor time. On 2 threads with 16 connections, an operation that only returns the name answered about 32,500 requests per second, and 200,000 to 250,000 with the fixed tokens of `boot.auth.Tokens`. Asking for a role as well costs about 2 percent more with both (medians of three rounds: 34,467 instead of 35,088, and 228,687 instead of 235,104). Each request checks its token twice, in `Guard` and in the operation, and `Limited` adds a third time. This was measured on one Linux machine together with the client, in three rounds of 3 seconds, without the log.
+Checking a token takes processor time. On 2 threads with 16 connections, an operation that only returns the name answered about 32,500 requests per second, and 200,000 to 250,000 with the fixed tokens of `boot.auth.Tokens`. Asking for a role as well made no difference that we could measure in six rounds (provider: 30,972 to 33,890 without and 32,098 to 33,487 with the role). Each request checks its token twice, in `Guard` and in the operation, and `Limited` adds a third time. This was measured on one Linux machine together with the client, in three rounds of 3 seconds, without the log.
 
 ## Limits
 
