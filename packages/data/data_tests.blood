@@ -113,3 +113,24 @@ test "the log layer passes every call on and writes faults without parameters" {
         if written > 0 { assert log[0] == "error database failure error=Error.Busy sql=UPDATE t SET a = ?" }
     }
 }
+
+fn checked(title: str, minutes: i64) -> str fails { http.Answered } {
+    let problems = Problems.new()
+    let clean = problems.text("title", title, 5)
+    problems.check("minutes", minutes > 0, "must be positive")
+    problems.done()?
+    clean
+}
+
+test "all problems of an input are answered at once" {
+    assert (try checked(" milk ", 1)) is .Ok("milk")
+    match try checked("", 0) {
+        .Ok(_) => { assert false },
+        .Err(e) => {
+            assert e.answer.status == 422
+            assert e.answer.content_type == "application/problem+json"
+            let body = match e.answer.body { .Text(json) => json, _ => "" }
+            assert body == r##"{"title":"Unprocessable Content","status":422,"errors":[{"detail":"must have 1 to 5 characters","pointer":"#/title"},{"detail":"must be positive","pointer":"#/minutes"}]}"##
+        },
+    }
+}

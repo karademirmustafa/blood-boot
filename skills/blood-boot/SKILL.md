@@ -11,7 +11,7 @@ Blood Boot is a set of small, independent modules on top of Blood's own `http` a
 |---|---|
 | `boot.web` | `serve` with a clean stop, `serve_threads` for several requests at once, `Cors` for web pages on other origins, and `Health`, which answers `/healthz` |
 | `boot.auth` | `Tokens` and `Guard`: bearer tokens, checked before a handler runs |
-| `boot.data` | `stored`, `found` and `text`: database results and input as 404, 409, 422, 500 or 503. `Logged`: failed SQL in the log |
+| `boot.data` | `stored`, `found` and `text`: database results and input as 404, 409, 422, 500 or 503. `Problems`: every wrong field in one 422. `Logged`: failed SQL in the log |
 
 ## Before you write code
 
@@ -61,7 +61,7 @@ blood check && blood lint && blood test
 
 It writes `app/tasks.blood` with list, create, read, update and delete for the caller's own rows, a migration, and `app/tasks_tests.blood`. It also connects them in `app/main.blood` and the other files in `app/`. A link such as `task:tasks` becomes `task_id`. It must name a row of the same caller, otherwise the answer is 404. The first link also filters the list, as in `/steps?task_id=1`. A row that others link to cannot be deleted and answers 409.
 
-It refuses names and projects that it can see do not fit, and then changes nothing. Commit first, so that you can undo the rest. Text is trimmed and holds 1 to 200 characters. The result is ordinary code: read it, then change the rules to what the user asked for. The migration and the test fit the database of the template you started from. If `Api.Live` needs a service of yours whose layer is not called `<service>.Live`, correct that name in the new test. If a linked table has rules of its own, such as a `CHECK`, correct its rows there too.
+It refuses names and projects that it can see do not fit, and then changes nothing. If `blood check` then does not know `boot.data.Problems`, your modules are older than this skill: run `blood pkg update`. Commit first, so that you can undo the rest. Text is trimmed and holds 1 to 200 characters. The result is ordinary code: read it, then change the rules to what the user asked for. The migration and the test fit the database of the template you started from. If `Api.Live` needs a service of yours whose layer is not called `<service>.Live`, correct that name in the new test. If a linked table has rules of its own, such as a `CHECK`, correct its rows there too.
 
 ## Add an endpoint by hand
 
@@ -70,7 +70,18 @@ Work in this order in `app/main.blood`. The compiler names each step you miss.
 1. Add a migration with the next version number. Never edit one that has been released.
 2. Describe the row with `@derive(sql.Row, std.Json)` and the request body with `@derive(std.Json)`.
 3. Declare the operation in `service Api` with its method, path and status. List every failure after `fails`.
-4. Implement it in `layer Api.Live`. Get the caller with `boot.auth.user(auth)?`, clean each text with `boot.data.text(value, max)?`, and wrap a query in `boot.data.found(try ...)?` for one row or `boot.data.stored(try ...)?` for the rest. `exec()` returns the number of changed rows: after an `UPDATE` or `DELETE` of one row, `fail std.NotFound {}` when it is 0.
+4. Implement it in `layer Api.Live`. Get the caller with `boot.auth.user(auth)?`, check the input with `boot.data.Problems`, and wrap a query in `boot.data.found(try ...)?` for one row or `boot.data.stored(try ...)?` for the rest. `exec()` returns the number of changed rows: after an `UPDATE` or `DELETE` of one row, `fail std.NotFound {}` when it is 0.
+
+   `Problems` names every wrong field in one answer. Declare `http.Answered` in `fails`:
+
+   ```blood
+   let problems = boot.data.Problems.new()
+   let title = problems.text("title", input.title, 200)
+   problems.check("minutes", input.minutes > 0, "must be positive")
+   problems.done()?
+   ```
+
+   The answer is 422 with `"errors":[{"detail":"must be positive","pointer":"#/minutes"}]`. The compiler refuses code that forgets `done`, and a `?` between `new` and `done`. A missing field or a wrong type is refused by Blood before this code runs, one at a time, with its name in `field`. For a single value, `boot.data.text(value, max)?` answers a plain 422.
 5. Extend `app/main_tests.blood`: the normal case, no token (401), another user (404) and bad input (422).
 
 [This patch](https://github.com/karademirmustafa/blood-boot/blob/main/experiments/addresses/boot.patch) adds a nested resource with list, create, read and delete.

@@ -7,7 +7,7 @@ Each folder is its own Blood package that depends only on official ones. Use one
 | [`boot.web`](web/web.blood) | `serve` with a clean stop, `serve_threads` for several requests at once, `Cors`, which lets web pages on listed origins in and refuses requests with any other `Origin`, and `Health`, which answers `/healthz`. |
 | [`boot.auth`](auth/auth.blood) | `Tokens` names the caller of a bearer token. `Guard` refuses everyone else before the handler runs or the body is parsed. The server still receives the body first, up to 1 MB. |
 | [`boot.describe`](describe/describe.blood) | `json` prints the routes, inputs, types and declared errors of an API, so an agent can learn it without reading the source. |
-| [`boot.data`](data/data.blood) | `stored` and `found` turn database results into 404, 409, 500 or 503. `Logged` writes failed SQL to the log, without its parameters. `text` trims and limits input. |
+| [`boot.data`](data/data.blood) | `stored` and `found` turn database results into 404, 409, 500 or 503. `Logged` writes failed SQL to the log, without its parameters. `text` trims and limits input. `Problems` collects every wrong field and answers 422 with the list, as in [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457.html#section-3). |
 
 Layers wrap from left to right, so the health check stays open, browsers can ask for permission, and everything else needs a token:
 
@@ -19,7 +19,7 @@ provide { boot.auth.Tokens(tokens), Api.Live, Api.Http.App, boot.auth.Guard, boo
 
 `serve` handles one request at a time. With a database that waits on the network, use `serve_threads`, as the [PostgreSQL example](../experiments/postgres/app/main.blood) does.
 
-`boot.describe` lists the errors that an operation declares. Invalid input and layers such as a login can add others. Names have no namespace. A query struct appears as one optional input with the parameter's name, but a request sends the struct's fields.
+`boot.describe` lists the errors that an operation declares. Invalid input, `http.Answered` (used by `Problems`) and layers such as a login can add others. Names have no namespace. A query struct appears as one optional input with the parameter's name, but a request sends the struct's fields.
 
 The compiler knows where the code is, so the JSON does not repeat it. `blood map app --outline --json` lists the file of every definition in the package `app`, and `blood show app.Api --json` prints the source of one. Neither gives line numbers. Types from other packages, such as `boot.data.Database`, are listed under their own package.
 

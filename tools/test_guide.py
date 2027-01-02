@@ -122,7 +122,7 @@ def main(compiler):
                 elif "input.minuts" in block:
                     source = reader.project / "app/tasks.blood"
                     right = source.read_text()
-                    source.write_text(right.replace("input.minutes < 1", "input.minuts < 1", 1))
+                    source.write_text(right.replace("input.minutes >= 1", "input.minuts >= 1", 1))
                     reader.console(block)
                     source.write_text(right)
                 else:

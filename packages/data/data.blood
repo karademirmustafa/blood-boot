@@ -77,3 +77,38 @@ pub fn text(value: str, max: u64) -> str fails { Invalid } {
     if length == 0 || length > max || trimmed.contains("\0") { fail Invalid.Text }
     trimmed
 }
+
+/// One thing wrong with the input, in the form of RFC 9457. `pointer` names the field, such as `#/title`.
+@derive(Eq, Show, std.Json)
+pub struct Problem { pub detail: str, pub pointer: str }
+
+/// Collects everything wrong with the input, so that a form can show all of it at once.
+pub linear struct Problems { priv found: Vec<Problem> }
+
+@derive(std.Json)
+struct Unprocessable { title: str, status: u16, errors: Vec<Problem> }
+
+pub fn Problems.new() -> Problems { Problems { found: [] } }
+
+/// Writes down `detail` for `field` unless `fine`.
+pub fn Problems.check(mut p: Problems, field: str, fine: bool, detail: str) {
+    if !fine { p.found.push(Problem { detail: detail.clone(), pointer: "#/$field" }) }
+}
+
+/// Like `text`, but goes on with an empty text when `value` does not fit.
+pub fn Problems.text(mut p: Problems, field: str, value: str, max: u64) -> str {
+    match try text(value, max) {
+        .Ok(trimmed) => trimmed,
+        .Err(_) => {
+            p.check(field, false, "must have 1 to $max characters")
+            ""
+        },
+    }
+}
+
+/// Call it before the input is used. Answers 422 with every problem, if there is one.
+pub fn Problems.done(move p: Problems) fails { http.Answered } {
+    let Problems { found } = move p
+    if found.is_empty() { return }
+    fail http.Answered { answer: http.Response.problem_json(422, Unprocessable { title: "Unprocessable Content", status: 422, errors: found }) }
+}

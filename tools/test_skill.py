@@ -72,6 +72,7 @@ def add_resources(compiler, project):
         ["Copy", "copies", "total:int"],
         ["String", "strings", "total:int"],
         ["Order", "clone", "total:int"],
+        ["Order", "orders", "problems:text"],
         ["Order", "schema_migrations", "total:int"],
         ["Order", "sqlite_stats", "total:int"],
         ["Owner", "tasks_owner", "total:int"],
