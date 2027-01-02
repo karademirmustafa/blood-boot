@@ -82,13 +82,22 @@ fn due(state: State, next: Option<i64>) -> bool {
 
 /// Calls `pass` every second until SIGINT or SIGTERM. A job that runs then is finished first.
 pub fn until_stopped(pass: || -> ()) needs { std.sys.Signals, std.sys.Clock } fails { std.sys.IoError } {
+    until_stopped_while(|| {
+        pass()
+        false
+    })?
+}
+
+/// Like `until_stopped`, but calls `pass` again at once after it returned `true`, as `work_next` does while there is more.
+pub fn until_stopped_while(pass: || -> bool) needs { std.sys.Signals, std.sys.Clock } fails { std.sys.IoError } {
     let signals = std.sys.Signals.open([.Int, .Term])?
     defer signals.close() ?? ()
     loop {
-        pass()
-        for _ in 0..10 {
+        let more = pass()
+        for step in 0..11 {
             // Also stop when signals cannot be read: nothing else would end the process.
             if !((try std.sys.Signals.try_recv(signals)) is .Ok(.None)) { return }
+            if more || step == 10 { break }
             std.time.sleep(std.time.millis(100))
         }
     }

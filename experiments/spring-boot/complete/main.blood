@@ -1,0 +1,71 @@
+/// The template with every part that a request can pass: sign-in by cookie or token, limits, metrics, traces, `ETag` and a time limit.
+/// The limits are so high that the load never reaches them.
+namespace app
+
+@derive(config.Config)
+struct Settings {
+    @config.Config(env: "HOST") host: str = "127.0.0.1",
+    @config.Config(env: "PORT") port: u16 = 8080,
+    @config.Config(env: "THREADS") threads: u64 = 10,
+    /// Seconds to go on serving after SIGTERM, until a load balancer has seen that `/readyz` answers 503.
+    @config.Config(env: "STOP_DELAY") stop_delay: u64 = 0,
+    @config.Config(env: "API_TOKENS") tokens: std.Redacted<str>,
+    /// Who may do more than others, such as `ada=admin,bob=editor`.
+    @config.Config(env: "API_ROLES") roles: str = "",
+    /// Origins of the web pages that may call the API, such as `https://app.example.com`.
+    @config.Config(env: "WEB_ORIGINS") web_origins: str = "",
+}
+
+/// Each thread runs this, and all of them share the rest.
+fn worker(pool: sql.pg.Pool, origins: Vec<str>, login: boot.login.Login, users: boot.auth.Limits, strangers: boot.auth.Limits, logins: boot.auth.Limits, meter: boot.metrics.Meter, outbox: boot.otel.Outbox, run: boot.web.Run) needs { boot.auth.Auth, std.Log, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.tasks.Tasks, crypto.Crypto, tls.Tls } {
+    provide {
+        boot.otel.Recorded(outbox), sql.pg.Pooled(pool), Said, boot.data.Explained, boot.login.Users(login), Notes.Live, Api.Live, Api.Http.App, boot.data.BadJson,
+        boot.auth.Limited(users), boot.auth.GuardUnlessPublic(Api.Http.contract()), boot.auth.LimitedByAddress(strangers, 0), boot.login.Browser(login),
+        boot.auth.LimitedPath("/login", logins, 0), boot.web.Tagged, boot.web.Cors(origins), boot.web.Secured, boot.metrics.Measured(meter), boot.web.Logged,
+        boot.web.Ready(run), boot.web.Health
+    } { boot.web.serve_thread_within(run, 5_000, []) }
+}
+
+@derive(Copy)
+struct UnknownCommand {}
+
+/// `app migrate` updates the database once per release, and `app pending` shows what it would do. `app` serves.
+pub fn main() fails { UnknownCommand, boot.auth.InvalidLimit, boot.login.InvalidAddress, boot.login.Unavailable, metrics.Error, otel.Error, otel.http.Error, boot.data.Pending, SslModeIsNotSet, tls.Error, pg.Error, boot.auth.InvalidTokens, boot.auth.InvalidRoles, boot.web.InvalidOrigins, boot.web.ThreadFailed, config.Error, std.Malformed, std.sys.IoError, sql.Error } {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, log.Stderr(.{}), crypto.awslc.Sys, crypto.awslc.Live, tls.awslc.Sys, tls.awslc.Live } {
+        let args = std.os.args()
+        if args.len() > 0 && args != ["migrate"] && args != ["pending"] { fail UnknownCommand {} }
+        let storage = config.Loader.new().with_env_keys(["DATABASE_URL", "DATABASE_CA_FILE", "THREADS"]).decode<Storage>()?
+        let pool = open_database(storage, args.is_empty())?
+        defer pool.close()
+        provide { sql.pg.Pooled(pool), Said, boot.data.Explained } {
+            if args == ["pending"] {
+                std.sys.Stdio.write_out(boot.data.plan(boot.data.pending(migrations())?))?
+                return
+            }
+            if args.len() > 0 {
+                let _ = boot.data.migrate(migrations())?
+                return
+            }
+            boot.data.migrated(migrations())?
+        }
+        let settings = config.Loader.new().with_env_keys(["HOST", "PORT", "THREADS", "STOP_DELAY", "API_TOKENS", "API_ROLES", "WEB_ORIGINS"]).decode<Settings>()?
+        let origins = boot.web.origins(settings.web_origins)?
+        let login = boot.login.Login.own("http://localhost:${settings.port}")?
+        defer login.close()
+        let users = boot.auth.Limits.new(1_000_000_000, 1_000_000)?
+        defer users.close()
+        let strangers = boot.auth.Limits.new(1_000_000_000, 1_000_000)?
+        defer strangers.close()
+        let logins = boot.auth.Limits.new(1_000_000_000, 1_000_000)?
+        defer logins.close()
+        let meter = boot.metrics.Meter.new()?
+        defer meter.close()
+        let outbox = boot.otel.Outbox.new(boot.otel.Settings.from_env()?)
+        defer outbox.close()
+        provide { http.DnsLookup, http.Client.Reactor(.{ allow_http: true, allow_private_ips: true }), boot.auth.Tokens(settings.tokens.clone()), boot.auth.Roles(boot.auth.roles(settings.roles)?) } {
+            boot.otel.sending(outbox, meter.registry) {
+                boot.web.serve_checked(settings.host, settings.port, settings.threads, settings.stop_delay, || answers(pool), |run| { worker(pool, origins, login, users, strangers, logins, meter, outbox, run) })?
+            }?
+        }
+    }
+}

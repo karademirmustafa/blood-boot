@@ -1,0 +1,61 @@
+/// Requests that a caller can send again without doing the work twice.
+namespace boot.data
+
+/// Add this to your migrations. One row per request with a key, for a day.
+pub const REPEATS: str = "CREATE TABLE boot_repeats(id TEXT PRIMARY KEY, asked TEXT NOT NULL, answer TEXT NOT NULL, ends BIGINT NOT NULL); CREATE INDEX boot_repeats_ends ON boot_repeats(ends)"
+
+const KEPT: i64 = 86_400
+
+/// The key came before with other input.
+@derive(Copy, Eq, Show)
+pub struct KeyReused {}
+
+impl http.Status for KeyReused {
+    fn status(_: Self) -> u16 { 422 }
+}
+
+/// One request and its key, which a caller sends in the header `Idempotency-Key`. Without one, or with an empty one, every request does the work.
+pub struct Once { priv id: Option<str>, priv asked: str }
+
+/// A key counts for one `operation` of one `owner`. `input` is everything else that the answer depends on. A `std.Redacted` in it
+/// always looks the same, so a changed one is not noticed. Setting a password twice does no harm and needs no key.
+pub fn Once.new<A: std.Json>(operation: str, owner: str, key: Option<str>, input: A) -> Once {
+    let id: Option<str> = match key {
+        .Some("") | .None => .None,
+        .Some(given) => .Some(digest(Name { operation: operation.clone(), owner: owner.clone(), key: given.clone() })),
+    }
+    Once { id, asked: digest(input) }
+}
+
+@derive(std.Json)
+priv struct Name { operation: str, owner: str, key: str }
+
+@derive(sql.Row)
+priv struct Before { asked: str, answer: str }
+
+/// The answer to the same request before, or `None` if the work is still to do. Call it first in `sql.tx_write`, and `done` last.
+/// A second request at the same time waits here for the first one. If the work fails, the key is free again.
+pub fn Once.earlier<T: std.Json>(once: Once, mut tx: sql.Tx) -> Option<T> needs { sql.Db, std.sys.Clock } fails { KeyReused, sql.Error } {
+    let .Some(id) = once.id else { return .None }
+    let now = std.sys.Clock.wall().ns / 1_000_000_000
+    if tx.exec(sql"INSERT INTO boot_repeats(id, asked, answer, ends) VALUES($id, ${once.asked}, '', ${now + KEPT}) ON CONFLICT(id) DO UPDATE SET asked = excluded.asked, answer = '', ends = excluded.ends WHERE boot_repeats.ends <= $now")? == 1 {
+        // At most 100, so that no request pays for a busy day. PostgreSQL must not wait here for rows that another request removes.
+        let free = if sql.Db.dialect() is .Sqlite { sql"" } else { sql"FOR UPDATE SKIP LOCKED" }
+        let _ = tx.exec(sql"DELETE FROM boot_repeats WHERE id IN (SELECT id FROM boot_repeats WHERE ends <= $now LIMIT 100 $free)")?
+        return .None
+    }
+    let before = tx.query_one<Before>(sql"SELECT asked, answer FROM boot_repeats WHERE id = $id")?
+    if before.asked != once.asked { fail KeyReused {} }
+    .Some(std.json.decode<T>(before.answer) catch { _ => fail sql.Error.Decode, })
+}
+
+/// Saves the answer together with the work, and gives it back.
+pub fn Once.done<T: std.Json>(once: Once, mut tx: sql.Tx, move answer: T) -> T needs { sql.Db } fails { sql.Error } {
+    if once.id is .Some(id) {
+        let text = std.json.encode(answer)
+        let _ = tx.exec(sql"UPDATE boot_repeats SET answer = $text WHERE id = $id")?
+    }
+    answer
+}
+
+priv fn digest<A: std.Json>(value: A) -> str { std.enc.hex_str(std.crypto.sha256(std.json.encode(value))) }

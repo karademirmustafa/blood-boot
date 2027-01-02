@@ -75,12 +75,14 @@ fn ends_well(what: str, mut child: std.sys.IoChild, seconds: u64) fails { Refuse
 /// The server of a project, with its port.
 struct Server { child: std.sys.IoChild, port: u16 }
 
-fn serve(project: str, own: Vec<(str, str)>, log: std.sys.Stream, files: u64 = 0) -> Server needs { std.sys.Clock, std.sys.Env, std.sys.Net, std.sys.Process, std.tasks.Tasks } fails { Refused, std.sys.IoError } {
+fn serve(project: str, own: Vec<(str, str)>, log: std.sys.Stream, files: u64 = 0, args: Vec<str> = []) -> Server needs { std.sys.Clock, std.sys.Env, std.sys.Net, std.sys.Process, std.tasks.Tasks } fails { Refused, std.sys.IoError } {
     let port = free_port()?
     let settings = own.clone()
     for (key, value) in [("PORT", "$port"), ("API_TOKENS", "ada=secret,bob=other"), ("API_ROLES", "ada=admin"), ("WEB_ORIGINS", "https://app.example")] { settings.push((key.clone(), value.clone())) }
     let limit = if files == 0 { "" } else { "ulimit -n $files && " }
-    let server = Server { child: start(project, "sh", ["-c", "${limit}exec \"$$0\"", "$project/server"], settings, log)?, port }
+    let words: Vec<str> = ["-c", "${limit}exec \"$$0\" \"$$@\"", "$project/server"]
+    words.append_move(args.clone())
+    let server = Server { child: start(project, "sh", words, settings, log)?, port }
     let waited = std.time.Timer.start()
     while server.get("/healthz", "") != 200 {
         if waited.elapsed_ms() > 10_000 || std.tasks.scope_cancelled() || !((server.child.try_wait() ?? .None) is .None) {

@@ -1,0 +1,51 @@
+/// Web pages whose users have their password in this app, without a provider.
+namespace app
+
+@derive(std.Json)
+struct SignIn.Input { name: str, password: std.Redacted<str> }
+
+@derive(http.Api)
+service SignIn {
+    /// Public, because nobody is signed in before. The answer brings the cookie.
+    @http.post(path: "/", public: true, body_plan: .Worker)
+    @http.headers(cookies: "Cookie")
+    @http.body(input)
+    fn start(cookies: Option<str>, input: SignIn.Input) -> http.With<Caller> fails { boot.auth.Denied, boot.auth.TooMany, boot.login.Unavailable }
+}
+
+@derive(sql.Row)
+struct User { name: str, password: str, role: str }
+
+/// `tries` counts per name. `boot.auth.LimitedPath` counts per address, with a stricter limit, so that one caller alone cannot lock out a user.
+layer SignIn.Live(login: boot.login.Login, tries: boot.auth.Limits): SignIn needs { crypto.Crypto, sql.Db, std.Log, std.sys.Clock, std.sys.Random } {
+    fn start(cookies: Option<str>, input: SignIn.Input) -> http.With<Caller> fails { boot.auth.Denied, boot.auth.TooMany, boot.login.Unavailable } {
+        tries.count(input.name)?
+        let user = sql"SELECT name, password, role FROM users WHERE name = ${input.name}".query_opt<User>() catch {
+            error => {
+                let reason = "$error"
+                std.Log.error("the users are away", [.Str("error", reason)])
+                fail boot.login.Unavailable { reason }
+            },
+        }
+        let stored: Option<str> = match user { .Some(known) => .Some(known.password.clone()), .None => .None }
+        if !boot.login.right_password(input.password, stored)? { fail boot.auth.Denied.Unknown }
+        let .Some(known) = user else { fail boot.auth.Denied.Unknown }
+        let cookie = login.start(known.name, [known.role.clone()], cookies)?
+        http.With.ok(Caller { name: known.name.clone() }).with_header("Set-Cookie", cookie).with_header("Cache-Control", "no-store")
+    }
+}
+
+/// All operations of such an app.
+@derive(http.Api)
+service Own {
+    @http.mount(path: "/session")
+    fn sign_in(mut r: http.At<SignIn.Http.Routes>) -> http.Response
+
+    @http.mount(path: "/api")
+    fn api(mut r: http.At<Api.Http.Routes>) -> http.Response
+}
+
+layer Own.Live: Own needs { Api, SignIn } {
+    fn sign_in(mut r: http.At<SignIn.Http.Routes>) -> http.Response { SignIn.Http.handle(mut r) }
+    fn api(mut r: http.At<Api.Http.Routes>) -> http.Response { Api.Http.handle(mut r) }
+}

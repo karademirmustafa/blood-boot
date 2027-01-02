@@ -82,13 +82,15 @@ jobs:
           blood="$PWD/.blood-toolchain/blood"
           "$blood" run tools/embed.blood -- --check
           cd cli && "$blood" check && "$blood" lint && "$blood" test
-      - name: Test each module without the others
+      - name: Test each module without those it does not need
         run: |
           blood="$PWD/.blood-toolchain/blood"
           for module in packages/*/; do
             alone="$(mktemp -d)"
             mkdir "$alone/packages"
             cp -R "${module%/}" "$alone/packages/"
+            # A module may need another one, which it names without a `source`.
+            for need in $(sed -n 's/.*name: "boot\.\([a-z]*\)", caps.*/\1/p' "$module/package.blood"); do cp -R "packages/$need" "$alone/packages/"; done
             # Without `boot.redis`, which names `tls` itself, `http` needs a grant for it.
             awk '1; /"schedule"/ { sub("schedule", "tls"); sub("Clock", "Fs"); print }' workspace.blood > "$alone/workspace.blood"
             # Blood refuses a grant for a package that is not there.

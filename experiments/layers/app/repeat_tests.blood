@@ -1,0 +1,35 @@
+namespace app
+
+@derive(Copy, sql.Row)
+struct Stock { count: i64 }
+
+/// Takes one tea from the stock, and fails when `stop` says so, after the change.
+fn sell(once: boot.data.Once, stop: bool = false) -> i64 needs { sql.Db, std.sys.Clock } fails { boot.data.KeyReused, sql.Error } {
+    sql.tx_write(|mut tx: sql.Tx| -> i64 {
+        if once.earlier<i64>(mut tx)? is .Some(left) { return left }
+        let left = tx.returning_one<Stock>(sql"UPDATE stock SET count = count - 1 RETURNING count")?.count
+        if stop { fail sql.Error.Internal }
+        once.done(mut tx, left)?
+    })?
+}
+
+test "a request with the same key does the work once" {
+    provide { std.sys.Host } {
+        provide { sql.sqlite.MemoryWith(.{ migrations: [sql.Migration { version: 1, name: "stock", up: "CREATE TABLE stock(count INTEGER); INSERT INTO stock VALUES (9)" }, sql.Migration { version: 2, name: "repeats", up: boot.data.REPEATS }] }) } {
+            let first = boot.data.Once.new("take", "ada", .Some("k"), "tea")
+            let failed: Option<i64> = try sell(first, true)
+            assert failed is .None
+            for _ in 0..3 { assert sell(first)? == 8 }
+            assert try { let _ = sell(boot.data.Once.new("take", "ada", .Some("k"), "ink"))?; false } catch { boot.data.KeyReused {} => true, error => fail error }
+            assert sell(boot.data.Once.new("take", "bob", .Some("k"), "tea"))? == 7
+            assert sell(boot.data.Once.new("give", "ada", .Some("k"), "tea"))? == 6
+            assert sell(boot.data.Once.new("take", "ada", .None, "tea"))? == 5
+            for left in [4i64, 3] { assert sell(boot.data.Once.new("take", "ada", .Some(""), "tea"))? == left }
+            assert sql"SELECT count(*) FROM boot_repeats".scalar<i64>()? == 3
+            let _ = sql"UPDATE boot_repeats SET ends = 0".exec()?
+            for i in 0..150i64 { let _ = sql"INSERT INTO boot_repeats VALUES ($i, '', '', 0)".exec()? }
+            assert sell(first)? == 2
+            assert sql"SELECT count(*) FROM boot_repeats WHERE ends = 0".scalar<i64>()? == 52
+        }
+    }
+}

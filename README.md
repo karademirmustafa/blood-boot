@@ -29,7 +29,7 @@ Add address management to an existing customer API. Check validation, permission
 - [The same API in Go, Rust, .NET, Node.js and Python](experiments/languages/README.md) compares speed, memory and builds, also with plain Blood.
 - [Two instances, one PostgreSQL](experiments/postgres/README.md) shows several copies of one app on one database.
 - [Change a table while both versions serve](experiments/schema-change/README.md) adds a required column without a failed request.
-- [One job, several instances](experiments/scheduled-jobs/README.md) runs scheduled work once, also when the working instance dies.
+- [Work in the background, on several instances](experiments/scheduled-jobs/README.md) runs scheduled and queued work once, also when the working instance dies.
 - [Tokens of an identity provider](experiments/identity-provider/README.md) lets users sign in with a service such as Auth0 or Keycloak.
 - [Every layer in one app](experiments/layers/README.md) has interceptors, mappers, rules, data access and errors, each in its own file. The [guide](docs/guide/layers.md) lists their names in Spring Boot.
 - [Queries that the compiler checks](experiments/queries/README.md) refuses a wrong column or type, and shows what that costs.

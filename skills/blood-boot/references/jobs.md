@@ -1,4 +1,6 @@
-# Run work at fixed times
+# Work outside a request
+
+## Run work at fixed times
 
 `boot.jobs` runs scheduled work in one of several instances. It needs PostgreSQL 14 or newer, and is not part of `template-postgres`:
 
@@ -20,3 +22,13 @@
    ```
 
 Times are in UTC. Run `server jobs` as processes of their own, two or more, next to those that serve. A job that fails is logged and tried again after 60 seconds. Read the [limits](https://github.com/karademirmustafa/blood-boot/tree/main/experiments/scheduled-jobs#limits) before a job runs for more than a few minutes.
+
+## Do work after a request
+
+A mail or a call to another service should not hold up the answer, and must not get lost. Add `boot.jobs` as above, and a migration with `up: boot.jobs.QUEUE`:
+
+- Note the work in the transaction that causes it, in `sql.tx(|mut tx| { ... })`: `boot.jobs.put(tx, "mail", text)?`. `text` is often JSON from `std.json.encode`. A fourth argument is the number of seconds to wait.
+- In the process for `jobs`, call `boot.jobs.until_stopped_while(|| boot.jobs.work_next(|tx, work| ...))?`. The inner function looks at `work.kind` and `work.input` and returns a `Result<(), E>`. Everything through `tx` is saved exactly once. Anything else can happen twice, so pass `work.id` on as the key of a repeat.
+- For fixed times in the same process, also call `run_due` in the function for `until_stopped_while`.
+
+Failed work is tried 8 times within about 9 hours, then `boot.jobs.given_up()` lists it and `again(id)` starts it over. This [example](https://github.com/karademirmustafa/blood-boot/tree/main/experiments/scheduled-jobs#work-that-waits-in-a-queue) has all of it.

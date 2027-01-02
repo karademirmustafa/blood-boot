@@ -26,6 +26,7 @@ Reviewed on 2027-01-02. The goal is to offer what comparable frameworks offer, e
 | QueryDSL, jOOQ | `boot.query`: conditions, order and joins with typed columns beside plain SQL |
 | Filters, order and pages of lists (Spring Data, Django) | `boot.query.page`, written by the resource generator |
 | `security`, `security-oauth2-resource-server` | `boot.auth` with fixed tokens or an identity provider |
+| Sign-in for browsers (Spring Security, Django, Laravel) | `boot.login`, at an identity provider or with passwords of your own, with sessions in the database |
 | `restclient` | Blood's `http.Client` with time limits and retries, and `boot.web.Traced` |
 | `devtools`, Quarkus dev mode | `boot dev` builds, migrates and restarts the app after each save. If one of the three fails, the last version answers. |
 | `quartz` | `boot.jobs`, in one of several instances. Effects outside its database transaction can happen twice after a crash. |
@@ -35,10 +36,14 @@ Reviewed on 2027-01-02. The goal is to offer what comparable frameworks offer, e
 | Public routes beside protected ones (Spring Security, ASP.NET Core) | `public: true` in the declaration, with `boot.auth.GuardUnlessPublic` |
 | Readiness that checks the database (`health`, ASP.NET Core), and a stop that waits for the load balancer | `boot.web.serve_checked` and `Ready`, in the PostgreSQL template |
 | Caller's address behind a proxy (ASP.NET Core), and a limit without a login | `boot.auth.address` and `LimitedByAddress`, by the number of proxies. Blood 0.0.30 does not show who opened the connection. |
+| Background work that survives a restart (Laravel queues, NestJS, Django tasks) | `boot.jobs.put` in the transaction that causes it, `work_next` in any instance |
 | Settings from a file per environment (Spring profiles, ASP.NET Core) | `boot.settings`, below environment variables, with a list of where each one comes from |
 | CORS, security headers, request log | `boot.web.Cors`, `boot.web.Secured` and `boot.web.Logged` |
 | Roles (Spring Security, Django) | `boot.auth.user_with_role`, from a setting or the token of an identity provider. The generator writes tables that all read and one role changes. |
 | Unchanged answers and lost updates, with `ETag` ([Spring MVC](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-caching.html), Django) | `boot.web.Tagged` answers 304, and `boot.web.unchanged` refuses with 412 inside the transaction that writes |
+| Safe repeats of a request ([NestJS](https://docs.nestjs.com/reliability/idempotency)) | `boot.data.Once` keeps the answer for a day under the `Idempotency-Key` of the caller, in the transaction that does the work |
+| Refuse work when overloaded (Quarkus, [Spring](https://docs.spring.io/spring-framework/reference/core/resilience.html)) | `serve_threads` and `serve_checked` answer 503 when more than 1,024 requests wait or one waited too long. Health checks go on. |
+| Time limit per request ([ASP.NET Core](https://learn.microsoft.com/en-us/aspnet/core/fundamentals/middleware/?view=aspnetcore-11.0)) | `serve_thread_within`, for all routes or one, also ends a wait for the database or another service |
 | Limit of requests per user (Quarkus, Laravel, ASP.NET Core) | `boot.auth.Limited`, per instance |
 | `test` | Blood's tests call the app without a socket, each on an empty database |
 | Executable jar, AOT cache, native image | One native binary. There is no JVM to start or warm up. |
@@ -52,19 +57,14 @@ Reviewed on 2027-01-02. The goal is to offer what comparable frameworks offer, e
 | Generator for existing resources | Laravel, Django | `boot add` writes new ones, with optional, unique and limited fields | BB-056 |
 | Changes that break clients | [Moskito](MOSKITO.md) | Nothing | BB-054 |
 | Requests without a running server | [Moskito](MOSKITO.md) | Tests that call the app | BB-058 |
-| Durable background work | Laravel queues, NestJS, Django tasks | `schedule` for retries | BB-062 |
 | Fixed tokens without the package for an identity provider | Our addition | `jwt`, which both share today | BB-099 |
-| Refuse work when overloaded | Quarkus, [Spring](https://docs.spring.io/spring-framework/reference/core/resilience.html) | `http.OffloadGate`, which limits work in flight, and an overload answer | BB-073 |
-| Time limit per request | [ASP.NET Core](https://learn.microsoft.com/en-us/aspnet/core/fundamentals/middleware/?view=aspnetcore-11.0) | Limits for reading and writing. `with_timeout` in the standard library for the work between. | BB-111 |
 | Stop calling a failing service | Quarkus, NestJS, Spring Cloud | Parts only, no circuit breaker | BB-074 |
-| Safe repeats of a request | [NestJS](https://docs.nestjs.com/reliability/idempotency) | Nothing for a server | BB-114 |
 | Compressed answers | Spring Boot, ASP.NET Core | The algorithms, not for answers | BB-077 |
 | File uploads | Spring Boot, Laravel, Django | No multipart parser found | BB-078 |
-| Sign-in for browsers | Spring Security, Django, Laravel | Cookies and password hashing | BB-081 |
 | Log levels at runtime | Spring Boot | `log` | BB-091 |
 | Faster clean builds, checks of the setup | Developer tools, Quarkus dev mode | `watch` | BB-064, BB-065 |
 
-BB-115 then measures the complete core next to Spring Boot.
+[The Spring Boot comparison](../experiments/spring-boot/README.md) has the speed, memory, start and size with all finished parts on.
 
 ## Extras, as separate packages
 
@@ -121,7 +121,7 @@ BB-115 then measures the complete core next to Spring Boot.
 |---|---|
 | Dependency injection, AspectJ, auto-configuration | Blood's layers do this, and the compiler checks them |
 | Reactive types, virtual threads | Blood has its own tasks and threads, so an app needs no second model |
-| Events inside one process, CQRS | A function call is checked by the compiler. Work after a commit belongs to BB-062, messages to BB-080. |
+| Events inside one process, CQRS | A function call is checked by the compiler. Work after a commit belongs to `boot.jobs`, messages to BB-080. |
 | HTML templates, forms, static pages, sitemaps, feeds | Pages are a project of their own, [Veinlet](https://github.com/karademirmustafa/veinlet), so that frontend and backend are deployed apart |
 | Packages for one company's service, such as Laravel Cashier for payments | The service's HTTP API and webhooks (BB-130, BB-155) cover them without code of ours to maintain |
 | Rule engines and connector collections (Drools, Apache Camel) | Products of their own, which Quarkus only includes |
