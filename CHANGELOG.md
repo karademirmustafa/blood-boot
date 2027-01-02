@@ -38,7 +38,7 @@ Then start a project with `boot new my-api`, and follow [Build your first API](h
 
 The limit per user, identity providers, metrics, OTLP, jobs and OpenAPI are not part of a new project. The [skill](https://github.com/karademirmustafa/blood-boot/blob/v0.1.0-alpha.1/skills/blood-boot/SKILL.md) shows how to add each one. Jobs need PostgreSQL.
 
-Tested on Linux x86-64, Linux arm64 and macOS on Apple silicon. Needs macOS 15, or a Linux with glibc 2.34 such as Debian 12, or newer. Blood also asks for a [CPU from recent years](https://github.com/anomalyco/blood#get-started).
+Tested on Linux x86-64, Linux arm64 and macOS on Apple silicon. Needs macOS 15, or a Linux with glibc 2.36 such as Debian 12, or newer. Blood also asks for a [CPU from recent years](https://github.com/anomalyco/blood#get-started).
 
 ### Missing until 0.1.0
 
