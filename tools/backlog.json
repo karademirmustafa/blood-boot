@@ -51,5 +51,18 @@
 ["BB-050","Run scheduled work once across instances","Take the times from Blood's schedule package and a PostgreSQL lock for the single run, and show what happens when the working instance stops."],
 ["BB-051","Describe an API as OpenAPI","Start from Blood's ApiContract.openapi, add the inputs, types and errors it leaves out, validate the result and generate a client in another language."],
 ["BB-052","Verify Linux arm64","Run the pinned compiler, the modules and both templates on Linux arm64 and record the result."],
-["BB-053","Compare memory and image size with Spring Boot","After BB-018, measure the template and that reference on the same machine, idle and under the same load."]
+["BB-053","Compare memory and image size with Spring Boot","After BB-018, measure the template and that reference on the same machine, idle and under the same load."],
+["BB-054","Find API changes that break clients","Compare the OpenAPI document of two versions, name each breaking change with its route, and fail a CI run on it."],
+["BB-055","Generate optional, unique and limited fields","Extend the resource generator, answer 409 and 422 for them, and run its output on SQLite and PostgreSQL."],
+["BB-056","Add a field to an existing resource","Generate the migration and the changes to types, queries and tests of a resource that was edited by hand, or refuse without a change."],
+["BB-057","Rebuild and restart on save","Keep the last working version serving while a build fails, and measure the time from saving to the first new answer."],
+["BB-058","Try requests without a running server","Send several requests to the app on an empty or a copied database in one command, with JSON output for agents."],
+["BB-059","Show pending migrations before they run","List them with their SQL, mark those that can lose data, and let the server refuse to start while any are pending."],
+["BB-060","Check roles of the caller","Start with fixed tokens, then take roles from an identity provider. Answer 403 for a missing role."],
+["BB-061","Send security headers by default","Add the headers that suit a JSON API and measure what they cost per request."],
+["BB-062","Run background work that survives a restart","Queue work in the same transaction as the change that causes it, retry with a limit, and test a killed instance."],
+["BB-063","Stream server-sent events","Keep many open streams without blocking other requests, and close them cleanly at a release."],
+["BB-064","Shorten clean builds in CI and containers","Measure where a clean build spends its time, cache what is safe to cache, and record the time before and after."],
+["BB-065","Diagnose a broken setup","Check the toolchain, settings, database and port in one command, and name a fix for each problem."],
+["BB-066","Let parallel migrations wait","Start several migrate commands at once on SQLite and PostgreSQL and make each of them succeed."]
 ]
