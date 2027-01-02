@@ -319,7 +319,7 @@ fn rows(files: Vec<File>, table: str, mut done: Vec<str>) -> str fails { Refused
     let columns = definition(files, table) ?? fail Refused { reason: "`$table` is not a type or a table. Use text, int, bool or a table in app/" }
     let text = ""
     let owned = !is_shared(files, table)
-    if owned && !has_owner(columns) { fail Refused { reason: "`$table` has no `owner` column, so a link could reach rows of another user" } }
+    if owned && !has_owner(columns) { fail Refused { reason: "`$table` has no `owner` column, so a link could reach rows of another user. If all users share it, app/$table.blood must say `$ALL_READ` and check the role" } }
     let (names, ada, bob) = if owned { ("owner, ", "'ada', ", "'bob', ") } else { ("", "", "") }
     for column in columns.split(", ") {
         let words = column.trim().split(" ")
