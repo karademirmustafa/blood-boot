@@ -98,7 +98,13 @@ layer Recorder(lines: std.sync.Shared<std.sync.Mutex<Vec<str>>>): std.Log {
 
 layer Broken: http.App {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { b.add(.Get, "/", 0)? }
-    fn handle(mut req: http.Request) -> http.Response { http.problem(500u16, "broken") }
+    fn handle(mut req: http.Request) -> http.Response { http.problem(500u16, "broken").with_header("Access-Control-Expose-Headers", "Link") }
+}
+
+test "a page can read the headers of the app and the request ID" {
+    provide { Broken, Cors(["https://app.example"]) } {
+        assert http.call(.Get, "/", "Origin: https://app.example\r\n").header("Access-Control-Expose-Headers") == .Some("Link, X-Request-Id")
+    }
 }
 
 test "a request is logged with its outcome and the caller's trace" {
