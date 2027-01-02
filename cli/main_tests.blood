@@ -164,7 +164,7 @@ test "remove takes back what add wrote" {
         assert files()?.contains("Tags.migration(4),")
         std.sys.Fs.make_dir_all("app/reports")?
         edit("app/notes.blood", "namespace app\n", "namespace app\n\nshareable struct Shelf {}\n")?
-        for use in ["const MOST: str = \"SELECT count(*) FROM notes\"", "fn short(note: Note) -> str { note.text }", "fn first() -> sql.Migration { Notes.migration(1) }", "fn shelf() -> Shelf { Shelf {} }"] {
+        for use in ["const MOST: str = \"SELECT count(*) FROM notes\"", "fn short(note: Note) -> str { note.text }", "fn first() -> sql.Migration { Notes.migration(1) }", "fn shelf() -> Shelf { Shelf {} }", "fn sample() -> str { std.json.encode(Note { id: 1 }) }"] {
             std.sys.write_text("app/reports/other.blood", "namespace app\n\n$use\n")?
             refuses("remove notes", use)?
         }
@@ -195,5 +195,103 @@ test "a released program pins the modules of its version" {
             assert !pinned.contains("blood-rules.git\", tag: \"v1.2.3\"")
             if path == "app/package.blood" { assert pinned.split("blood-boot.git\", tag: \"v1.2.3\", path: \"packages/").len() == 5 }
         }
+    }
+}
+
+test "extend writes what add would have written" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.SystemProcess } {
+        write_project(true)?
+        assert boot("add Plan plans name:text")? == ""
+        for (fields, more, writers) in [
+            ("done:bool", "due:int:optional:min=0 note:text:optional:max=50", ""),
+            ("title:text:sort plan:plans", "due:int:optional", ""),
+            ("title:text:filter", "done:bool:optional", " --writers admin"),
+        ] {
+            assert boot("add Task tasks $fields $more$writers")? == ""
+            let whole = std.sys.Fs.read_text("app/tasks.blood")?
+            assert boot("remove tasks")? == ""
+            assert boot("add Task tasks $fields$writers")? == ""
+            let created = std.sys.Fs.read_text("app/tasks.blood")?.split("\nfn Tasks.migration(")[1].clone()
+            assert boot("extend tasks $more")? == ""
+            let text = std.sys.Fs.read_text("app/tasks.blood")?
+            assert text.split("\nfn Tasks.migration(")[0] == whole.split("\nfn Tasks.migration(")[0]
+            assert text.split("\nfn Tasks.migration(")[1].starts_with(created)
+            assert text.contains("ALTER TABLE tasks ADD COLUMN ")
+            assert boot("remove tasks")? == ""
+            assert !std.sys.Fs.read_text("app/api.blood")?.contains("Tasks")
+        }
+    }
+}
+
+test "extend changes a resource that was edited by hand, or nothing" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.SystemProcess } {
+        refuses("extend notes due:int:optional", "There is no app/notes.blood here")?
+        write_project(false)?
+        for (fields, reason) in [
+            ("", "is not a field"),
+            ("due:int", "The rows that exist have no `due`"),
+            ("due:int:default=x", "needs a whole number"),
+            ("due:int:default=9:max=8", "cannot have the default `9`"),
+            ("due:int:default=1:optional", "cannot have the default `1`"),
+            ("state:text:default=it's", "cannot have the default `it's`"),
+            ("done:bool:default=no", "cannot have the default `no`"),
+            ("due:int:default=1:sort", "by hand"),
+            ("due:int:optional text:text:optional", "already has `text`"),
+            ("due:int:optional due:int:optional", "already has `due`"),
+        ] { refuses("extend notes $fields", reason)? }
+        refuses("add Task tasks done:bool due:int:default=1", "Only `boot extend`")?
+
+        edit("app/notes.blood", "struct Note { id: i64, text: str }", "struct Note {\n    id: i64,\n    /// What the user wrote.\n    text: str,\n}")?
+        std.sys.Fs.make_dir_all("app/reports")?
+        let report = "namespace app\n\nfn latest(owner: str) -> Vec<Note> needs { sql.Db } fails { sql.Error } {\n    sql\"SELECT n.id, n.text FROM notes n WHERE n.owner = $${owner.replace(\"\\\"\", \"\")} ORDER BY n.id DESC\".query_as<app.Note>()?\n}\n"
+        std.sys.write_text("app/reports/latest.blood", report)?
+        for (path, old, new, reason) in [
+            ("app/notes.blood", "SELECT id, text FROM notes WHERE id", "SELECT * FROM notes WHERE id", "not sure how to read"),
+            ("app/notes.blood", "VALUES($$owner, $$text) RETURNING", "VALUES($$owner, $$text), ($$owner, 'copy') RETURNING", "not sure how to write"),
+            ("app/notes.blood", "VALUES($$owner, $$text) RETURNING", "VALUES($$owner, $$text || ' :)') RETURNING", "not sure how to read"),
+            ("app/notes.blood", "sql\"INSERT INTO notes(", "sql\"INSERT INTO old_notes(", "not sure how to read"),
+            ("app/notes.blood", "        let text = input.text.trim()\n        boot.data.stored(", "        let text = input.text.trim()\n        let _ = boot.data.stored(try sql\"UPDATE notes SET pinned = FALSE WHERE owner = $$owner\".exec())?\n        boot.data.stored(", "not sure how to write"),
+            ("app/notes.blood", "        let text = input.text.trim()\n        boot.data.stored(", "        let text = input.text.trim()\n        let _ = boot.data.stored(try sql\"UPDATE notes AS n SET text = $$text WHERE owner = $$owner\".exec())?\n        boot.data.stored(", "not sure how to write"),
+            ("app/notes.blood", "        let text = input.text.trim()\n        boot.data.stored(", "        let text = input.text.trim()\n        let _ = boot.data.stored(try sql\"DELETE FROM notes WHERE owner = $$owner\".exec())?\n        boot.data.stored(", "not sure how to write"),
+            ("app/notes.blood", "VALUES($$owner, $$text) RETURNING", "VALUES($$owner, $$text) ON CONFLICT (owner, text) DO UPDATE SET text = excluded.text RETURNING", "not sure how to write"),
+            ("app/notes.blood", "VALUES($$owner, $$text) RETURNING", "SELECT $$owner, $$text FROM plans WHERE id = 1 RETURNING", "not sure how to write"),
+            ("app/notes.blood", "VALUES($$owner, $$text) RETURNING", "VALUES($$owner, $$text),($$owner, $$text) RETURNING", "not sure how to write"),
+            ("app/notes.blood", "SET text = $$text WHERE", "SET text = $$text FROM plans p WHERE", "not sure how to write"),
+            ("app/notes.blood", "SELECT id, text FROM notes WHERE owner = $$owner AND id > $${after ?? 0} ORDER BY id", "SELECT id, text FROM (SELECT id, text FROM notes WHERE owner = $$owner) mine ORDER BY id", "not sure how to read"),
+            ("app/notes.blood", "SELECT id, text FROM notes WHERE owner = $$owner AND id > $${after ?? 0} ORDER BY id", "SELECT id, text FROM old_notes WHERE owner = $$owner", "not sure how to read"),
+            ("app/notes.blood", "SELECT id, text FROM notes WHERE owner = $$owner AND id > $${after ?? 0} ORDER BY id", "SELECT id, text FROM notes_old WHERE owner = $$owner", "not sure how to read"),
+            ("app/notes.blood", "SELECT id, text FROM notes WHERE owner = $$owner AND id > $${after ?? 0} ORDER BY id", "SELECT id, text FROM notes WHERE owner = $$owner EXCEPT SELECT id, text FROM hidden", "not sure how to read"),
+            ("app/notes.blood", "SELECT id, text FROM notes WHERE owner = $$owner AND id > $${after ?? 0} ORDER BY id", "SELECT id, text from notes WHERE owner = $$owner ORDER BY owner, text", "not sure how to read"),
+            ("app/notes.blood", "SELECT id, text FROM notes WHERE owner = $$owner AND id > $${after ?? 0} ORDER BY id", "SELECT n.id, '#' || n.text FROM notes n WHERE n.owner = $$owner", "not sure how to read"),
+            ("app/notes.blood", "SELECT id, text FROM notes WHERE owner = $$owner AND id > $${after ?? 0} ORDER BY id", "SELECT p.id, p.text FROM notes n JOIN plans p ON p.id = n.id WHERE n.owner = $$owner", "not sure how to read"),
+            ("app/notes.blood", "        let text = input.text.trim()\n        boot.data.stored", "        let text = input.text.trim()\n        let due: i64 = 1\n        boot.data.stored", "needs that name"),
+            ("app/notes.blood", "        let text = input.text.trim()\n        boot.data.stored", "        let text = input.text.trim()\n        let _ = sql.exec(\"UPDATE notes SET text = 'x'\", [])?\n        boot.data.stored", "which `boot` does not know"),
+            ("app/reports/latest.blood", "    sql\"", "    let old: Option<app.Note> = tx.query_opt(sql\"SELECT id, text FROM notes\")?\n    sql\"", "does not say what it reads"),
+            ("app/reports/latest.blood", "query_as<app.Note>", "query_as", "does not say what it reads"),
+            ("app/reports/latest.blood", "query_as<app.Note>", "query_as<other.Note>", "in a way that `boot` does not know"),
+            ("app/notes.blood", "struct Note.Input {", "struct Note.Draft {", "does not have one type"),
+            ("app/notes.blood", "fn Notes.migration(", "fn kept(input: Note.Input) -> str { input.text }\n\nfn Notes.migration(", "`Note.Input`"),
+            ("app/notes.blood", "        let text = input.text.trim()\n        boot.data.stored", "        let text = input.text.trim()\n        let due = 1\n        boot.data.stored", "needs that name"),
+            ("app/reports/latest.blood", "n.id, n.text", "n.id, upper(n.text)", "not sure how to read"),
+            ("app/reports/latest.blood", "ORDER BY", "UNION SELECT 1, 'x' ORDER BY", "not sure how to read"),
+            ("app/reports/latest.blood", "}\n", "}\n\nfn sample() -> Note { Note { id: 1, text: \"x\" } }\n", "would lack the field"),
+            ("app/notes_tests.blood", "ada, input).body.as_bytes().to_str()? == row", "ada, input).status == 200", "where the test of the field belongs"),
+            ("app/api.blood", "fn migrations()", "fn changes()", "no `fn migrations()`"),
+        ] {
+            let text = std.sys.Fs.read_text(path)?
+            edit(path, old, new)?
+            refuses("extend notes due:int:optional", reason)?
+            std.sys.write_text(path, text)?
+        }
+
+        assert boot("extend notes due:int:default=3:max=9")? == ""
+        let text = std.sys.Fs.read_text("app/notes.blood")?
+        assert text.contains("    text: str,\n    due: i64,\n}")
+        assert text.contains("    @rules.Rules(max: 9)\n    due: i64 = 3,\n}")
+        assert text.contains("ADD COLUMN due BIGINT NOT NULL DEFAULT 3\"")
+        assert std.sys.Fs.read_text("app/reports/latest.blood")? == report.replace("n.text", "n.text, n.due")
+        assert std.sys.Fs.read_text("app/api.blood")?.contains("Notes.due_migration(2),\n    ]")
+        assert boot("add Task tasks title:text")? == ""
+        assert std.sys.Fs.read_text("app/api.blood")?.contains("Tasks.migration(3),")
     }
 }

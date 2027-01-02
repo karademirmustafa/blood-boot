@@ -111,8 +111,8 @@ test "@title@" {
 "##
 
 /// `table` is where a link points, and empty for the other kinds. `shared` says that its rows have no owner.
-/// `low` and `high` limit a number. For text, `high` is the most characters.
-struct Field { name: str, kind: Kind, table: str, filter: bool, sort: bool, shared: bool, optional: bool, unique: bool, low: Option<i64>, high: Option<i64> }
+/// `low` and `high` limit a number. For text, `high` is the most characters. `default` is for rows that exist already.
+struct Field { name: str, kind: Kind, table: str, filter: bool, sort: bool, shared: bool, optional: bool, unique: bool, low: Option<i64>, high: Option<i64>, default: Option<str> }
 
 @derive(Copy, Eq)
 enum Kind { Text, Int, Bool, Link }
@@ -190,7 +190,7 @@ fn parse_field(arg: str) -> Field fails { Refused } {
     let name = snake(parts[0])?
     let kind = match parts[1] { "text" => Kind.Text, "int" => Kind.Int, "bool" => Kind.Bool, _ => Kind.Link }
     let table = if kind == .Link { snake(parts[1])? } else { "" }
-    let f = Field { name: if kind == .Link && !name.ends_with("_id") { "${name}_id" } else { name.clone() }, kind, table, filter: false, sort: false, shared: false, optional: false, unique: false, low: .None, high: .None }
+    let f = Field { name: if kind == .Link && !name.ends_with("_id") { "${name}_id" } else { name.clone() }, kind, table, filter: false, sort: false, shared: false, optional: false, unique: false, low: .None, high: .None, default: .None }
     for i in 2..parts.len() {
         let mark = parts[i].clone()
         let rule = mark.split("=")[0].clone()
@@ -201,8 +201,12 @@ fn parse_field(arg: str) -> Field fails { Refused } {
             "optional" => { f.optional = true }
             "unique" => { f.unique = true }
             _ => {
+                if mark.starts_with("default=") {
+                    f.default = .Some(mark["default=".len()..mark.len()].clone())
+                    continue
+                }
                 let (number, low) = if mark.starts_with("min=") { (mark[4..mark.len()].clone(), true) } else if mark.starts_with("max=") { (mark[4..mark.len()].clone(), false) } else {
-                    fail Refused { reason: "`$mark` in `$arg` must be filter, sort, optional, unique, min=1 or max=100" }
+                    fail Refused { reason: "`$mark` in `$arg` must be filter, sort, optional, unique, min=1, max=100 or default=0" }
                 }
                 let limit = std.text.parse_i64(number) catch { std.Malformed { .. } | std.Overflow { .. } => fail Refused { reason: "`$mark` in `$arg` needs a whole number" }, }
                 // The generated test also sends the number next to the limit.
@@ -218,8 +222,26 @@ fn parse_field(arg: str) -> Field fails { Refused } {
     // PostgreSQL refuses more than about 2700 bytes in an index, and a character can have 4.
     if kind == .Text && (f.unique || f.sort || f.filter) && (f.high ?? 1) > 500 { fail Refused { reason: "`$name` can have at most 500 characters with unique, sort or filter" } }
     if f.sort && f.optional { fail Refused { reason: "The list cannot sort by `$name`, because rows without one have no place in the order" } }
+    if f.default is .Some(value) { fits(f, value)? }
     if f.filter && IN_LIST.split(" ").any(|word| word == name) { fail Refused { reason: "The list uses `$name` itself. Choose another name, or leave out filter" } }
     f
+}
+
+fn fits(f: Field, value: str) fails { Refused } {
+    let valid = match f.kind {
+        .Text => !value.trim().is_empty() && value.trim() == value && value.len() <= (f.high ?? 200).to_u64(),
+        .Int => {
+            let given = std.text.parse_i64(value) catch { std.Malformed { .. } | std.Overflow { .. } => fail Refused { reason: "`${f.name}` needs a whole number as its default" }, }
+            value == "$given" && given >= (f.low ?? given) && given <= (f.high ?? given)
+        }
+        .Bool => value == "true" || value == "false",
+        .Link => false,
+    }
+    for i in 0..value.len() {
+        let b = std.text.ascii_lower(value.byte(i))
+        if !(std.text.is_ascii_lower(b) || b >= '0' && b <= '9' || b == ' ' || b == '-' || b == '_' || b == '.') { valid = false }
+    }
+    if !valid || f.optional { fail Refused { reason: "`${f.name}` cannot have the default `$value`. Use letters, digits, spaces, `-`, `_` and `.` within its rules, and not with optional" } }
 }
 
 fn snake(name: str) -> str fails { Refused } {
@@ -256,7 +278,7 @@ fn end_of(text: str, anchor: str, from: u64) -> u64 fails { Refused } {
 /// One more than the highest version in the migration list.
 fn next_version(text: str) -> i64 {
     let highest: i64 = 0
-    for mark in ["version: ", ".migration("] {
+    for mark in ["version: ", "migration("] {
         let parts = text.split(mark)
         for i in 1..parts.len() {
             let number: i64 = 0
@@ -279,9 +301,14 @@ fn connect(api: str, service: str, table: str) -> str fails { Refused } {
     if close != brace + 3 { fail Refused { reason: "There is more than `needs` on `layer Api.Live`. Nothing was changed" } }
     text = insert(text, close, "    fn $table(mut r: http.At<$service.Http.Routes>) -> http.Response { $service.Http.handle(mut r) }\n\n")
     text = insert(text, close - 5, ", $service")
+    with_migration(text, "$service.migration")?
+}
+
+/// `name` gets the next version at the end of the list.
+fn with_migration(text: str, name: str) -> str fails { Refused } {
     let start = end_of(text, "fn migrations() -> Vec<sql.Migration> {\n    [\n", 0)?
     let end = end_of(text, "\n    ]\n", start)? - 6
-    insert(text, end, "        $service.migration(${next_version(text[start..end])}),\n")
+    insert(text, end, "        $name(${next_version(text[start..end])}),\n")
 }
 
 /// The layers that `Api.Live` needs besides the template's own.
@@ -356,7 +383,8 @@ fn rows(files: Vec<File>, table: str, mut done: Vec<str>) -> str fails { Refused
 fn column(f: Field) -> str {
     let kind = match f.kind { .Text => "TEXT", .Bool => "BOOLEAN", _ => "BIGINT" }
     let link = if f.kind == .Link { " REFERENCES ${f.table}(id)" } else { "" }
-    "${f.name} $kind${if f.optional { "" } else { " NOT NULL" }}$link"
+    let default = match f.default { .None => "", .Some(value) => if f.kind == .Text { " DEFAULT '$value'" } else { " DEFAULT $value" } }
+    "${f.name} $kind${if f.optional { "" } else { " NOT NULL" }}$default$link"
 }
 
 fn condition(f: Field) -> str { "            sql.opt(${f.name}, |value| boot.query.eq(table.${f.name}, ${if f.optional { ".Some(value)" } else { "value" }})),\n" }
@@ -395,9 +423,19 @@ fn input_type(fields: Vec<Field>) -> str {
     "\n${list(fields, "", |f| "${if rule(f).is_empty() { "" } else { "    @rules.Rules(${rule(f)})\n" }}    ${param(f)},\n")}"
 }
 
+fn needs_rules(files: Vec<File>) fails { Refused } {
+    if !files.any(|f| f.path == "app/package.blood" && f.text.contains("\"rules\"")) {
+        fail Refused { reason: r#"Add this line to the deps in app/package.blood first, then run blood pkg update: Dep { name: "rules", source: .Git { url: "https://github.com/karademirmustafa/blood-rules.git", branch: "main" } }"# }
+    }
+}
+
 fn cleaned(fields: Vec<Field>) -> str {
     if !ruled(fields) { return "" }
-    "        boot.data.checked(input)?\n${list(fields, "", |f| if f.kind != .Text { "" } else if f.optional { "        let ${f.name}: Option<str> = match input.${f.name} { .Some(given) => .Some(given.trim()), .None => .None }\n" } else { "        let ${f.name} = input.${f.name}.trim()\n" })}"
+    "        boot.data.checked(input)?\n${list(fields, "", |f| trimmed(f, "input"))}"
+}
+
+fn trimmed(f: Field, input: str) -> str {
+    if f.kind != .Text { "" } else if f.optional { "        let ${f.name}: Option<str> = match $input.${f.name} { .Some(given) => .Some(given.trim()), .None => .None }\n" } else { "        let ${f.name} = $input.${f.name}.trim()\n" }
 }
 
 fn blank_test(table: str, fields: Vec<Field>) -> str {
@@ -473,6 +511,7 @@ fn add(kind: str, table_name: str, field_args: Vec<str>, writers: Option<str>) n
     for arg in field_args {
         let field = parse_field(arg)?
         for f in fields { if f.name == field.name { fail Refused { reason: "`${f.name}` appears twice" } } }
+        if field.default is .Some(_) { fail Refused { reason: "Only `boot extend` takes a default, for the rows that exist already" } }
         fields.push(field)
     }
     if !fields.any(|f| !f.optional) { fail Refused { reason: "Leave at least one field without optional" } }
@@ -521,7 +560,7 @@ fn add(kind: str, table_name: str, field_args: Vec<str>, writers: Option<str>) n
     let linked = links.len() > 0
     let chosen = fields.any(|f| f.filter || f.sort)
     if chosen && !files.any(|f| f.path == "app/package.blood" && f.text.contains("\"boot.query\"")) { fail Refused { reason: "Add boot.query to app/package.blood first, like boot.data but with the path packages/query and caps: [.Clock]. Then run blood pkg update" } }
-    if ruled(fields) && !files.any(|f| f.path == "app/package.blood" && f.text.contains("\"rules\"")) { fail Refused { reason: r#"Add this line to the deps in app/package.blood first, then run blood pkg update: Dep { name: "rules", source: .Git { url: "https://github.com/karademirmustafa/blood-rules.git", branch: "main" } }"# } }
+    if ruled(fields) { needs_rules(files)? }
     let filters = [f.clone() for f in fields if f.filter || chosen && f.kind == .Link]
     let sorted = [f.clone() for f in fields if f.sort]
     let postgres = files.any(|f| f.path == "app/main.blood" && f.text.contains("sql.pg."))
