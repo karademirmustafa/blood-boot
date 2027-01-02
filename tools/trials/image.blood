@@ -50,7 +50,7 @@ fn try_image(folder: str) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sy
     copy_tree("packages", "$project/packages")?
     let manifest = std.sys.Fs.read_text("$project/app/package.blood")?
     let parts = manifest.split("source: .Git { url: \"$URL\"")
-    expect("the modules come from our repository", parts.len() == 5)?
+    expect("the modules come from our repository", parts.len() == 6)?
     let local = parts[0].clone()
     for part in parts[1..] { local.push(part.splitn(" }, ", 2)[1]) }
     std.sys.write_text("$project/app/package.blood", local)?
@@ -61,14 +61,18 @@ fn try_image(folder: str) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sy
 
     let box = Box { folder: folder.clone(), name: "boot-trial-${std.sys.Process.pid()}" }
     defer { box.remove() }
+    std.sys.write_text("$project/.env", "API_TOKENS=ada=$ADA\n")?
     let _ = must(project, "docker", ["build", "-t", box.name.clone(), "."])?
     try_restarts(box)?
 }
 
-fn try_restarts(b: Box) needs { std.sys.Clock, std.sys.Env, std.sys.Net, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { Refused } {
+fn try_restarts(b: Box) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { Refused, std.sys.IoError } {
     let name = b.name
     let _ = b.docker("run --name $name-migrate -v $name:/app/data $name migrate")?
-    let _ = b.docker("run -d --name $name -v $name:/app/data -e API_TOKENS=ada=$ADA --read-only -p 127.0.0.1::8080 --restart unless-stopped $name")?
+    std.sys.write_text("${b.folder}/tokens", "ada=$ADA\n")?
+    // The user of the image must be able to read it.
+    let _ = must(b.folder, "chmod", ["644", "tokens"])?
+    let _ = b.docker("run -d --name $name -v $name:/app/data -v ${b.folder}/tokens:/run/secrets/tokens:ro -e API_TOKENS_FILE=/run/secrets/tokens --read-only -p 127.0.0.1::8080 --restart unless-stopped $name")?
     let _ = b.back("/healthz")?
     expect("the image stores a note", b.status("POST /notes", "{\"text\":\"milk\"}") == 201)?
     expect("a bug ends the server", b.status("GET /notes/99") == 0)?
@@ -79,6 +83,9 @@ fn try_restarts(b: Box) needs { std.sys.Clock, std.sys.Env, std.sys.Net, std.sys
     expect("one restart, as a user without rights, not $state", state == "1/65532")?
     let _ = b.docker("cp $name:/app/licenses/blood/THIRD-PARTY-NOTICES.md notices.md")?
 
+    // The path of the file contains `secret` too, so look for the whole setting.
+    let shown = "${b.docker("inspect $name")?}${b.docker("history --no-trunc $name")?}"
+    expect("neither the log nor docker shows the token", !log.contains(ADA) && !shown.contains("ada=$ADA"))?
     let _ = b.docker("update --restart no $name")?
     expect("a bug ends the server again", b.status("GET /notes/99") == 0)?
     let code = b.docker("wait $name")?

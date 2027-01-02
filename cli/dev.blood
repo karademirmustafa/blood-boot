@@ -83,6 +83,8 @@ fn busy(port: u16) -> str { "Port $port is in use, by another program or by what
 
 /// The port, and what the app needs beyond its own settings to start on this machine.
 fn settings() -> (u16, Vec<(str, str)>) needs { std.sys.Env, std.sys.Fs } fails { Refused } {
+    // Otherwise a setting in it would seem to be missing. The error has no value.
+    if reads_files() && (try config.load_dotenv_file(".env", true)) is .Err(error) { fail Refused { reason: "$error" } }
     let port = (setting("PORT") ?? "8080").parse_u64() ?? 0
     if port == 0 || port > 65535 { fail Refused { reason: "PORT must be a number from 1 to 65535" } }
     let own: Vec<(str, str)> = [("PORT", "$port")]
@@ -101,14 +103,18 @@ fn settings() -> (u16, Vec<(str, str)>) needs { std.sys.Env, std.sys.Fs } fails 
 /// From the environment, or from the files that `boot.settings` reads.
 fn setting(name: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
     if std.sys.Env.var_non_empty(name) is .Some(value) { return .Some(value) }
-    for path in ["settings.${std.sys.Env.var_non_empty("APP_ENV") ?? ""}.toml", "settings.toml"] {
-        for line in (std.sys.Fs.read_text(path) ?? "").split("\n") {
-            let parts = line.split("#")[0].splitn("=", 2)
-            if parts.len() == 2 && parts[0].trim() == name { return .Some(parts[1].trim().replace("\"", "")) }
-        }
+    if !reads_files() { return .None }
+    if std.sys.Env.var_non_empty("${name}_FILE") is .Some(path) { return .Some((std.sys.Fs.read_text(path) ?? "").trim()) }
+    for path in [".env", "settings.${std.sys.Env.var_non_empty("APP_ENV") ?? ""}.toml", "settings.toml"] {
+        // About a TOML file that is wrong, the app itself says more.
+        let found: Option<config.Snapshot> = try { if path == ".env" { config.load_dotenv_file(path)? } else { config.load_toml_file(path)? } }
+        if found is .Some(all) && all.get_str(name) is .Some(value) { return .Some(value.to_owned()) }
     }
     .None
 }
+
+/// Only `boot.settings` does.
+fn reads_files() -> bool needs { std.sys.Fs } { (std.sys.Fs.read_text("app/package.blood") ?? "").contains("\"boot.settings\"") }
 
 /// Each file that the app is made of, with the time of its last change.
 fn snapshot() -> Vec<(str, i64)> needs { std.sys.Fs } {
@@ -119,12 +125,12 @@ fn snapshot() -> Vec<(str, i64)> needs { std.sys.Fs } {
         for entry in std.sys.Fs.list(folder) ?? [] {
             let (name, path) = (entry.name.clone(), std.path.join(folder, entry.name))
             // Editors leave hidden files behind.
-            if name.starts_with(".") || (folder == "." && name == "target") || name == "node_modules" { continue }
+            if (name.starts_with(".") && path != std.path.join(".", ".env")) || (folder == "." && name == "target") || name == "node_modules" { continue }
             if entry.kind == .Dir {
                 folders.push(path)
                 continue
             }
-            if !(name.ends_with(".blood") || name == "package.lock" || (name.starts_with("settings.") && name.ends_with(".toml"))) { continue }
+            if !(name.ends_with(".blood") || name == "package.lock" || name == ".env" || (name.starts_with("settings.") && name.ends_with(".toml"))) { continue }
             // An editor may be replacing it, which is the next change.
             seen.push((path.clone(), (std.sys.Fs.stat(path) ?? continue).modified.ns))
         }
@@ -149,7 +155,7 @@ fn answers(port: u16) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Net } {
 fn launch(program: str, args: Vec<str>, own: Vec<(str, str)>) -> std.sys.IoChild needs { std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
     let command = std.sys.command(program)
     command.args = args.clone()
-    let all = ["$key=$value" for (key, value) in std.sys.Env.vars() if !own.any { mine => mine.0 == key }]
+    let all = ["$key=$value" for (key, value) in std.sys.Env.vars() if !own.any { mine => mine.0 == key || "${mine.0}_FILE" == key }]
     for (key, value) in own { all.push("$key=$value") }
     command.env = .Some(all)
     let options = std.sys.SpawnOptions.piped()

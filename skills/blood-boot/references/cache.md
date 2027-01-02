@@ -21,7 +21,7 @@ Failures and missing rows are not kept. The result must be the same after it bec
 When another instance may not show the old value for that long, put Redis 6 or newer behind the memory. In a project from `template-postgres` that has the steps above:
 
 1. Add `boot.redis` to `app/package.blood` like `boot.data`, with the path `providers/redis` and the same `caps`, and `Dep { name: "redis", source: .Blood, caps: [.Clock, .Fs, .Net, .Random] }`. Run `blood pkg lock`.
-2. Add `@config.Config(env: "REDIS_URL") redis_url: std.Redacted<str>,` to `Settings` and `"REDIS_URL"` to the keys it is read with.
+2. Add `@config.Config(key: "REDIS_URL") redis_url: std.Redacted<str>,` to `Settings` and `"REDIS_URL"` to the keys it is read with.
 3. After the settings are read, create `let shared = boot.redis.Redis.open(settings.redis_url.expose(), "notes", 60)?` and close it with `defer shared.close()`. Add `redis.Error` to what `main` fails with. The name keeps apps apart that use the same Redis.
 4. Pass `shared: boot.redis.Redis` to `worker` like `memory`, and put `boot.redis.Redis.Near(shared, memory)` in the place of `boot.cache.Memory.Live(memory)`.
 5. Put `boot.redis.listening(shared, memory, || { ... })?` around `boot.web.serve_checked(...)?`.

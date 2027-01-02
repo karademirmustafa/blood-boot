@@ -3,4 +3,5 @@ Package {
     toolchain: "0.0.30"
     entry: "boot.cli.main"
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Scheduler, .Stdio]
+    deps: [Dep { name: "config", source: .Blood, caps: [.Env, .Fs] }]
 }

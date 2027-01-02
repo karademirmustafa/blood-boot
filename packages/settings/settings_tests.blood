@@ -87,10 +87,10 @@ test "an unusable secret stops the start, and the message never shows it" {
         ("TOKENS_FILE", "ada=secret", ""),
         ("TOKENS_FILE", "", "TOKENS=ada=secret"),
         ("PORT_FILE", "port", "TOKENS=ada=secret"),
-        ("QUIET", "true", "TOKENS=\"ada=secret"),
-        ("QUIET", "true", "secret"),
-        ("QUIET", "true", "TOKENS=\"ada\" secret"),
-        ("QUIET", "true", "my secret=1"),
+        ("TOKENS", "ada=local", "TOKENS=\"ada=secret"),
+        ("TOKENS", "ada=local", "secret"),
+        ("TOKENS", "ada=local", "TOKENS=\"ada\" secret"),
+        ("TOKENS", "ada=local", "my secret=1"),
     ] {
         provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture } {
             std.sys.Env.Test.set(variable, value)

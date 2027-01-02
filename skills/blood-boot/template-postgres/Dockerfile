@@ -1,7 +1,8 @@
 # docker build -t my-api .
-# docker run --env-file .env my-api migrate
-# docker run --env-file .env -p 127.0.0.1:8080:8080 --restart unless-stopped --stop-timeout 30 my-api
-# .env holds DATABASE_URL and API_TOKENS. A stop waits for STOP_DELAY and then up to 15 seconds for the requests that run.
+# docker run -v /etc/my-api:/run/secrets:ro -e DATABASE_URL_FILE=/run/secrets/database_url my-api migrate
+# docker run -v /etc/my-api:/run/secrets:ro -e DATABASE_URL_FILE=/run/secrets/database_url -e API_TOKENS_FILE=/run/secrets/tokens -p 127.0.0.1:8080:8080 --restart unless-stopped --stop-timeout 30 my-api
+# /etc/my-api holds both files, and user 65532 must be able to read them. `docker inspect` shows a variable, but not what is in a file.
+# A stop waits for STOP_DELAY and then up to 15 seconds for the requests that run.
 FROM ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09 AS build
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates clang curl git lld
 RUN case $(uname -m) in \

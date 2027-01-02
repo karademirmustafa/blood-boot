@@ -40,7 +40,7 @@ jobs:
           cd "$trial"
           ./boot new my-api --modules "$source"
           ./boot new my-postgres-api --postgres --modules "$source"
-          test "$(grep -c "refs/tags/v$version" my-api/package.lock)" = 4
+          test "$(grep -c "refs/tags/v$version" my-api/package.lock)" = 5
           cd my-api
           ../boot add Task tasks title:text minutes:int
           blood test

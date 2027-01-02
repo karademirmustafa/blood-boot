@@ -26,7 +26,7 @@ A project from `boot new` has an `AGENTS.md` with its files, commands and the us
 | Run work at fixed times, or after the answer so that it survives a restart (`boot.jobs`) | [jobs.md](references/jobs.md) |
 | Send traces, logs and metrics to OpenTelemetry (`boot.otel`) | [telemetry.md](references/telemetry.md) |
 | Describe the API as OpenAPI (`boot.describe`) | [openapi.md](references/openapi.md) |
-| Read settings from files (`boot.settings`) | [settings-files.md](references/settings-files.md) |
+| Add a setting, or read settings and secrets from files (`boot.settings`) | [settings-files.md](references/settings-files.md) |
 | Bring a project from an older `boot new` up to date | [older-projects.md](references/older-projects.md) |
 | Filters that vary (`boot.query`) | [example](https://github.com/karademirmustafa/blood-boot/tree/main/experiments/queries) |
 | An interceptor, a mapper, a transaction, an error or headers of your own | [layers.md](https://github.com/karademirmustafa/blood-boot/blob/main/docs/guide/layers.md) |
@@ -76,7 +76,7 @@ For several instances, or a database on another machine, add `--postgres`. It is
 
 In a fresh clone, run `blood check` once even if you only want the tests. Until then, each test after an edit is [several times slower](https://github.com/karademirmustafa/blood-boot/tree/main/experiments/build-latency).
 
-Commit `package.lock`. Settings are environment variables: `HOST`, `PORT`, `DATABASE_PATH`, `API_TOKENS` (`user=token,user=token`), `API_ROLES` (`user=role,user=role`) and `WEB_ORIGINS`.
+Commit `package.lock`, and never `.env`. Settings are environment variables, or from 0.1.0 on lines in `.env` on your own machine: `HOST`, `PORT`, `DATABASE_PATH`, `API_TOKENS` (`user=token,user=token`), `API_ROLES` (`user=role,user=role`) and `WEB_ORIGINS`. Projects from version 0.1.0 on can also do this: in production, let `API_TOKENS_FILE` name a file with the value, see [Settings](references/settings-files.md). If one is missing or has the wrong type, the server does not start and names it, without its value.
 
 ## Add a resource
 
@@ -139,7 +139,7 @@ For an interceptor of your own, headers in an answer, a mapper, rules apart from
 - Write values into SQL as `$name` or `${expression}` inside `sql"..."`. They become parameters. Never build the text yourself, and never write a value inside quotes: Blood 0.0.30 sends `interval '$days days'` as the text `$1 days`, and PostgreSQL returns wrong rows without an error. Write `$days * interval '1 day'`.
 - Keep the layer order `Tokens, Notes.Live, Api.Live, Api.Http.App, BadJson, GuardUnlessPublic, Cors, Secured, Logged, Health`. The guard must wrap the app, `Cors` must wrap the guard because browsers ask for permission without a token, `Secured` must wrap `Cors` so that a refused origin gets the headers too, and `Health` must wrap the guard so that it stays open.
 - After a 500 or 503, read the log on standard error. The `span` of a line is the `X-Request-Id` of the answer, so search for that. `boot.data.Logged` names the error and the SQL, without its parameters. On PostgreSQL, `boot.data.Explained` also writes what the database says about SQL that it does not understand, such as `column "txet" does not exist`, and the tests show that line too. Both layers write what stands in the SQL text itself, so keep secrets out of migrations. `stored` and `found` log a row that does not fit its struct, or is missing where the query needs one, without the SQL. Other errors of your own code are not logged, such as a wrong number of parameters.
-- Keep secrets in `std.Redacted<str>`, and never log them or write them into a file in the repository.
+- Keep secrets in `std.Redacted<str>`, and never log them or write them into a file that Git tracks. Only `.env` and files outside the repository may hold them.
 
 ## Finish
 

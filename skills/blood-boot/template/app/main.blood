@@ -1,19 +1,22 @@
 /// Settings, and how the app starts.
 namespace app
 
+/// Every setting of the app. A variable that is not listed here is ignored.
+const NAMES: [str; 6] = ["DATABASE_PATH", "HOST", "PORT", "API_TOKENS", "API_ROLES", "WEB_ORIGINS"]
+
 @derive(config.Config)
 struct Settings {
-    @config.Config(env: "HOST") host: str = "127.0.0.1",
-    @config.Config(env: "PORT") port: u16 = 8080,
-    @config.Config(env: "API_TOKENS") tokens: std.Redacted<str>,
+    @config.Config(key: "HOST") host: str = "127.0.0.1",
+    @config.Config(key: "PORT") port: u16 = 8080,
+    @config.Config(key: "API_TOKENS") tokens: std.Redacted<str>,
     /// Who may do more than others, such as `ada=admin,bob=editor`.
-    @config.Config(env: "API_ROLES") roles: str = "",
+    @config.Config(key: "API_ROLES") roles: str = "",
     /// Origins of the web pages that may call the API, such as `https://app.example.com`.
-    @config.Config(env: "WEB_ORIGINS") web_origins: str = "",
+    @config.Config(key: "WEB_ORIGINS") web_origins: str = "",
 }
 
 @derive(config.Config)
-struct Storage { @config.Config(env: "DATABASE_PATH") path: str = "app.db" }
+struct Storage { @config.Config(key: "DATABASE_PATH") path: str = "app.db" }
 
 @derive(Copy)
 struct UnknownCommand {}
@@ -23,7 +26,8 @@ pub fn main() fails { UnknownCommand, boot.data.Pending, boot.auth.InvalidTokens
     provide { std.sys.Host } {
         let args = std.os.args()
         if args.len() > 0 && args != ["migrate"] && args != ["pending"] { fail UnknownCommand {} }
-        let storage = config.Loader.new().with_env_keys(["DATABASE_PATH"]).decode<Storage>()?
+        let found = boot.settings.read(NAMES)?
+        let storage = boot.settings.decode<Storage>(found)?
         provide { std.Log.Null, log.Stderr(.{}), sql.sqlite.Open(storage.path, .{}), boot.data.Logged } {
             if args == ["pending"] {
                 std.sys.Stdio.write_out(boot.data.plan(boot.data.pending(migrations())?))?
@@ -34,7 +38,7 @@ pub fn main() fails { UnknownCommand, boot.data.Pending, boot.auth.InvalidTokens
                 return
             }
             boot.data.migrated(migrations())?
-            let settings = config.Loader.new().with_env_keys(["HOST", "PORT", "API_TOKENS", "API_ROLES", "WEB_ORIGINS"]).decode<Settings>()?
+            let settings = boot.settings.decode<Settings>(found)?
             provide { boot.auth.Tokens(settings.tokens.clone()), boot.auth.Roles(boot.auth.roles(settings.roles)?), Notes.Live, Api.Live, Api.Http.App, boot.data.BadJson, boot.auth.GuardUnlessPublic(Api.Http.contract()), boot.web.Cors(boot.web.origins(settings.web_origins)?), boot.web.Secured, boot.web.Logged, boot.web.Health } {
                 boot.web.serve(settings.host, settings.port)?
             }
