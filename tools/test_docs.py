@@ -7,20 +7,22 @@ from pathlib import Path
 from urllib.parse import unquote
 
 ROOT = Path(__file__).resolve().parents[1]
-LINK = re.compile(r"\]\(<?([^)\s>]+)")
+# [text](target) and, on a line of its own, [name]: target
+LINK = re.compile(r"(?:\]\(|^ {0,3}\[[^\]\n]+\]:[ \t]*)<?([^)\s>]+)", re.M)
+FENCE = re.compile(r"^[ \t]*(`{3,}).*?^[ \t]*\1`*[ \t]*$", re.M | re.S)
 # The skill is installed elsewhere, so it links to this repository by address.
 OWN = re.compile(r"https://github\.com/karademirmustafa/blood-boot/(?:blob|tree)/main/?")
 
 
 def prose(text):
     """Without code, where brackets are not links."""
-    return re.sub(r"`[^`\n]*`", "", re.sub(r"^(`{3,}).*?^\1`*\s*?$", "", text, flags=re.M | re.S))
+    return re.sub(r"`[^`\n]*`", "", FENCE.sub("", text))
 
 
 def anchors(text):
     """The names GitHub gives to headings."""
     seen, names = {}, set()
-    for heading in re.findall(r"^#{1,6} +(.+?)\s*#*$", re.sub(r"^(`{3,}).*?^\1`*\s*?$", "", text, flags=re.M | re.S), re.M):
+    for heading in re.findall(r"^#{1,6} +(.+?)\s*#*$", FENCE.sub("", text), re.M):
         heading = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", heading)
         name = re.sub(r"[^\w\- ]", "", heading.lower()).replace(" ", "-")
         count = seen[name] = seen.get(name, -1) + 1
@@ -30,6 +32,9 @@ def anchors(text):
 
 def broken(root, files):
     for file in files:
+        # Git still lists a file whose deletion is not staged.
+        if not (root / file).exists():
+            continue
         for link in LINK.findall(prose((root / file).read_text(encoding="utf-8"))):
             own = OWN.match(link)
             if not own and re.match(r"[a-z][a-z0-9+.-]*:", link, re.I):
@@ -46,17 +51,18 @@ def broken(root, files):
 
 def self_test():
     with tempfile.TemporaryDirectory() as temporary:
-        root = Path(temporary).resolve()
-        (root / "docs").mkdir()
+        root = Path(temporary).resolve() / "repository"
+        (root / "docs").mkdir(parents=True)
+        (root.parent / "outside.md").write_text("")
         (root / "docs/b.md").write_text("# One `two`, three!\n## Same\n## Same\n```sh\n# not a heading\n```\n")
         good = "[a](docs/b.md#one-two-three) [b](docs/b.md#same-1) [c](#top) [![d](docs)](docs) [e](https://example.com/x) `[f](gone)`\n"
         own = "https://github.com/karademirmustafa/blood-boot/blob/main/"
-        (root / "a.md").write_text(f"# Top\n{good}```\n[g](gone)\n```\n[h]({own}docs/b.md#same)\n")
-        assert list(broken(root, ["a.md", "docs/b.md"])) == []
+        (root / "a.md").write_text(f"# Top\n{good}```\n[g](gone)\n```\n- x\n  ```\n  [i](gone)\n  ```\n[h]({own}docs/b.md#same)\n[j]: docs/b.md\n")
+        assert list(broken(root, ["a.md", "docs/b.md", "deleted.md"])) == []
         wrong = ["gone.md", "docs/b.md#not-a-heading", "#nowhere", "../outside.md", own + "gone.md", own + "docs/b.md#gone"]
-        (root / "a.md").write_text("# Top\n" + "\n".join(f"[![x](docs)]({link})" for link in wrong))
+        (root / "a.md").write_text("# Top\n" + "\n".join(f"[![x](docs)]({link})" for link in wrong) + "\n[y]: gone-too.md\n")
         found = list(broken(root, ["a.md"]))
-        assert [line.split()[1] for line in found] == wrong, found
+        assert [line.split()[1] for line in found] == [*wrong, "gone-too.md"], found
 
 
 if __name__ == "__main__":
