@@ -1,0 +1,117 @@
+# Find each layer
+
+This page is for people who know Spring Boot or a similar framework. It says what each part is called here and shows it in one small app, a shop that takes orders. CI tests that app and compares the code on this page with it.
+
+Blood Boot has no annotations that act at runtime, no reflection and no container. A **service** is an interface, a **layer** is an implementation, and `main` lists the layers that the app uses. The compiler refuses an app that lacks one.
+
+| In Spring Boot | Here | Example |
+|---|---|---|
+| `@RestController`, `@GetMapping` | `@derive(http.Api) service` with `@http.get`, and a layer for it | [api.blood](../../experiments/layers/app/api.blood) |
+| `@RequestBody`, response classes | A `struct` with `@derive(std.Json)` | [api.blood](../../experiments/layers/app/api.blood) |
+| `@PathVariable`, `@RequestParam`, `@RequestHeader` | A parameter, named in the path, `@http.query_params` or `@http.headers` | [api.blood](../../experiments/layers/app/api.blood), [tasks](../../experiments/openapi/app/main.blood) |
+| `ResponseEntity` | `http.With<T>` adds headers and a status to a typed answer | [Below](#requests-and-responses) |
+| MapStruct, ModelMapper | A function | [Below](#mappers) |
+| `HandlerInterceptor`, `Filter` | A layer around `http.App` | [Below](#interceptors-and-headers) |
+| `@ExceptionHandler`, `ProblemDetail` | Failures in the signature, each with a status | [Below](#errors) |
+| Bean Validation | `boot.data.Problems`, every wrong field in one answer | [api.blood](../../experiments/layers/app/api.blood) |
+| `@Service` | A `service` and its layer | [orders.blood](../../experiments/layers/app/orders.blood) |
+| `@Repository`, `JdbcClient` | A `service` whose layer needs `sql.Db` | [store.blood](../../experiments/layers/app/store.blood) |
+| QueryDSL, jOOQ | `boot.query` | [Queries](../../experiments/queries/README.md) |
+| `@Transactional` | `sql.tx_write` | [Below](#data-and-transactions) |
+| Flyway | A list of `sql.Migration` and `boot.data.migrate` | [store.blood](../../experiments/layers/app/store.blood) |
+| `@Autowired`, `@Configuration`, `@Bean` | `needs` and `provide` | [Below](#putting-it-together) |
+| `@ConfigurationProperties` | A `struct` with `@derive(config.Config)` | [main.blood](../../experiments/layers/app/main.blood) |
+| Spring Security, tokens | `boot.auth.Guard` with `Tokens` or `Provider` | [Identity provider](../../experiments/identity-provider/README.md) |
+| `RestClient`, `@HttpExchange` | `http.Client`, or the client that `@derive(http.Api)` writes | [Service call](../../experiments/service-call/README.md) |
+| `@Scheduled`, Quartz | `boot.jobs` | [Scheduled jobs](../../experiments/scheduled-jobs/README.md) |
+| Tracing with Micrometer | `boot.web.Logged` and `Traced`. They continue a `traceparent` and write to the log. | [Service call](../../experiments/service-call/README.md) |
+| Actuator `health` and `prometheus` | `boot.web.Health`, `boot.metrics` | [Modules](../../packages/README.md) |
+| `@MockitoBean` | Another layer for the same service | [Below](#tests-without-a-database) |
+| Roles, `@PreAuthorize` | Planned | |
+| OpenTelemetry export (OTLP) | Planned | |
+| `@Cacheable` | Planned | |
+
+Small resources do not need every layer. The [generator](first-api.md#3-add-a-resource) keeps routes, rules and SQL of a resource in one file. Split a resource as shown here when it gets rules of its own.
+
+## Requests and responses
+
+A return type such as `Order.View` becomes JSON with the status of the route. With `http.With<Order.View>` the answer also carries headers, and API descriptions still show its type:
+
+```blood
+        http.With.created(Order.View.of(move order)).with_header("Location", location)
+```
+
+Use `http.Response` for anything else. It carries every kind of body, but has no type to describe.
+
+## Mappers
+
+What callers see is a type of its own, so a new column does not appear in the API by accident:
+
+```blood
+/// The mapper. A new field in `Order` stays private until someone adds it here.
+fn Order.View.of(move order: Order) -> Order.View {
+```
+
+If `Order.View` gets a field that the mapper does not fill, the app does not compile.
+
+## Interceptors and headers
+
+An interceptor is a layer that needs the app and is an app. This one checks a header of each request and adds one to each answer:
+
+```blood
+layer NeedsClient: http.App needs { http.App } fails { http.RouteConflict } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { http.App.routes(mut b)? }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        let answer = match req.header("X-Client") {
+            .Some(_) => http.App.handle(mut req),
+            .None => http.problem(400u16, "X-Client is missing"),
+        }
+        answer.with_header("X-Api-Version", "1")
+    }
+}
+```
+
+`boot.auth.Guard`, `boot.web.Cors` and `boot.web.Logged` are built the same way.
+
+## Errors
+
+A function lists its failures after `fails`. The compiler refuses a caller that neither handles nor lists one of them, so an error cannot surprise you in production as an unhandled exception would. `std.NotFound` answers 404 and `boot.auth.Denied` 401. An error of your own either gets a status with `impl http.Status`, or the API turns it into an answer:
+
+```blood
+            OutOfStock { left } => fail http.Answered { answer: http.problem(409u16, "only $left left") },
+```
+
+The caller gets `{"title":"Conflict","status":409,"detail":"only 1 left"}`, in the format of [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457).
+
+## Data and transactions
+
+Everything between the braces happens completely or not at all. Returning commits, and any failure undoes all of it:
+
+```blood
+    sql.tx_write(|mut tx: sql.Tx| -> Option<Order> {
+        if tx.exec(sql"UPDATE products SET stock = stock - $count WHERE name = $product AND stock >= $count")? == 0 { return .None }
+```
+
+`$count` is sent as a parameter and never becomes part of the SQL.
+
+## Putting it together
+
+`main` lists the layers. Each one uses those to its left:
+
+```blood
+        provide { std.Log.Null, log.Stderr(.{}), sql.sqlite.Open("shop.db", .{}), boot.auth.Tokens(tokens), Store.Sql, Orders.Live, Api.Live, Api.Http.App, NeedsClient, boot.auth.Guard, boot.web.Logged } {
+```
+
+A request therefore goes from right to left. It is logged first, then its token is checked, then the header. Move `NeedsClient` behind `boot.auth.Guard` to check the header before the token.
+
+## Tests without a database
+
+A test lists other layers. `Store.Empty` is a shop with nothing left:
+
+```blood
+    provide { Store.Empty, Orders.Live } {
+        assert try { let _ = Orders.place("ada", "tea", 1)?; false } catch { OutOfStock { left } => left == 0, error => fail error }
+```
+
+The [other tests](../../experiments/layers/app/app_tests.blood) send requests through every layer, with a database in memory.

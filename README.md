@@ -29,6 +29,7 @@ Add address management to an existing customer API. Check validation, permission
 - [Change a table while both versions serve](experiments/schema-change/README.md) adds a required column without a failed request.
 - [One job, several instances](experiments/scheduled-jobs/README.md) runs scheduled work once, also when the working instance dies.
 - [Tokens of an identity provider](experiments/identity-provider/README.md) lets users sign in with a service such as Auth0 or Keycloak.
+- [Every layer in one app](experiments/layers/README.md) has interceptors, mappers, rules, data access and errors, each in its own file. The [guide](docs/guide/layers.md) lists their names in Spring Boot.
 - [Queries that the compiler checks](experiments/queries/README.md) refuses a wrong column or type, and shows what that costs.
 - [One service calls another](experiments/service-call/README.md) shows time limits, retries and one trace across both.
 - [Kubernetes](experiments/kubernetes/README.md) runs the template and replaces its version under load.

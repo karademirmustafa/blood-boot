@@ -98,6 +98,8 @@ Work in this order in the file of the resource, such as `app/notes.blood`. The c
 
 [This patch](https://github.com/karademirmustafa/blood-boot/blob/main/experiments/addresses/boot.patch) adds a nested resource with list, create, read and delete.
 
+For an interceptor of your own, headers in an answer, a mapper, rules apart from the SQL, a transaction or an error of your own, follow [Find each layer](https://github.com/karademirmustafa/blood-boot/blob/main/docs/guide/layers.md). Split a resource into such files only when it has rules of its own.
+
 ## Call another service
 
 Follow this [example](https://github.com/karademirmustafa/blood-boot/tree/main/experiments/service-call), which a test runs against a slow and a stopped service.

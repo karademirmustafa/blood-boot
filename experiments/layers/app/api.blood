@@ -1,0 +1,47 @@
+/// Requests and responses: what a caller sends and sees.
+namespace app
+
+@derive(std.Json)
+struct Order.Input { product: str, count: i64 }
+
+@derive(std.Json)
+struct Order.View { id: i64, product: str, count: i64, total: str }
+
+/// The mapper. A new field in `Order` stays private until someone adds it here.
+fn Order.View.of(move order: Order) -> Order.View {
+    let cents = order.count * order.cents_each
+    Order.View { id: order.id, product: order.product, count: order.count, total: "${cents / 100}.${(cents % 100) / 10}${cents % 10}" }
+}
+
+@derive(http.Api)
+service Api {
+    @http.post(path: "/orders", status: 201)
+    @http.headers(auth: "Authorization")
+    @http.body(input)
+    fn place(auth: Option<str>, input: Order.Input) -> http.With<Order.View> fails { boot.auth.Denied, http.Answered, std.NotFound, boot.data.Database }
+
+    @http.get(path: "/orders/{id}")
+    @http.headers(auth: "Authorization")
+    fn get(auth: Option<str>, id: i64) -> Order.View fails { boot.auth.Denied, std.NotFound, boot.data.Database }
+}
+
+layer Api.Live: Api needs { boot.auth.Auth, Orders } {
+    fn place(auth: Option<str>, input: Order.Input) -> http.With<Order.View> fails { boot.auth.Denied, http.Answered, std.NotFound, boot.data.Database } {
+        let user = boot.auth.user(auth)?
+        let problems = boot.data.Problems.new()
+        let product = problems.text("product", input.product, 50)
+        problems.check("count", input.count >= 1 && input.count <= 100, "must be from 1 to 100")
+        problems.done()?
+        let order = try { Orders.place(user, product, input.count)? } catch {
+            OutOfStock { left } => fail http.Answered { answer: http.problem(409u16, "only $left left") },
+            error => fail error,
+        }
+        let location = "/orders/${order.id}"
+        http.With.created(Order.View.of(move order)).with_header("Location", location)
+    }
+
+    fn get(auth: Option<str>, id: i64) -> Order.View fails { boot.auth.Denied, std.NotFound, boot.data.Database } {
+        let user = boot.auth.user(auth)?
+        Order.View.of(move Orders.get(user, id)?)
+    }
+}
