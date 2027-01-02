@@ -6,6 +6,8 @@ struct Settings {
     @config.Config(env: "HOST") host: str = "127.0.0.1",
     @config.Config(env: "PORT") port: u16 = 8080,
     @config.Config(env: "API_TOKENS") tokens: std.Redacted<str>,
+    /// Origins of the web pages that may call the API, such as `https://app.example.com`.
+    @config.Config(env: "WEB_ORIGINS") web_origins: str = "",
 }
 
 @derive(config.Config)
@@ -57,7 +59,7 @@ fn migrations() -> Vec<sql.Migration> {
 struct UnknownCommand {}
 
 /// `app migrate` updates the database once per release. `app` serves.
-pub fn main() fails { UnknownCommand, boot.auth.InvalidTokens, config.Error, std.Malformed, std.sys.IoError, http.RouteConflict, sql.Error } {
+pub fn main() fails { UnknownCommand, boot.auth.InvalidTokens, boot.web.InvalidOrigins, config.Error, std.Malformed, std.sys.IoError, http.RouteConflict, sql.Error } {
     provide { std.sys.Host } {
         let args = std.os.args()
         if args.len() > 0 && args != ["migrate"] { fail UnknownCommand {} }
@@ -67,8 +69,8 @@ pub fn main() fails { UnknownCommand, boot.auth.InvalidTokens, config.Error, std
                 let _ = sql.migrate(migrations())?
                 return
             }
-            let settings = config.Loader.new().with_env_keys(["HOST", "PORT", "API_TOKENS"]).decode<Settings>()?
-            provide { boot.auth.Tokens(settings.tokens.clone()), Api.Live, Api.Http.App, boot.auth.Guard, boot.web.Health } {
+            let settings = config.Loader.new().with_env_keys(["HOST", "PORT", "API_TOKENS", "WEB_ORIGINS"]).decode<Settings>()?
+            provide { boot.auth.Tokens(settings.tokens.clone()), Api.Live, Api.Http.App, boot.auth.Guard, boot.web.Cors(boot.web.origins(settings.web_origins)?), boot.web.Health } {
                 boot.web.serve(settings.host, settings.port)?
             }
         }

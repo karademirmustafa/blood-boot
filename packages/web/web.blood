@@ -1,4 +1,4 @@
-/// Serving an `http.App`, with a health check and a clean stop.
+/// Serving an `http.App`, with access for web pages, a health check and a clean stop.
 namespace boot.web
 
 /// Answers `/healthz` before anything inside it, such as a login, can refuse the request.
@@ -8,6 +8,46 @@ pub layer Health: http.App needs { http.App } fails { http.RouteConflict } {
     fn handle(mut req: http.Request) -> http.Response {
         if (req.head.method == .Get || req.head.method == .Head) && req.path() == b"/healthz" { return http.Response.text(200, "ok") }
         http.App.handle(mut req)
+    }
+}
+
+/// The list of origins has an entry that cannot match a web page, such as `*`, a path, a capital letter or the default port.
+@derive(Copy, Eq, Show)
+pub struct InvalidOrigins {}
+
+/// Origins written as `https://app.example.com,http://localhost:3000`. An empty text allows none.
+pub fn origins(list: str) -> Vec<str> fails { InvalidOrigins } {
+    let allowed: Vec<str> = []
+    if list.trim().is_empty() { return allowed }
+    for entry in list.split(",") {
+        let origin = entry.trim()
+        let pair = origin.split_once("://") ?? fail InvalidOrigins {}
+        let port = match pair.before { "https" => ":443", "http" => ":80", _ => fail InvalidOrigins {} }
+        if pair.after.is_empty() || pair.after.ends_with(port) { fail InvalidOrigins {} }
+        for i in 0..pair.after.len() {
+            let c = pair.after.byte(i)
+            if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '.' || c == '-' || c == ':' || c == '[' || c == ']') { fail InvalidOrigins {} }
+        }
+        allowed.push(origin.clone())
+    }
+    allowed
+}
+
+/// Lets web pages on these origins call the app and refuses a request with any other `Origin` before it runs.
+/// Requests without one pass: those of other programs, but also many GET requests of browsers, such as links and images.
+/// So it does not replace a login, and a GET must not change data.
+/// It must wrap the login, because a browser asks for permission without a token.
+pub layer Cors(allowed: Vec<str>): http.App needs { http.App } fails { http.RouteConflict } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { http.App.routes(mut b)? }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        // CORS alone would only hide the answer from the page. The request would still run.
+        if req.header("Origin") is .Some(origin) && !allowed.contains(origin) { return http.problem(403u16, "web pages on this origin may not use the API") }
+        let policy = http.CorsConfig { allow_origins: allowed.clone(), allow_headers: req.header("Access-Control-Request-Headers") ?? "", max_age_secs: .Some(600) }
+        if req.cors_preflight(policy) is .Some(answer) { return answer }
+        let answer = http.App.handle(mut req)
+        req.apply_cors(mut answer, policy)
+        answer
     }
 }
 

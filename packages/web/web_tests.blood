@@ -14,6 +14,54 @@ test "the health check answers in front of a closed app" {
     }
 }
 
+test "only pages on a listed origin reach the app" {
+    let allowed = try { origins("https://app.example, http://localhost:3000")? } catch { InvalidOrigins {} => [] }
+    provide { Closed, Cors(allowed) } {
+        let asked = http.call(.Options, "/", "Origin: https://app.example\r\nAccess-Control-Request-Method: POST\r\nAccess-Control-Request-Headers: authorization\r\n", "")
+        assert asked.status == 204
+        assert asked.header("Access-Control-Allow-Origin") == .Some("https://app.example")
+        assert asked.header("Access-Control-Allow-Headers") == .Some("authorization")
+
+        // The page must be able to read errors too.
+        let answer = http.call(.Post, "/", "Origin: http://localhost:3000\r\n", "{}")
+        assert answer.status == 401
+        assert answer.header("Access-Control-Allow-Origin") == .Some("http://localhost:3000")
+        assert answer.header("Vary") == .Some("Origin")
+
+        // Other programs and plain links send no origin. The header keeps a cache from giving this answer to a page.
+        let direct = http.call(.Get, "/")
+        assert direct.status == 401
+        assert direct.header("Access-Control-Allow-Origin") is .None
+        assert direct.header("Vary") == .Some("Origin")
+
+        for other in ["https://evil.example", "http://app.example", "https://app.example:8443", "https://app.example.evil.example", "null", ""] {
+            for method in [http.Method.Options, http.Method.Get, http.Method.Post] {
+                let refused = http.call(method, "/", "Origin: $other\r\n", "")
+                assert refused.status == 403
+                assert refused.header("Access-Control-Allow-Origin") is .None
+            }
+        }
+    }
+}
+
+test "an empty list lets no page in" {
+    provide { Closed, Cors([]) } {
+        assert http.call(.Get, "/", "Origin: https://app.example\r\n", "").status == 403
+        assert http.call(.Get, "/").status == 401
+    }
+}
+
+test "a list of origins with a mistake is refused" {
+    for fine in ["", "http://[::1]:3000", "https://a-b.example:8443,http://localhost:3000"] {
+        let list: Option<Vec<str>> = try origins(fine)
+        assert list is .Some(_)
+    }
+    for wrong in ["*", "app.example", "https://", "https://app.example/", "https://*.example", "https://App.example", "https://app.example,", "https://app.example:443", "http://app.example:80", "https://b\u{fc}cher.example"] {
+        let list: Option<Vec<str>> = try origins(wrong)
+        assert list is .None
+    }
+}
+
 layer Conflicting: http.App {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(.Get, "/", 0)?
