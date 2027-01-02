@@ -42,7 +42,7 @@ Reviewed on 2027-01-02. [Moskito](https://github.com/DarthBenro008/moskito/tree/
 | Security headers | Yes | Yes |
 | **Run it** | | |
 | Several threads, clean stop | Yes | Yes |
-| Refuse requests with 503 when too many wait | No, BB-073 | Yes |
+| Refuse requests with 503 when too many wait | Yes, by number and by time | Yes |
 | Several instances, [releases under load](../experiments/kubernetes/README.md), Kubernetes | Tested | Not found |
 | Metrics for Prometheus | Yes | Not found |
 | Traces, logs and metrics over OTLP | Yes, [tested](../experiments/telemetry/README.md) with an OpenTelemetry collector | Not found |

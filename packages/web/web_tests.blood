@@ -129,6 +129,15 @@ test "a thread that cannot serve names the reason and stops the others" {
 
 fn reason(move run: Run) -> str { match try ended(move run) { .Ok(_) => "", .Err(failed) => failed.reason.clone() } }
 
+test "requests wait through a short jam, but not in a line that never ends" {
+    let second: u64 = 1_000_000_000
+    // Nobody waited 4 seconds ago.
+    assert !waited_too_long(100 * second, 96 * second, 96 * second)
+    // Requests have waited for 10 seconds without a break.
+    assert !waited_too_long(100 * second, 98 * second, 90 * second)
+    assert waited_too_long(100 * second, 97 * second, 90 * second)
+}
+
 layer OnConnections: http.App {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add_with_plan(.Get, "/quick", 0, .Worker {})?

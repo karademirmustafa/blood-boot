@@ -109,10 +109,10 @@ def replace_under_load(server, running, old, old_port):
     return new, target[0]
 
 
-def lock_account():
-    """Hold the row of account 1 for about 1.5 more seconds."""
+def lock_account(seconds=2):
+    """Hold the row of account 1 for half a second less than this."""
     lock = subprocess.Popen(["psql", os.environ["DATABASE_URL"], "-q", "-c",
-                             "BEGIN; UPDATE accounts SET balance = balance WHERE id = 1; SELECT pg_sleep(2); ROLLBACK"],
+                             f"BEGIN; UPDATE accounts SET balance = balance WHERE id = 1; SELECT pg_sleep({seconds}); ROLLBACK"],
                             stdout=subprocess.DEVNULL)
     time.sleep(0.5)
     return lock
@@ -221,6 +221,18 @@ def main():
                     expect("the blocked transfers", {job.result() for job in blocked}, {204})
                 lock.wait()
                 expect("transfer back", transfer(a, 2, 1, waiting), 204)
+
+            # All threads wait for the lock longer than a request may wait for a thread.
+            lock = lock_account(8)
+            with ThreadPoolExecutor(10) as held, ThreadPoolExecutor(8) as pool:
+                blocked = [held.submit(transfer, a, 1, 2, 1) for _ in range(10)]
+                time.sleep(0.2)
+                waiting = [pool.submit(call, a, "GET", "/accounts/1") for _ in range(8)]
+                expect("reads that waited too long", {job.result()[0] for job in waiting}, {503})
+                expect("the transfers before them", {job.result() for job in blocked}, {204})
+            lock.wait()
+            expect("a read after the jam", call(a, "GET", "/accounts/1")[0], 200)
+            expect("transfer back after the jam", transfer(a, 2, 1, 10), 204)
 
             taken = subprocess.run([server], env={**os.environ, "PORT": str(a)}, timeout=10, stderr=subprocess.DEVNULL)
             assert taken.returncode != 0, "a second server shared the port"

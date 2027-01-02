@@ -8,7 +8,7 @@ Several copies of one app serve the same data, and a failed transfer leaves no t
 - An overdraft (409) and a missing account (404) both fail after the first update. The balances stay as they were.
 - 400 transfers in both directions, sent by 16 clients, all succeed and add up.
 - A transfer with an `Idempotency-Key` moves the money once, even if it arrives eight times at both instances at the same moment. The same key with another amount answers 422.
-- While one transfer waits for a locked row, the same instance answers all other requests. While 20 wait, more than it has threads, it still answers every health check.
+- While one transfer waits for a locked row, the same instance answers all other requests. While 20 wait, more than it has threads, it still answers every health check. After more than 5 seconds of that, the requests in line answer 503.
 - One instance keeps working after the other is killed.
 - An instance that receives SIGTERM finishes a transfer that waits for the database, then exits with code 0.
 - Replacing an instance under load loses no request, if the old one has nothing left to read when it stops.
@@ -25,7 +25,16 @@ In Kubernetes, a [`preStop` sleep](https://kubernetes.io/docs/concepts/container
 
 ## Threads
 
-Each instance handles 10 requests at once by default, as many as the pool has connections. Set `THREADS` to change that. One more thread holds all connections and passes the requests on, so a slow one delays others only when each thread has one. Up to 1,024 requests run or wait, and more answer 503, which the log does not show.
+Each instance handles 10 requests at once by default, as many as the pool has connections. Set `THREADS` to change that. One more thread holds all connections and passes the requests on, so a slow one delays others only when each thread has one. Up to 1,024 requests run or wait, and more answer 503.
+
+Once requests have waited without a break for 5 seconds, a thread that gets to one older than 2 seconds answers 503, because a longer line would only make every answer late. That needs a free thread: if all of them hang, nobody answers. We sent 200 requests per second for 24 seconds to the [greeting service](../service-call/README.md) with 4 threads while the other service took 40 ms, which is twice what it can handle:
+
+| | Answers per second, last 6 seconds | Median | p99 | Slowest `/healthz` |
+|---|---|---|---|---|
+| Only the limit of 1,024 | 97 | 10.7 s | 10.7 s | 25 ms |
+| With the limit of time | 96 | 2.0 s | 2.0 s | 15 ms |
+
+For reads without overload, we saw no difference. `serve_checked` logs how many requests it refused.
 
 | Threads | Reads per second | p99 |
 |---|---|---|

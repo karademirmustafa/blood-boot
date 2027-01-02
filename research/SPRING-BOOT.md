@@ -39,6 +39,7 @@ Reviewed on 2027-01-02. The goal is to offer what comparable frameworks offer, e
 | Roles (Spring Security, Django) | `boot.auth.user_with_role`, from a setting or the token of an identity provider. The generator writes tables that all read and one role changes. |
 | Unchanged answers and lost updates, with `ETag` ([Spring MVC](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-caching.html), Django) | `boot.web.Tagged` answers 304, and `boot.web.unchanged` refuses with 412 inside the transaction that writes |
 | Safe repeats of a request ([NestJS](https://docs.nestjs.com/reliability/idempotency)) | `boot.data.Once` keeps the answer for a day under the `Idempotency-Key` of the caller, in the transaction that does the work |
+| Refuse work when overloaded (Quarkus, [Spring](https://docs.spring.io/spring-framework/reference/core/resilience.html)) | `serve_threads` and `serve_checked` answer 503 when more than 1,024 requests wait or one waited too long. Health checks go on. |
 | Limit of requests per user (Quarkus, Laravel, ASP.NET Core) | `boot.auth.Limited`, per instance |
 | `test` | Blood's tests call the app without a socket, each on an empty database |
 | Executable jar, AOT cache, native image | One native binary. There is no JVM to start or warm up. |
@@ -54,7 +55,6 @@ Reviewed on 2027-01-02. The goal is to offer what comparable frameworks offer, e
 | Requests without a running server | [Moskito](MOSKITO.md) | Tests that call the app | BB-058 |
 | Durable background work | Laravel queues, NestJS, Django tasks | `schedule` for retries | BB-062 |
 | Fixed tokens without the package for an identity provider | Our addition | `jwt`, which both share today | BB-099 |
-| Refuse work when overloaded | Quarkus, [Spring](https://docs.spring.io/spring-framework/reference/core/resilience.html) | `http.OffloadGate`, which limits work in flight, and an overload answer | BB-073 |
 | Time limit per request | [ASP.NET Core](https://learn.microsoft.com/en-us/aspnet/core/fundamentals/middleware/?view=aspnetcore-11.0) | Limits for reading and writing. `with_timeout` in the standard library for the work between. | BB-111 |
 | Stop calling a failing service | Quarkus, NestJS, Spring Cloud | Parts only, no circuit breaker | BB-074 |
 | Compressed answers | Spring Boot, ASP.NET Core | The algorithms, not for answers | BB-077 |

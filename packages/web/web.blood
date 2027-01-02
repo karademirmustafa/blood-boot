@@ -205,8 +205,13 @@ priv fn options() -> http.ServeOptions { http.ServeOptions { tick_ms: .Some(100)
 /// Well below what one process can run, so that a thread always stays free for signals.
 const MAX_THREADS: u64 = 64
 
-/// Requests that may run or wait for a thread. More answer 503 at once, with `Retry-After`. No layer sees those, so they are not in the log.
+/// Requests that may run or wait for a thread. More answer 503 at once, with `Retry-After`. No layer sees those. `serve_checked` logs how many there were.
 const MAX_WAITING: u64 = 1024
+
+/// A short jam may pass. But when requests have waited without a break for 5 seconds, more arrive than the threads can handle.
+/// A longer line would only make every answer late, so those that waited for more than 2 seconds answer 503 too.
+const JAM_NS: u64 = 5_000_000_000
+const MAX_WAIT_NS: u64 = 2_000_000_000
 
 /// Time for the requests that run or wait when a stop begins.
 const DRAIN_MS: u64 = 15_000
@@ -220,12 +225,16 @@ pub struct Run {
     priv leaving: std.sync.Atomic<bool>,
     priv failure: std.sync.Mutex<Option<str>>,
     priv work: std.sync.Channel<Work>,
+    /// When a request last came while no other was waiting.
+    priv free_at: std.sync.Atomic<u64>,
+    /// Requests that got no thread since `watch` last looked.
+    priv refused: std.sync.Atomic<u64>,
     priv serving: std.sync.Atomic<bool>,
     priv answers: std.sync.Mutex<Option<http.OffloadQueue<http.Outcome>>>,
 }
 
 /// A request on its way to a thread, and the place for its answer.
-priv linear struct Work { priv job: http.OffloadJob<http.Outcome>, priv req: http.Request }
+priv linear struct Work { priv job: http.OffloadJob<http.Outcome>, priv req: http.Request, priv since: u64 }
 
 /// Why `serve_threads` or `serve_checked` ended without a signal.
 @derive(Eq, Show)
@@ -233,6 +242,7 @@ pub struct ThreadFailed { pub reason: str }
 
 /// Like `serve`, but handles `threads` requests at once. Each thread calls `worker`, which provides an app and passes the run to `serve_thread`.
 /// One more thread holds all connections, so a slow request delays no other while a thread is free. It also answers what needs no handler, such as `/healthz`.
+/// When too many wait for a thread, some answer 503 with `Retry-After`, so that the others do not wait for long.
 /// Each route of the app needs `body_plan: .Worker`, as in `@http.get(path: "/", body_plan: .Worker)`, or the start fails.
 /// A request without a route runs on the thread that holds the connections, so a layer must not wait for anything then.
 pub fn serve_threads(host: str, port: u16, threads: u64, worker: |Run| -> () from {}) needs { std.sys.Net, std.sys.Signals, std.tasks.Tasks } fails { ThreadFailed, std.Malformed, std.sys.IoError } {
@@ -275,6 +285,7 @@ pub fn serve_checked(host: str, port: u16, threads: u64, stop_delay: u64, check:
         run.stop.store(true, .Release)
         for job in move jobs { job.join_ok() }
     }
+    log_refused(run)
     ended(move run)?
 }
 
@@ -285,8 +296,14 @@ priv fn watch(run: Run, check: || -> bool from {}) needs { std.Log, std.sys.Cloc
         run.ready_until.store(if works { std.sys.Clock.now() + CHECK_COUNTS_NS } else { 0 }, .Release)
         if works && !known { std.Log.info("ready", []) } else if !works && known { std.Log.error("not ready", []) }
         known = works
+        log_refused(run)
         for _ in 0..CHECK_EVERY_MS / 50 { if !run.stop.load(.Acquire) { std.tasks.sleep(std.time.millis(50)) ?? () } }
     }
+}
+
+priv fn log_refused(run: Run) needs { std.Log } {
+    let refused = run.refused.swap(0, .Relaxed)
+    if refused > 0 { std.Log.warn("requests refused because all threads are busy", [.Uint("count", refused)]) }
 }
 
 priv fn new_run(host: str, port: u16, threads: u64) -> Run needs { std.sys.Net } fails { ThreadFailed, std.Malformed, std.sys.IoError } {
@@ -300,7 +317,7 @@ priv fn blank(host: str, port: u16) -> Run {
     Run {
         host: host.clone(), port, failure: std.sync.Mutex.new<Option<str>>(.None),
         stop: std.sync.Atomic.new<bool>(false), ready_until: std.sync.Atomic.new<u64>(0), leaving: std.sync.Atomic.new<bool>(false),
-        work: std.sync.Channel.new<Work>(MAX_WAITING), serving: std.sync.Atomic.new<bool>(false),
+        work: std.sync.Channel.new<Work>(MAX_WAITING), free_at: std.sync.Atomic.new<u64>(0), refused: std.sync.Atomic.new<u64>(0), serving: std.sync.Atomic.new<bool>(false),
         answers: std.sync.Mutex.new<Option<http.OffloadQueue<http.Outcome>>>(.None),
     }
 }
@@ -317,6 +334,12 @@ priv fn ended(move run: Run) fails { ThreadFailed } {
     if std.sync.Mutex.into_inner(move failure) is .Some(reason) { fail ThreadFailed { reason } }
 }
 
+priv fn waited_too_long(now: u64, since: u64, free_at: u64) -> bool {
+    std.u64.saturating_sub(now, free_at) > JAM_NS && std.u64.saturating_sub(now, since) > MAX_WAIT_NS
+}
+
+priv fn busy() -> http.Response { http.problem(503u16, "too many requests are waiting").with_header("Retry-After", "1") }
+
 priv fn cancel(move work: Work) {
     let Work { job, .. } = move work
     job.cancel()
@@ -326,8 +349,11 @@ priv fn cancel(move work: Work) {
 pub fn serve_thread(run: Run) needs { http.App, std.sys.Net, std.sys.Poll, std.sys.Clock } {
     if run.serving.swap(true, .AcqRel) {
         loop {
-            let Work { job, req } = run.work.recv() catch { std.sync.ChannelClosed { .. } => return }
-            let _ = job.complete(.Reply(http.App.handle(mut req)))
+            let Work { job, req, since } = run.work.recv() catch { std.sync.ChannelClosed { .. } => return }
+            let now = std.sys.Clock.now()
+            let late = waited_too_long(now, since, run.free_at.load(.Acquire))
+            if late { let _ = run.refused.fetch_add(1, .Relaxed) }
+            let _ = job.complete(.Reply(if late { busy() } else { http.App.handle(mut req) }))
         }
     }
     // Ends the other threads. What still waits here after the drain has no caller any more.
@@ -383,7 +409,7 @@ priv layer UntilStopped(run: Run): http.Ticker {
 }
 
 /// Passes requests to the threads of the run, and their answers back to the thread that holds the connections.
-priv layer Lane(run: Run): http.WorkerLane {
+priv layer Lane(run: Run): http.WorkerLane needs { std.sys.Clock } {
     fn is_active() -> bool { true }
     fn is_closed() -> bool { false }
     fn max_response_bytes() -> u64 { std.u64.MAX }
@@ -404,18 +430,24 @@ priv layer Lane(run: Run): http.WorkerLane {
     }
 
     fn try_submit(_: u64, conn: http.ConnId, _: http.RequestMeta, move req: http.Request, move _body: http.CompletedBody) -> Result<(), (http.Overloaded, http.Request)> {
+        let now = std.sys.Clock.now()
+        if run.work.len() == 0 { run.free_at.store(now, .Release) }
         let full = http.Overloaded { in_flight: MAX_WAITING, max_in_flight: MAX_WAITING, retry_after_secs: .Some(1) }
         let place: Option<http.OffloadJob<http.Outcome>> = run.answers.with { mut held => match held {
             .Some(queue) => match try queue.try_submit(conn) { .Ok(job) => .Some(move job), .Err(_) => .None },
             .None => .None,
         } }
-        let .Some(job) = move place else { return .Err((full, move req)) }
-        match run.work.try_send(Work { job, req }) {
+        let .Some(job) = move place else {
+            let _ = run.refused.fetch_add(1, .Relaxed)
+            return .Err((full, move req))
+        }
+        match run.work.try_send(Work { job, req, since: now }) {
             .Ok(_) => .Ok(()),
             .Err(refused) => {
                 let back: Work = match move refused { .Full { item } => move item, .Closed { item } => move item }
-                let Work { job, req: unsent } = move back
+                let Work { job, req: unsent, .. } = move back
                 job.cancel()
+                let _ = run.refused.fetch_add(1, .Relaxed)
                 .Err((full, move unsent))
             }
         }
