@@ -112,7 +112,7 @@ $ curl -H 'Authorization: Bearer secret' http://127.0.0.1:8080/tasks
 | Know whether an edit is valid | `blood check` | Takes about a second. Run it once before the first test, which makes later tests [several times faster](../../experiments/build-latency/README.md). |
 | Run one test | `blood test -k "work with tasks"` | Runs only the tests whose name matches |
 | See what a file contains | `blood map app/tasks.blood --sig` | Prints signatures instead of the whole file |
-| Find who uses something before changing it | `blood show --callers app.Tasks.migration` | Lists each caller with its line |
+| Find who uses something before changing it | `blood show --callers --all app.Tasks.migration` | Lists direct and indirect users. Without `--all` it [can miss some](../../experiments/change-impact/README.md). |
 | Look up a library function | `blood show --sig --docs boot.data.found` | Shows the version your project uses |
 | Learn a topic | `blood guide http` | Matches the pinned compiler. Online documentation may be newer. |
 

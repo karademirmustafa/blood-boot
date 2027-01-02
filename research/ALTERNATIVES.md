@@ -27,7 +27,7 @@ Reviewed on 2027-01-01 for [BB-003](https://github.com/karademirmustafa/blood-bo
 | Typed config with value origin and redacted secrets | Docs (`config`) | Generated app uses `config` | No |
 | Project inspection with JSON output | `blood map`, `blood show` | Run (`explain`, `routes`) | Docs (`routes`, `doctor`) |
 | HTTP API compatibility check | No | Docs (`api diff`, `review`) | No |
-| Change impact analysis | Symbol callers only (`blood show --callers`) | Planned (`impact`) | No |
+| Change impact analysis | Direct and indirect users of a symbol ([measured](../experiments/change-impact/README.md)) | Planned (`impact`) | No |
 | OpenAPI | Docs | Docs | No |
 | Login | `jwt` package | Docs, bearer guard. Sessions, OAuth and roles planned | Docs, OAuth and OIDC without ID token verification |
 | Metrics and tracing | Docs (`metrics`, `otel`) | No | No |
