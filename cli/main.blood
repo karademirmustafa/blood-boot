@@ -20,7 +20,7 @@ enum Command {
         kind: str,
         @cli.Command(positional: true, value_name: "TABLE", help: "All of them, such as tasks")
         table: str,
-        @cli.Command(positional: true, value_name: "FIELD", help: "title:text, done:bool, minutes:int, or task:tasks for a link to a table. Add :filter or :sort for the list")
+        @cli.Command(positional: true, value_name: "FIELD", help: "title:text, done:bool, minutes:int, or task:tasks for a link to a table. Add :filter or :sort for the list, and :optional, :unique, :min=1 or :max=100 as rules")
         fields: Vec<str>,
         @cli.Command(value_name: "ROLE", help: "Let all users read the table, and only this role change it")
         writers: Option<str>,

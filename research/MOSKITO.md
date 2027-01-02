@@ -10,7 +10,7 @@ Reviewed on 2027-01-02. [Moskito](https://github.com/DarthBenro008/moskito/tree/
 | Resource with table, routes and test from one command | Yes, each row belongs to its caller | Yes, without owners |
 | Links between resources | Yes | Yes, and a route that returns the linked row |
 | Lists | 100 rows, next page, filter by the first link | 100 rows, next page, filter by most fields |
-| Optional, unique and limited fields in the generator | No, BB-055 | Yes |
+| Optional, unique and limited fields in the generator | Yes | Yes |
 | Add a field to an existing resource | No, BB-056 | Yes |
 | Every wrong field named in one answer | Yes | Not found |
 | **Check a change** | | |

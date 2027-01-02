@@ -43,7 +43,7 @@ Reviewed on 2027-01-02. The goal is to offer what comparable frameworks offer, e
 
 | Feature | Found in | Blood has | Task |
 |---|---|---|---|
-| Generator for more kinds of fields, and for existing resources | Laravel, Django | Nothing | BB-055, BB-056 |
+| Generator for existing resources | Laravel, Django | `boot add` writes new ones, with optional, unique and limited fields | BB-056 |
 | Changes that break clients | [Moskito](MOSKITO.md) | Nothing | BB-054 |
 | Requests without a running server | [Moskito](MOSKITO.md) | Tests that call the app | BB-058 |
 | Pending migrations shown before they run | Django, Laravel | Nothing | BB-059 |
