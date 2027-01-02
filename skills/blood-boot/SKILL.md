@@ -45,9 +45,9 @@ For several instances, or a database on another machine, copy [template-postgres
 
 Keep the `blood check`, even if you only want the tests: in a project that was never checked, each test after an edit is [several times slower](https://github.com/karademirmustafa/blood-boot/tree/main/experiments/build-latency).
 
-Commit `package.lock`. Settings are environment variables: `HOST`, `PORT`, `DATABASE_PATH` `API_TOKENS` (`user=token,user=token`) and `WEB_ORIGINS`.
+Commit `package.lock`. Settings are environment variables: `HOST`, `PORT`, `DATABASE_PATH`, `API_TOKENS` (`user=token,user=token`) and `WEB_ORIGINS`.
 
-A web page can call the API only if its origin is in `WEB_ORIGINS`, such as `https://app.example.com,http://localhost:3000`. Every other request with an `Origin` header answers 403 and does not run. That includes pages served from the address of the API itself, so list that too if you have any. Cookies are not supported, so send the token in the `Authorization` header.
+A web page can call the API only if its origin is in `WEB_ORIGINS`, such as `https://app.example.com,http://localhost:3000`. A request with any other `Origin` answers 403 and does not run, except for `/healthz`. That includes pages served from the address of the API itself, so list that too if you have any. `Cors` does not replace a login: browsers send no `Origin` with links and images, so never change data in a GET. Cookies are not supported, so send the token in the `Authorization` header.
 
 ## Add a resource
 

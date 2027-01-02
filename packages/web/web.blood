@@ -11,7 +11,7 @@ pub layer Health: http.App needs { http.App } fails { http.RouteConflict } {
     }
 }
 
-/// The list of origins has an entry that no browser sends, such as `*`, a path, a capital letter or the default port.
+/// The list of origins has an entry that cannot match a web page, such as `*`, a path, a capital letter or the default port.
 @derive(Copy, Eq, Show)
 pub struct InvalidOrigins {}
 
@@ -33,16 +33,16 @@ pub fn origins(list: str) -> Vec<str> fails { InvalidOrigins } {
     allowed
 }
 
-/// Lets web pages on these origins call the app and refuses every other page before its request runs.
-/// Requests without an `Origin`, such as those of curl or another server, pass.
-/// It must wrap a login, because a browser asks for permission without a token.
+/// Lets web pages on these origins call the app and refuses a request with any other `Origin` before it runs.
+/// Requests without one pass: those of other programs, but also many GET requests of browsers, such as links and images.
+/// So it does not replace a login, and a GET must not change data.
+/// It must wrap the login, because a browser asks for permission without a token.
 pub layer Cors(allowed: Vec<str>): http.App needs { http.App } fails { http.RouteConflict } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { http.App.routes(mut b)? }
 
     fn handle(mut req: http.Request) -> http.Response {
-        let .Some(origin) = req.header("Origin") else { return http.App.handle(mut req) }
         // CORS alone would only hide the answer from the page. The request would still run.
-        if !allowed.contains(origin) { return http.problem(403u16, "web pages on this origin may not use the API") }
+        if req.header("Origin") is .Some(origin) && !allowed.contains(origin) { return http.problem(403u16, "web pages on this origin may not use the API") }
         let policy = http.CorsConfig { allow_origins: allowed.clone(), allow_headers: req.header("Access-Control-Request-Headers") ?? "", max_age_secs: .Some(600) }
         if req.cors_preflight(policy) is .Some(answer) { return answer }
         let answer = http.App.handle(mut req)

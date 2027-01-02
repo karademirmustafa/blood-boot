@@ -28,9 +28,11 @@ test "only pages on a listed origin reach the app" {
         assert answer.header("Access-Control-Allow-Origin") == .Some("http://localhost:3000")
         assert answer.header("Vary") == .Some("Origin")
 
-        let direct = http.call(.Post, "/", "", "{}")
+        // Other programs and plain links send no origin. The header keeps a cache from giving this answer to a page.
+        let direct = http.call(.Get, "/")
         assert direct.status == 401
         assert direct.header("Access-Control-Allow-Origin") is .None
+        assert direct.header("Vary") == .Some("Origin")
 
         for other in ["https://evil.example", "http://app.example", "https://app.example:8443", "https://app.example.evil.example", "null", ""] {
             for method in [http.Method.Options, http.Method.Get, http.Method.Post] {
@@ -39,6 +41,13 @@ test "only pages on a listed origin reach the app" {
                 assert refused.header("Access-Control-Allow-Origin") is .None
             }
         }
+    }
+}
+
+test "an empty list lets no page in" {
+    provide { Closed, Cors([]) } {
+        assert http.call(.Get, "/", "Origin: https://app.example\r\n", "").status == 403
+        assert http.call(.Get, "/").status == 401
     }
 }
 
