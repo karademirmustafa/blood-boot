@@ -1,0 +1,159 @@
+/// Creates and reads notes like template-postgres, with Blood's own packages and none of Blood Boot's.
+namespace app
+
+@derive(config.Config)
+struct Settings {
+    @config.Config(env: "PORT") port: u16 = 8080,
+    @config.Config(env: "THREADS") threads: u64 = 4,
+    @config.Config(env: "API_TOKENS") tokens: std.Redacted<str>,
+    @config.Config(env: "DATABASE_URL") database: std.Redacted<str>,
+}
+
+@derive(Copy, Eq, Show)
+enum Denied { Unknown }
+
+impl http.Status for Denied {
+    fn status(_: Self) -> u16 { 401 }
+}
+
+@derive(Copy, Eq, Show)
+enum Invalid { Text }
+
+impl http.Status for Invalid {
+    fn status(_: Self) -> u16 { 422 }
+}
+
+/// Database details stay out of responses.
+@derive(Copy, Eq, Show)
+enum Database { Failed }
+
+impl http.Status for Database {
+    fn status(_: Self) -> u16 { 500 }
+}
+
+fn stored<T>(move result: Result<T, sql.Error>) -> T needs { std.Log } fails { Database } {
+    match move result {
+        .Ok(value) => value
+        .Err(error) => {
+            let name = "$error"
+            std.Log.error("database failure", [.Str("error", name)])
+            fail Database.Failed
+        }
+    }
+}
+
+/// Turns an Authorization header into a user name.
+shareable service Auth { fn user(header: Option<str>) -> str fails { Denied } }
+
+layer Auth.Tokens(users: Vec<(str, std.Redacted<str>)>): Auth {
+    fn user(header: Option<str>) -> str fails { Denied } {
+        let .Some(value) = header else { fail Denied.Unknown }
+        let given = value.split_once(" ") ?? fail Denied.Unknown
+        if given.before.lower() != "bearer" { fail Denied.Unknown }
+        for i in 0..users.len() {
+            if users[i].1.eq_str(given.after) { return users[i].0.clone() }
+        }
+        fail Denied.Unknown
+    }
+}
+
+/// Checks the origin and the token before anything reads the body, and logs each request.
+layer Guard: http.App needs { http.App, Auth, std.Log } fails { http.RouteConflict } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { http.App.routes(mut b)? }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        let answer = guarded(mut req)
+        let (method, path) = (req.method().name(), req.path().to_str() ?? "")
+        std.Log.info("request", [.Str("method", method), .Str("path", path), .Uint("http_status", answer.status.to_u64())])
+        answer
+    }
+}
+
+fn guarded(mut req: http.Request) -> http.Response needs { http.App, Auth } {
+    if req.header("Origin") is .Some(_) { return http.problem(403u16, "web pages may not use the API") }
+    if req.path() == b"/healthz" { return http.Response.text(200, "ok") }
+    let caller: Option<str> = try Auth.user(req.header("Authorization"))
+    if caller is .None { return http.problem(401u16, "authentication required").with_header("WWW-Authenticate", "Bearer") }
+    http.App.handle(mut req)
+}
+
+@derive(sql.Row, std.Json)
+struct Note { id: i64, text: str }
+
+@derive(std.Json)
+struct Note.Input { text: str }
+
+@derive(http.Api)
+service Api {
+    @http.post(path: "/notes", status: 201)
+    @http.headers(auth: "Authorization")
+    @http.body(input)
+    fn create_note(auth: Option<str>, input: Note.Input) -> Note fails { Denied, Invalid, Database }
+
+    @http.get(path: "/notes/{id}")
+    @http.headers(auth: "Authorization")
+    fn get_note(auth: Option<str>, id: i64) -> Note fails { Denied, std.NotFound, Database }
+}
+
+layer Api.Live: Api needs { Auth, sql.Db, std.Log } {
+    fn create_note(auth: Option<str>, input: Note.Input) -> Note fails { Denied, Invalid, Database } {
+        let owner = Auth.user(auth)?
+        let text = input.text.trim()
+        let length: u64 = 0
+        for _ in text.chars() { length += 1 }
+        if length == 0 || length > 200 || text.contains("\0") { fail Invalid.Text }
+        stored(try sql"INSERT INTO notes(owner, text) VALUES($owner, $text) RETURNING id, text".returning_one<Note>())?
+    }
+
+    fn get_note(auth: Option<str>, id: i64) -> Note fails { Denied, std.NotFound, Database } {
+        let owner = Auth.user(auth)?
+        stored(try sql"SELECT id, text FROM notes WHERE id = $id AND owner = $owner".query_opt<Note>())? ?? fail std.NotFound {}
+    }
+}
+
+fn users(tokens: std.Redacted<str>) -> Vec<(str, std.Redacted<str>)> {
+    let configured = tokens.expose().to_owned()
+    let users: Vec<(str, std.Redacted<str>)> = []
+    for entry in configured.split(",") {
+        let pair = entry.split_once("=") ?? continue
+        users.push((pair.before.clone(), std.Redacted.new(pair.after)))
+    }
+    users
+}
+
+/// Each thread runs this until `stop`, and all of them share the pool.
+fn serve(port: u16, stop: std.sync.Atomic<bool>) needs { http.App, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError, http.RouteConflict } {
+    let listener = http.listen_reuseport(port)?
+    defer { std.sys.Net.close(move listener) ?? () }
+    http.serve_on(listener, http.ServeOptions { tick_ms: .Some(100) }, |_now: u64| -> http.TickAction {
+        if stop.load(.Acquire) { .Stop } else { .Continue }
+    })?
+}
+
+pub fn main() fails { config.Error, std.sys.IoError, sql.Error } {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, log.Stderr(.{}), crypto.awslc.Sys, crypto.awslc.Live, tls.awslc.Sys, tls.awslc.Live } {
+        let settings = config.Loader.new().with_env_keys(["PORT", "THREADS", "API_TOKENS", "DATABASE_URL"]).decode<Settings>()?
+        let pool = sql.pg.Pool.open_url(settings.database.expose())?
+        defer pool.close()
+        let signals = std.sys.Signals.open([.Int, .Term])?
+        defer signals.close() ?? ()
+        let stop = std.sync.Atomic.new<bool>(false)
+        provide { Auth.Tokens(users(settings.tokens)) } {
+            scope {
+                let jobs: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new()
+                for _ in 0..settings.threads {
+                    jobs.push(fork {
+                        provide { sql.pg.Pooled(pool), Api.Live, Api.Http.App, Guard } {
+                            let served: Option<()> = try serve(settings.port, stop)
+                            if served is .None { std.Log.error("cannot serve", []) }
+                        }
+                        stop.store(true, .Release)
+                    })
+                }
+                while !stop.load(.Acquire) && (try std.sys.Signals.try_recv(signals)) is .Ok(.None) { std.tasks.sleep(std.time.millis(50)) ?? () }
+                stop.store(true, .Release)
+                for job in move jobs { job.join_ok() }
+            }
+        }
+    }
+}

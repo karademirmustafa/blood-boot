@@ -1,0 +1,10 @@
+{
+  "name": "notes",
+  "private": true,
+  "type": "module",
+  "main": "server.js",
+  "dependencies": {
+    "fastify": "5.12.10",
+    "pg": "8.23.1"
+  }
+}
