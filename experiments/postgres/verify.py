@@ -131,23 +131,25 @@ def break_migrations(server):
     undo = "DROP TABLE accounts; DELETE FROM schema_migrations"
     query(undo)
     # The migration can read this table but waits before it records itself.
-    lock = subprocess.Popen(["psql", os.environ["DATABASE_URL"], "-q", "-c",
-                             "BEGIN; LOCK TABLE schema_migrations IN SHARE MODE; SELECT pg_sleep(3)"], stdout=subprocess.DEVNULL)
+    lock = subprocess.Popen(["psql", os.environ["DATABASE_URL"], "-q"], stdin=subprocess.PIPE, text=True)
+    lock.stdin.write("BEGIN; LOCK TABLE schema_migrations IN SHARE MODE;\n")
+    lock.stdin.flush()
     wait_for("SELECT count(*) FROM pg_locks WHERE relation = 'schema_migrations'::regclass AND mode = 'ShareLock'", "1")
     migration = subprocess.Popen([server, "migrate"])
     waiting = "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE 'INSERT INTO schema_migrations%'"
     wait_for(waiting, "1")
     migration.kill()
     migration.wait()
-    wait_for(waiting, "0")  # The query ends after the lock does, and PostgreSQL then notices the lost connection.
-    lock.wait()
+    lock.communicate("ROLLBACK;\n", timeout=10)
+    wait_for(waiting, "0")
     expect("schema after a killed migration", query(schema), "f|0")
     subprocess.run([server, "migrate"], check=True, timeout=30)
 
     for _ in range(5):
         query(undo)
         rivals = [subprocess.Popen([server, "migrate"], stderr=subprocess.DEVNULL) for _ in range(3)]
-        assert 0 in [rival.wait(timeout=30) for rival in rivals], "every migration failed"
+        codes = {rival.wait(timeout=30) for rival in rivals}
+        assert 0 in codes and codes <= {0, 1}, f"exit codes {codes}"
         expect("schema after three migrations at once", query(schema), "t|1")
         subprocess.run([server, "migrate"], check=True, timeout=30)
 
