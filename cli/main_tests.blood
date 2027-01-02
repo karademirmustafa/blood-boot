@@ -295,3 +295,74 @@ test "extend changes a resource that was edited by hand, or nothing" {
         assert std.sys.Fs.read_text("app/api.blood")?.contains("Tasks.migration(3),")
     }
 }
+
+const LOCK: str = r#"Lock {
+  deps: [
+    LockedDep {
+      name: "boot.web"
+      url: "https://github.com/karademirmustafa/blood-boot.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.1.0"
+      commit: "aaaa"
+      path: "packages/web"
+      deps: ["html", "http"]
+    }
+    LockedDep {
+      name: "html"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      commit: "bbbb"
+      path: "pkg/html"
+    }
+    LockedDep {
+      name: "other"
+      url: "https://github.com/Some/page.github.io.git"
+      version: "0.1.0"
+      ref: "refs/heads/main"
+      commit: "cccc"
+    }
+    LockedDep {
+      name: "private"
+      url: "https://git.example.com/private.git"
+      version: "0.1.0"
+      commit: "dddd"
+    }
+    LockedDep {
+      name: "tls.awslc"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.30"
+      commit: "bbbb"
+      path: "pkg/tls/awslc"
+      deps: ["tls"]
+    }
+  ]
+}"#
+
+test "bom lists every package, also linked C code" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.SystemProcess } {
+        assert boot("bom")?.contains("blood pkg lock")
+        write_project(true)?
+        std.sys.write_text("workspace.blood", "Workspace {\n    toolchain: \"0.0.30\"\n}")?
+        std.sys.write_text("package.lock", LOCK)?
+        assert boot("bom")? == ""
+        let list = bom(std.sys.Fs.read_text("app/package.blood")?, std.sys.Fs.read_text("workspace.blood")?, LOCK)?
+        let found = [(part.name.clone(), part.version.clone() ?? "", part.purl.clone() ?? "") for part in list.components]
+        assert found == [
+            ("blood", "0.0.30", "pkg:github/anomalyco/blood@v0.0.30"),
+            ("boot.web", "v0.1.0", "pkg:github/karademirmustafa/blood-boot@v0.1.0#packages/web"),
+            ("html", "v0.0.30", "pkg:github/anomalyco/blood@v0.0.30#pkg/html"),
+            ("other", "cccc", "pkg:github/some/page.github.io@cccc"),
+            ("private", "dddd", ""),
+            ("tls.awslc", "v0.0.30", "pkg:github/anomalyco/blood@v0.0.30#pkg/tls/awslc"),
+            ("aws-lc", "5.19.0", "pkg:github/aws/aws-lc@v5.19.0"),
+        ]
+        // Nobody knows the license of `other` and `private`.
+        assert [part.licenses.is_empty() for part in list.components] == [false, false, false, true, true, false, true]
+        assert list.dependencies[0].dependsOn == ["blood", "boot.web", "tls.awslc"]
+        edit("workspace.blood", "0.0.30", "0.0.31")?
+        assert boot("bom")?.contains("only for Blood 0.0.30")
+        edit("package.lock", "commit: \"cccc\"", "")?
+        assert boot("bom")?.contains("would not be complete")
+    }
+}

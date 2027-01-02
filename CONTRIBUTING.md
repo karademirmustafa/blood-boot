@@ -69,6 +69,7 @@ Then run the test that uses what you changed the way a user does:
 |---|---|
 | `packages/`, `cli/` or `skills/` | `(cd tools/trials && PATH=$PWD/../../.blood-toolchain:$PATH blood run -- sqlite)` |
 | The guide, the template or `boot` | `(cd tools/trials && PATH=$PWD/../../.blood-toolchain:$PATH blood run -- guide)` (needs port 8080) |
+| Anything that a project of the last release uses, or the steps in `CHANGELOG.md` | The same with `upgrade`, and `upgrade-postgres` with an empty database in `DATABASE_URL` and `TEST_DATABASE_URL` |
 | An experiment | The command in its README |
 
 CI runs these and the PostgreSQL tests, so you do not need a database for a small change. It does not run the measurements in `experiments/build-latency` and `experiments/change-impact` or the comparisons with Moskito and with other languages.

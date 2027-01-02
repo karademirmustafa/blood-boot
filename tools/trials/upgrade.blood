@@ -1,0 +1,66 @@
+/// Starts a project with the last released `boot` and moves it to the modules of this checkout by the steps in CHANGELOG.md.
+/// A project can pass `check` and `test` afterwards and still not start, so this sends requests. `upgrade-postgres` needs an
+/// empty database in DATABASE_URL and TEST_DATABASE_URL, which may be the same one. Both download the release from GitHub.
+namespace boot.trials
+
+const STEPS: str = "### Move a project from "
+
+const RULES: str = "Dep { name: \"rules\""
+
+fn try_upgrade(folder: str, postgres: bool) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { Refused, std.sys.IoError, std.Malformed } {
+    let log = std.sys.Fs.read_text("$ROOT/CHANGELOG.md")?
+    expect("CHANGELOG.md has the steps from the last release", log.contains(STEPS))?
+    let steps = log.splitn(STEPS, 2)[1].split("\n## ")[0].clone()
+    let old = steps.split("\n")[0].trim().clone()
+    let (project, tool, source) = ("$folder/project", "$folder/boot", "file://$folder/source")
+    publish("$folder/source")?
+    blood("$ROOT/cli", "build -o $tool")?
+    std.sys.Fs.create_dir("$folder/old")?
+    download("$folder/old", old)?
+    let args: Vec<str> = ["new", project.clone()]
+    if postgres { args.push("--postgres") }
+    let _ = must(folder, "$folder/old/boot", args)?
+    let _ = must(project, "$folder/old/boot", ["add", "Task", "tasks", "title:text", "minutes:int"])?
+
+    let manifest = "$project/app/package.blood"
+    let text = std.sys.Fs.read_text(manifest)?
+    let moved = text.replace("url: \"$URL\", tag: \"v$old\"", "url: \"$source\", branch: \"main\"")
+    expect("the modules of $old were in the manifest, and none is left", moved != text && !moved.contains(URL))?
+    std.sys.write_text(manifest, moved)?
+    blood(project, "pkg update")?
+    // Some releases only need a new tag.
+    let script = steps.split("```sh\n").get(1) ?? ""
+    if postgres && script != "" { let _ = must(project, "sh", ["-ec", script.split("```")[0].clone()])? }
+    try_moved(project, "POST /tasks", "{\"title\":\"milk\",\"minutes\":3}")?
+
+    // The new `boot` works in the old project, for one from before `rules` once it has the line that `boot` asks for.
+    let item: Vec<str> = ["add", "Item", "items", "name:text:max=20"]
+    if !std.sys.Fs.read_text(manifest)?.contains(RULES) {
+        let asked = output(project, tool, item)?
+        let parts = asked.stderr.splitn(RULES, 2)
+        expect("`boot add` asks for the package `rules`, not ${asked.stderr}", code_of(asked) == 2 && parts.len() == 2)?
+        change(manifest, "    deps: [\n", "    deps: [\n        $RULES${parts[1].trim()}\n")?
+        blood(project, "pkg update")?
+    }
+    let _ = must(project, tool, item)?
+    try_moved(project, "POST /items", "{\"name\":\"milk\"}")?
+}
+
+/// As the install steps of a release do it.
+fn download(folder: str, version: str) needs { std.sys.Env, std.sys.Process, std.sys.Stdio } fails { Refused } {
+    let script = r#"
+file="boot-$(uname -s)-$(uname -m).tar.gz"
+from="https://github.com/karademirmustafa/blood-boot/releases/download/v$0"
+curl -fsSL --retry 3 --remote-name-all "$from/$file" "$from/SHA256SUMS"
+grep "$file" SHA256SUMS | if command -v sha256sum > /dev/null; then sha256sum -c -; else shasum -a 256 -c -; fi
+tar -xzf "$file" boot"#
+    let _ = must(folder, "sh", ["-ec", script, version.clone()])?
+}
+
+fn try_moved(project: str, line: str, body: str) needs { std.sys.Clock, std.sys.Env, std.sys.Net, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { Refused, std.sys.IoError } {
+    for words in ["check", "test", "build --dev app.main -o server"] { blood(project, words)? }
+    let _ = must(project, "$project/server", ["migrate"])?
+    let server = serve(project, [], .Inherit)?
+    defer { server.stop() }
+    server.answers(201, line, ADA, body)?
+}

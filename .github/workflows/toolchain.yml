@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - .github/workflows/toolchain.yml
+      - CHANGELOG.md
       - cli/**
       - experiments/**
       - docs/guide/**
@@ -122,6 +123,7 @@ jobs:
       - run: PATH="$PWD/.blood-toolchain:$PATH" && cd tools/trials && blood run -- layers
       - run: PATH="$PWD/.blood-toolchain:$PATH" && cd tools/trials && blood run -- sqlite
       - run: PATH="$PWD/.blood-toolchain:$PATH" && cd tools/trials && blood run -- guide
+      - run: PATH="$PWD/.blood-toolchain:$PATH" && cd tools/trials && blood run -- upgrade
   container:
     needs: changes
     if: needs.changes.outputs.product == 'true'
@@ -178,7 +180,7 @@ jobs:
       matrix:
         os: [ubuntu-24.04, ubuntu-24.04-arm]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    timeout-minutes: 15
     services:
       postgres:
         image: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
@@ -223,6 +225,11 @@ jobs:
           SERVER: postgres://boot:local-test@127.0.0.1:5432
           DATABASE_URL: postgres://boot:local-test@127.0.0.1:5432/skill?sslmode=disable
           TEST_DATABASE_URL: postgres://boot:local-test@127.0.0.1:5432/skill?sslmode=disable
+      - run: psql "$SERVER/demo" -c 'CREATE DATABASE upgrade' && PATH="$PWD/.blood-toolchain:$PATH" && cd tools/trials && blood run -- upgrade-postgres
+        env:
+          SERVER: postgres://boot:local-test@127.0.0.1:5432
+          DATABASE_URL: postgres://boot:local-test@127.0.0.1:5432/upgrade?sslmode=disable
+          TEST_DATABASE_URL: postgres://boot:local-test@127.0.0.1:5432/upgrade?sslmode=disable
   # Apart from Linux, because these runners can take long to start. Main does not repeat them.
   verify-macos:
     needs: changes

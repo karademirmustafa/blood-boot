@@ -2,7 +2,7 @@
 
 Reviewed on 2027-01-02. The goal is to offer what comparable frameworks offer, each part as a package that an app adds when it needs it.
 
-**Result** · The base of a JSON API with PostgreSQL exists: routes, validation, login, migrations, metrics, scheduled work and releases under load. What is missing is split in two. The **core** is what most services need in production. We build and [measure](../experiments/spring-boot/README.md) it first. The **extras** follow as separate packages. Each row names its task in our [catalog](../tools/backlog.json), which lists the core first, then BB-115, then the extras.
+**Result** · The base of a JSON API with PostgreSQL exists: routes, validation, login, migrations, metrics, scheduled work and releases under load. What is missing is split in two. The **core** is what most services need in production. We build and [measure](../experiments/spring-boot/README.md) it first. The **extras** follow as separate packages. Each row names its task in our [catalog](../tools/backlog.json), which lists the core first, then BB-115, then the extras. [Use in a company](COMPANIES.md) asks the same project other questions.
 
 **Sources** · Spring Boot 4.2.1 ([starters](https://docs.spring.io/spring-boot/reference/using/build-systems.html), [actuator endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html)), the contents of the documentation of [Quarkus](https://quarkus.io/guides/), [Micronaut 5.1](https://docs.micronaut.io/5.1.x/core/), [Laravel 13](https://laravel.com/docs/13.x/documentation) and [Django 6.1](https://docs.djangoproject.com/en/6.1/), the [middleware](https://learn.microsoft.com/en-us/aspnet/core/fundamentals/middleware/?view=aspnetcore-11.0) of ASP.NET Core 11, and how NestJS compares itself with [ASP.NET Core](https://docs.nestjs.com/migrating/aspnet-core) and [Laravel](https://docs.nestjs.com/migrating/laravel). "Found in" gives examples, not every framework that has the feature. [Blood Boot and Moskito](MOSKITO.md) and [existing Blood backends](ALTERNATIVES.md) cover Moskito and Plasma. [Youngblood](https://github.com/withyoungblood/youngblood) and [Bloodline](https://github.com/anything-that-has-blood/bloodline) are not reviewed yet. The list is a selection, and corrections are welcome.
 
@@ -80,7 +80,7 @@ Reviewed on 2027-01-02. The goal is to offer what comparable frameworks offer, e
 | Text search | Laravel Scout, Django on PostgreSQL | Nothing for PostgreSQL | BB-118 |
 | Large imports in steps | `batch-jdbc` | `csv` | BB-087 |
 | Encrypted columns | Laravel | `crypto` | BB-119 |
-| Tenants, audit, locks across instances | Micronaut, `auditevents` endpoint, NestJS | Nothing | BB-120 to BB-122 |
+| Audit and tenants, the first two after BB-115, and locks across instances | Micronaut, `auditevents` endpoint, NestJS | Nothing | BB-121, BB-120, BB-122 |
 | Places on a map | GeoDjango | Nothing | BB-148 |
 | **Protocols** |  |  |  |
 | Server-sent events, WebSockets | `webmvc`, `websocket`, SignalR | `http` | BB-063, BB-068 |

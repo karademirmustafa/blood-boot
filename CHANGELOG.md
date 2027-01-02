@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `boot bom` lists the packages of a project as CycloneDX.
+
 ### Move a project from 0.1.0-alpha.1
 
 Commit your project first. Then:
