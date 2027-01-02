@@ -82,7 +82,7 @@ layer NeedsClient: http.App needs { http.App } fails { http.RouteConflict } {
         let _ = boot.auth.user_with_role(auth, "keeper")?
 ```
 
-Here `API_ROLES=bob=keeper` gives the role. With an identity provider, it can come from the token.
+Here `API_ROLES=bob=keeper` gives the role. With an identity provider, it can come from the token. For a table that everyone reads and only one role changes, the [generator](../../skills/blood-boot/SKILL.md#add-a-resource) writes the whole resource.
 
 ## Errors
 

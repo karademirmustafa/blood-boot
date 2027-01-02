@@ -2,8 +2,9 @@
 // blood run add_resource.blood -- Task tasks title:text done:bool minutes:int
 // A field with the name of a table links to it: Step steps task:tasks title:text
 // The list can filter and sort by fields marked for it: Task tasks title:text:sort done:bool:filter
+// A table that all users read and only one role changes: Category categories name:text --writers admin
 
-const USAGE: str = "usage: blood run add_resource.blood -- Task tasks title:text done:bool minutes:int"
+const USAGE: str = "usage: blood run add_resource.blood -- Task tasks title:text done:bool minutes:int. With `--writers admin` at the end, all users share the table"
 
 /// Names that the list uses itself.
 const IN_LIST: str = "after auth last mine rows value"
@@ -14,7 +15,7 @@ const RESERVED: str = "add all alter analyse analyze and any array as asc assert
 /// Types and traits that a type of the same name would hide.
 const BUILT_IN: str = "Clone Copy Default Drop Eq Err Fn Hash Map None Ok Option Ord Result Self Set Show Some String Substring Vec"
 
-const SOURCE: str = r#"/// @Service@ that belong to the caller.
+const SOURCE: str = r#"/// @Service@ @whose@.
 namespace app
 
 @derive(@copy@sql.Row, std.Json)
@@ -33,7 +34,7 @@ service @Service@ {
     @http.post(path: "/", status: 201)
     @http.headers(auth: "Authorization")
     @http.body(input)
-    fn create(auth: Option<str>, input: @Type@.Input) -> @Type@ fails { boot.auth.Denied, @missing@http.Answered, boot.data.Database }
+    fn create(auth: Option<str>, input: @Type@.Input) -> @Type@ fails { boot.auth.Denied, @forbidden@@missing@http.Answered, boot.data.Database }
 
     @http.get(path: "/{id}")
     @http.headers(auth: "Authorization")
@@ -42,36 +43,36 @@ service @Service@ {
     @http.put(path: "/{id}")
     @http.headers(auth: "Authorization")
     @http.body(input)
-    fn update(auth: Option<str>, id: i64, input: @Type@.Input) -> @Type@ fails { boot.auth.Denied, std.NotFound, http.Answered, boot.data.Database }
+    fn update(auth: Option<str>, id: i64, input: @Type@.Input) -> @Type@ fails { boot.auth.Denied, @forbidden@std.NotFound, http.Answered, boot.data.Database }
 
     @http.delete(path: "/{id}", status: 204)
     @http.headers(auth: "Authorization")
-    fn delete(auth: Option<str>, id: i64) fails { boot.auth.Denied, std.NotFound, boot.data.Database }
+    fn delete(auth: Option<str>, id: i64) fails { boot.auth.Denied, @forbidden@std.NotFound, boot.data.Database }
 }
 
 layer @Service@.Live: @Service@ needs { boot.auth.Auth, sql.Db, std.Log } {
     /// At most 100 rows. Pass the last id as `after` to get the next ones.@list_note@
     fn list(auth: Option<str>, @filter_param@after: Option<i64>) -> Vec<@Type@> fails { boot.auth.Denied, @list_fails@boot.data.Database } {
-        let owner = boot.auth.user(auth)?
+        @reader@
 @list@    }
 
-    fn create(auth: Option<str>, input: @Type@.Input) -> @Type@ fails { boot.auth.Denied, @missing@http.Answered, boot.data.Database } {
-        let owner = boot.auth.user(auth)?
+    fn create(auth: Option<str>, input: @Type@.Input) -> @Type@ fails { boot.auth.Denied, @forbidden@@missing@http.Answered, boot.data.Database } {
+        @writer@
 @clean@        @create@
     }
 
     fn get(auth: Option<str>, id: i64) -> @Type@ fails { boot.auth.Denied, std.NotFound, boot.data.Database } {
-        let owner = boot.auth.user(auth)?
+        @reader@
         boot.data.found(try sql"SELECT id, @columns@ FROM @table@ WHERE id = $id AND owner = $owner".query_opt<@Type@>())?
     }
 
-    fn update(auth: Option<str>, id: i64, input: @Type@.Input) -> @Type@ fails { boot.auth.Denied, std.NotFound, http.Answered, boot.data.Database } {
-        let owner = boot.auth.user(auth)?
+    fn update(auth: Option<str>, id: i64, input: @Type@.Input) -> @Type@ fails { boot.auth.Denied, @forbidden@std.NotFound, http.Answered, boot.data.Database } {
+        @writer@
 @clean@        boot.data.found(try sql"UPDATE @table@ SET @changes@ WHERE id = $id AND owner = $owner@linked@ RETURNING id, @columns@".returning_opt<@Type@>())?
     }
 
-    fn delete(auth: Option<str>, id: i64) fails { boot.auth.Denied, std.NotFound, boot.data.Database } {
-        let owner = boot.auth.user(auth)?
+    fn delete(auth: Option<str>, id: i64) fails { boot.auth.Denied, @forbidden@std.NotFound, boot.data.Database } {
+        @writer@
         if boot.data.stored(try sql"DELETE FROM @table@ WHERE id = $id AND owner = $owner".exec())? == 0 { fail std.NotFound {} }
     }
 }
@@ -87,9 +88,9 @@ fn @Service@.migration(version: i64) -> sql.Migration {
 
 const TESTS: str = r##"namespace app
 
-test "only the owner can work with @table@" {
+test "@title@" {
     provide { @host@ } {
-@pool@        provide { @database@, std.Log.Null, boot.auth.Tokens(std.Redacted.new("ada=ada-token,bob=bob-token")), @layers@Api.Live, Api.Http.App, boot.auth.Guard, boot.web.Health } {
+@pool@        provide { @database@, std.Log.Null, boot.auth.Tokens(std.Redacted.new("ada=ada-token,bob=bob-token"))@roles@, @layers@Api.Live, Api.Http.App, boot.auth.Guard, boot.web.Health } {
 @parents@            let ada = "Authorization: Bearer ada-token\r\nContent-Type: application/json\r\n"
             let bob = "Authorization: Bearer bob-token\r\nContent-Type: application/json\r\n"
             let input = r#"{@input@}"#
@@ -101,10 +102,10 @@ test "only the owner can work with @table@" {
             assert http.call(.Get, "/@table@?after=1", ada).body.as_bytes().to_str()? == "[]"
             assert http.call(.Get, "/@table@/1", ada).body.as_bytes().to_str()? == row
             assert http.call(.Put, "/@table@/1", ada, input).body.as_bytes().to_str()? == row
-            assert http.call(.Get, "/@table@", bob).body.as_bytes().to_str()? == "[]"
-            assert http.call(.Get, "/@table@/1", bob).status == 404
-            assert http.call(.Put, "/@table@/1", bob, input).status == 404
-            assert http.call(.Delete, "/@table@/1", bob).status == 404
+            assert http.call(.Get, "/@table@", bob).body.as_bytes().to_str()? == "@seen@"
+            assert http.call(.Get, "/@table@/1", bob).status == @read@
+            assert http.call(.Put, "/@table@/1", bob, input).status == @refused@
+            assert http.call(.Delete, "/@table@/1", bob).status == @refused@
 @choice_tests@@link_tests@@blank_test@            assert http.call(.Post, "/@table@", ada, "{}").status == 422
             assert http.call(.Get, "/@table@").status == 401
             assert http.call(.Delete, "/@table@/1", ada).status == 204
@@ -116,8 +117,8 @@ test "only the owner can work with @table@" {
 
 struct Refused { reason: str }
 
-/// `table` is where a link points, and empty for the other kinds.
-struct Field { name: str, kind: Kind, table: str, filter: bool, sort: bool }
+/// `table` is where a link points, and empty for the other kinds. `shared` says that its rows have no owner.
+struct Field { name: str, kind: Kind, table: str, filter: bool, sort: bool, shared: bool }
 
 @derive(Copy, Eq)
 enum Kind { Text, Int, Bool, Link }
@@ -171,9 +172,26 @@ const CREATE_LINKED: str = r#"boot.data.found(try sql"INSERT INTO @table@(owner,
 
 const LINK_TESTS: str = r##"            assert http.call(.Get, "/@table@?@link@=1", ada).body.as_bytes().to_str()? == "[$row]"
             assert http.call(.Get, "/@table@?@link@=2", ada).body.as_bytes().to_str()? == "[]"
-            assert http.call(.Post, "/@table@", bob, input).status == 404
+            assert http.call(.Post, "/@table@", bob, input).status == @linked_by_bob@
             assert http.call(.Put, "/@table@/1", ada, r#"{@wrong@}"#).status == 404
 "##
+
+/// The script recognizes a table that all users share by this text in its first line.
+const ALL_READ: str = "that everyone who is signed in reads"
+
+/// What a table without an owner has instead. The order matters: the longer texts come first.
+const SHARED: [(str, str); 10] = [
+    ("; CREATE INDEX @table@_owner ON @table@(owner, id)", ""),
+    (" AND owner = $$owner", ""),
+    (" WHERE owner = $$owner AND ", " WHERE "),
+    ("(owner, ", "("),
+    ("VALUES($$owner, ", "VALUES("),
+    ("SELECT $$owner, ", "SELECT "),
+    (", owner TEXT NOT NULL", ""),
+    ("{ id: i64, owner: str, ", "{ id: i64, "),
+    ("        let mine = boot.query.eq(table.owner, owner)\n", ""),
+    (" mine, sort", " sql\"1 = 1\", sort"),
+]
 
 fn parse_field(arg: str) -> Field fails { Refused } {
     let parts = arg.split(":")
@@ -185,8 +203,8 @@ fn parse_field(arg: str) -> Field fails { Refused } {
         match parts[i] { "filter" => { filter = true }, "sort" => { sort = true }, _ => fail Refused { reason: "`${parts[i]}` in `$arg` must be filter or sort" } }
     }
     if filter && IN_LIST.split(" ").any(|word| word == name) { fail Refused { reason: "The list uses `$name` itself. Choose another name, or leave out filter" } }
-    if kind != .Link { return Field { name, kind, table: "", filter, sort } }
-    Field { name: if name.ends_with("_id") { name } else { "${name}_id" }, kind, table: snake(parts[1])?, filter, sort }
+    if kind != .Link { return Field { name, kind, table: "", filter, sort, shared: false } }
+    Field { name: if name.ends_with("_id") { name } else { "${name}_id" }, kind, table: snake(parts[1])?, filter, sort, shared: false }
 }
 
 fn snake(name: str) -> str fails { Refused } {
@@ -286,19 +304,25 @@ fn definition(files: Vec<File>, table: str) -> Option<str> {
     .None
 }
 
+fn has_owner(columns: str) -> bool { columns.split(", ").any(|column| column.trim().starts_with("owner ")) }
+
+/// Whether this script made `table` for all users: no owner, and a role to change it.
+fn is_shared(files: Vec<File>, table: str) -> bool {
+    let columns = definition(files, table) ?? ""
+    !has_owner(columns) && files.any(|f| f.path == "app/$table.blood" && f.text.contains(ALL_READ) && f.text.contains("boot.auth.user_with_role("))
+}
+
 /// Statements that give a test a row of ada with id 1 and one of bob with id 2 in `table`, and the rows they link to.
 fn rows(files: Vec<File>, table: str, mut done: Vec<str>) -> str fails { Refused } {
     if done.contains(table) { return "" }
     done.push(table.clone())
     let columns = definition(files, table) ?? fail Refused { reason: "`$table` is not a type or a table. Use text, int, bool or a table in app/" }
     let text = ""
-    let names = "owner"
-    let ada = "'ada'"
-    let bob = "'bob'"
-    let owned = false
+    let owned = !is_shared(files, table)
+    if owned && !has_owner(columns) { fail Refused { reason: "`$table` has no `owner` column, so a link could reach rows of another user. If all users share it, app/$table.blood must say `$ALL_READ` and check the role" } }
+    let (names, ada, bob) = if owned { ("owner, ", "'ada', ", "'bob', ") } else { ("", "", "") }
     for column in columns.split(", ") {
         let words = column.trim().split(" ")
-        if words[0] == "owner" { owned = true }
         if words[0] == "owner" || words[0] == "id" || !column.contains("NOT NULL") || column.contains("DEFAULT") { continue }
         let (first, second) = match words[1] {
             "TEXT" => ("'x'", "'y'"),
@@ -311,12 +335,12 @@ fn rows(files: Vec<File>, table: str, mut done: Vec<str>) -> str fails { Refused
             second = "2"
             text.push(rows(files, column.split("REFERENCES ")[1].split("(")[0].trim().clone(), mut done)?)
         }
-        names.push(", ${words[0]}")
-        ada.push(", $first")
-        bob.push(", $second")
+        names.push("${words[0]}, ")
+        ada.push("$first, ")
+        bob.push("$second, ")
     }
-    if !owned { fail Refused { reason: "`$table` has no `owner` column, so a link could reach rows of another user" } }
-    text.push("            let _ = sql\"INSERT INTO $table($names) VALUES($ada), ($bob)\".exec()?\n")
+    if names == "" { fail Refused { reason: "The test cannot make rows of `$table`" } }
+    text.push("            let _ = sql\"INSERT INTO $table(${names[0..names.len() - 2]}) VALUES(${ada[0..ada.len() - 2]}), (${bob[0..bob.len() - 2]})\".exec()?\n")
     text
 }
 
@@ -333,7 +357,7 @@ fn filter_test(table: str, f: Field) -> str {
     "            assert http.call(.Get, \"/$table?${f.name}=$same\", ada).body.as_bytes().to_str()? == \"[$$row]\"\n            assert http.call(.Get, \"/$table?${f.name}=$other\", ada).body.as_bytes().to_str()? == \"[]\"\n"
 }
 
-fn exists(f: Field) -> str { "EXISTS(SELECT 1 FROM ${f.table} WHERE id = ${value(f)} AND owner = $$owner)" }
+fn exists(f: Field) -> str { "EXISTS(SELECT 1 FROM ${f.table} WHERE id = ${value(f)}${if f.shared { "" } else { " AND owner = $$owner" }})" }
 
 fn type_of(f: Field) -> str { match f.kind { .Text => "str", .Bool => "bool", _ => "i64" } }
 
@@ -362,7 +386,15 @@ fn sample(f: Field, text: str, link: str) -> str {
     "\"${f.name}\":$value"
 }
 
-fn add(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { Refused, std.sys.IoError, std.Malformed } {
+fn add(given: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { Refused, std.sys.IoError, std.Malformed } {
+    let flag = given.len() >= 2 && given[given.len() - 2] == "--writers"
+    let role = if flag { given[given.len() - 1].clone() } else { "" }
+    let args = [given[i].clone() for i in 0..given.len() - if flag { 2 } else { 0 }]
+    for i in 0..role.len() {
+        let b = std.text.ascii_lower(role.byte(i))
+        if !(std.text.is_ascii_lower(b) || b == '_' || b == '-' || (b >= '0' && b <= '9')) { fail Refused { reason: "`$role` must be a role of letters, digits, - and _" } }
+    }
+    if flag && role == "" { fail Refused { reason: USAGE } }
     if args.len() < 3 { fail Refused { reason: USAGE } }
     let kind = args[0]
     let valid = kind.len() > 0 && std.text.is_ascii_upper(kind.byte(0))
@@ -396,10 +428,15 @@ fn add(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { Refused, std.
     }
     // The API was part of main.blood in the first templates.
     let home = if files.any(|f| f.path == "app/api.blood" && f.text.contains("service Api {")) { "app/api.blood" } else { "app/main.blood" }
+    if flag && !files.any(|f| f.path == "app/main.blood" && (f.text.contains("boot.auth.Roles(") || f.text.contains("boot.auth.Provider("))) { fail Refused { reason: "app/main.blood gives nobody a role, so nobody could change `$table`. Add boot.auth.Roles first, as SKILL.md says" } }
+    for i in 0..fields.len() { fields[i].shared = fields[i].kind == .Link && is_shared(files, fields[i].table) }
     let links = [f.clone() for f in fields if f.kind == .Link]
     let parents = ""
     let done: Vec<str> = []
-    for f in links { parents.push(rows(files, f.table, mut done)?) }
+    for f in links {
+        parents.push(rows(files, f.table, mut done)?)
+        if flag && !f.shared { fail Refused { reason: "All users share `$table`, so it cannot link to `${f.table}`, whose rows belong to one user" } }
+    }
 
     let edits: Vec<(str, str)> = []
     let provided = false
@@ -454,6 +491,16 @@ fn add(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { Refused, std.
         ("host", if postgres { "std.sys.Host, std.tasks.PoolTasks, crypto.awslc.Sys, crypto.awslc.Live, tls.awslc.Sys, tls.awslc.Live" } else { "std.sys.Host" }),
         ("pool", if postgres { "        let pool = test_database(\"$table\")?\n        defer pool.close()\n" } else { "" }),
         ("database", if postgres { "sql.pg.Pooled(pool)" } else { "sql.sqlite.MemoryWith(.{ migrations: migrations() })" }),
+        ("whose", if flag { "$ALL_READ, and the role `$role` changes" } else { "that belong to the caller" }),
+        ("reader", if flag { "let _ = boot.auth.user(auth)?" } else { "let owner = boot.auth.user(auth)?" }),
+        ("writer", if flag { "let _ = boot.auth.user_with_role(auth, \"$role\")?" } else { "let owner = boot.auth.user(auth)?" }),
+        ("forbidden", if flag { "boot.auth.Forbidden, " } else { "" }),
+        ("title", if flag { "everyone reads $table and only $role changes them" } else { "only the owner can work with $table" }),
+        ("roles", if flag { ", boot.auth.Roles([(\"ada\", \"$role\")])" } else { "" }),
+        ("seen", if flag { "[$$row]" } else { "[]" }),
+        ("read", if flag { "200" } else { "404" }),
+        ("refused", if flag { "403" } else { "404" }),
+        ("linked_by_bob", if flag { "403" } else if links.any(|f| !f.shared) { "404" } else { "201" }),
         ("Type", kind.clone()),
         ("Service", service.clone()),
         ("table", table.clone()),
@@ -467,11 +514,13 @@ fn add(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { Refused, std.
         ("input", list(fields, ",", |f| sample(f, " x ", "1"))),
         ("output", list(fields, ",", |f| sample(f, "x", "1"))),
         ("blank_test", blank_test(table, fields)),
-        ("wrong", list(fields, ",", |f| sample(f, "x", "2"))),
+        ("wrong", list(fields, ",", |f| sample(f, "x", if f.shared { "3" } else { "2" }))),
         ("layers", others),
     ]
+    let source = fill(SOURCE, values)
+    if flag { for (own, all) in SHARED { source = source.replace(own.replace("@table@", table), all) } }
     // The new files come first, so that a write that fails does not leave main.blood pointing at nothing.
-    let written: Vec<(str, str)> = [("app/$table.blood", fill(SOURCE, values)), ("app/${table}_tests.blood", fill(TESTS, values))]
+    let written: Vec<(str, str)> = [("app/$table.blood", source), ("app/${table}_tests.blood", fill(TESTS, values))]
     for edit in edits { written.push(edit.clone()) }
     for (path, text) in written {
         std.sys.Fs.write_atomic(path, std.bytes.of_str(text).view_of())?
