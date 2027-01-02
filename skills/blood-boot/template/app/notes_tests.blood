@@ -1,0 +1,29 @@
+namespace app
+
+test "only the owner can work with notes" {
+    provide { std.sys.Host } {
+        provide { sql.sqlite.MemoryWith(.{ migrations: migrations() }), std.Log.Null, boot.auth.Tokens(std.Redacted.new("ada=ada-token,bob=bob-token")), Notes.Live, Api.Live, Api.Http.App, boot.auth.Guard, boot.web.Health } {
+            let ada = "Authorization: Bearer ada-token\r\nContent-Type: application/json\r\n"
+            let bob = "Authorization: Bearer bob-token\r\nContent-Type: application/json\r\n"
+            let input = r#"{"text":" x "}"#
+            let row = r#"{"id":1,"text":"x"}"#
+            let added = http.call(.Post, "/notes", ada, input)
+            assert added.status == 201
+            assert added.body.as_bytes().to_str()? == row
+            assert http.call(.Get, "/notes", ada).body.as_bytes().to_str()? == "[$row]"
+            assert http.call(.Get, "/notes?after=1", ada).body.as_bytes().to_str()? == "[]"
+            assert http.call(.Get, "/notes/1", ada).body.as_bytes().to_str()? == row
+            assert http.call(.Put, "/notes/1", ada, input).body.as_bytes().to_str()? == row
+            assert http.call(.Get, "/notes", bob).body.as_bytes().to_str()? == "[]"
+            assert http.call(.Get, "/notes/1", bob).status == 404
+            assert http.call(.Put, "/notes/1", bob, input).status == 404
+            assert http.call(.Delete, "/notes/1", bob).status == 404
+            let blank = http.call(.Put, "/notes/1", ada, r#"{"text":" "}"#).body.as_bytes().to_str()?
+            assert blank.contains("#/text")
+            assert http.call(.Post, "/notes", ada, "{}").status == 422
+            assert http.call(.Get, "/notes").status == 401
+            assert http.call(.Delete, "/notes/1", ada).status == 204
+            assert http.call(.Get, "/notes/1", ada).status == 404
+        }
+    }
+}

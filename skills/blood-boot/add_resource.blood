@@ -222,7 +222,7 @@ fn insert(text: str, at: u64, addition: str) -> str { "${text[0..at]}$addition${
 
 /// Where `anchor` ends, searching from `from`.
 fn end_of(text: str, anchor: str, from: u64) -> u64 fails { Refused } {
-    let at = text.find_from(anchor, from) ?? fail Refused { reason: "app/main.blood has no `${anchor.trim().split("\n")[0]}` where the template has one. Nothing was changed" }
+    let at = text.find_from(anchor, from) ?? fail Refused { reason: "The app has no `${anchor.trim().split("\n")[0]}` where the template has one. Nothing was changed" }
     at + anchor.len()
 }
 
@@ -244,12 +244,12 @@ fn next_version(text: str) -> i64 {
     highest + 1
 }
 
-fn connect(main: str, service: str, table: str) -> str fails { Refused } {
-    let text = insert(main, end_of(main, "service Api {\n", 0)?, "    @http.mount(path: \"/$table\")\n    fn $table(mut r: http.At<$service.Http.Routes>) -> http.Response\n\n")
+fn connect(api: str, service: str, table: str) -> str fails { Refused } {
+    let text = insert(api, end_of(api, "service Api {\n", 0)?, "    @http.mount(path: \"/$table\")\n    fn $table(mut r: http.At<$service.Http.Routes>) -> http.Response\n\n")
     let needs = end_of(text, "layer Api.Live: Api needs {", 0)?
     let brace = end_of(text, "}", needs)?
     let close = end_of(text, " } {\n", needs)?
-    if close != brace + 3 { fail Refused { reason: "app/main.blood has more than `needs` on `layer Api.Live`. Nothing was changed" } }
+    if close != brace + 3 { fail Refused { reason: "There is more than `needs` on `layer Api.Live`. Nothing was changed" } }
     text = insert(text, close, "    fn $table(mut r: http.At<$service.Http.Routes>) -> http.Response { $service.Http.handle(mut r) }\n\n")
     text = insert(text, close - 5, ", $service")
     let start = end_of(text, "fn migrations() -> Vec<sql.Migration> {\n    [\n", 0)?
@@ -258,11 +258,11 @@ fn connect(main: str, service: str, table: str) -> str fails { Refused } {
 }
 
 /// The layers that `Api.Live` needs besides the template's own.
-fn layers(main: str) -> str fails { Refused } {
-    let start = end_of(main, "layer Api.Live: Api needs {", 0)?
-    let end = end_of(main, "}", start)? - 1
+fn layers(api: str) -> str fails { Refused } {
+    let start = end_of(api, "layer Api.Live: Api needs {", 0)?
+    let end = end_of(api, "}", start)? - 1
     let text = ""
-    let needs = main[start..end].clone()
+    let needs = api[start..end].clone()
     for part in needs.split(",") {
         let name = part.trim()
         if name != "" && name != "boot.auth.Auth" && name != "sql.Db" && name != "std.Log" { text.push("$name.Live, ") }
@@ -394,6 +394,8 @@ fn add(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { Refused, std.
         if name == "$table.blood" || name == "${table}_tests.blood" { fail Refused { reason: "app/$name already exists" } }
         files.push(File { path: "app/$name", text: std.sys.Fs.read_text("app/$name")? })
     }
+    // The API was part of main.blood in the first templates.
+    let home = if files.any(|f| f.path == "app/api.blood") { "app/api.blood" } else { "app/main.blood" }
     let links = [f.clone() for f in fields if f.kind == .Link]
     let parents = ""
     let done: Vec<str> = []
@@ -409,7 +411,7 @@ fn add(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { Refused, std.
             if before.contains(taken) { fail Refused { reason: "$path already has `${taken.trim()}`" } }
         }
         let connected = before.clone()
-        if path == "app/main.blood" {
+        if path == home {
             if before.contains("fn $table(") { fail Refused { reason: "$path already has `fn $table`" } }
             connected = connect(before, service, table)?
             others = layers(connected)?
@@ -426,7 +428,7 @@ fn add(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { Refused, std.
     let filters = [f.clone() for f in fields if f.filter || chosen && f.kind == .Link]
     let sorted = [f.clone() for f in fields if f.sort]
     let postgres = files.any(|f| f.path == "app/main.blood" && f.text.contains("sql.pg."))
-    if postgres && !files.any(|f| f.text.contains("fn test_database(")) { fail Refused { reason: "app/ has no `fn test_database`. Copy it from app/main_tests.blood of the PostgreSQL template" } }
+    if postgres && !files.any(|f| f.text.contains("fn test_database(")) { fail Refused { reason: "app/ has no `fn test_database`. Copy it from app/database_tests.blood of the PostgreSQL template" } }
     // The pieces with placeholders of their own come first.
     let values: Vec<(str, str)> = [
         ("list", (if chosen { LIST_OF_CHOICE } else if linked { LIST_OF_LINK } else { LIST }).clone()),

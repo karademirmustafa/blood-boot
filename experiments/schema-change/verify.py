@@ -36,19 +36,20 @@ AT_ONCE = ["ALTER TABLE notes ADD COLUMN priority BIGINT; UPDATE notes SET prior
 
 def variant(template, folder, migrations, reads="priority"):
     """The template with more migrations, and with the new column in its API."""
-    text = (template / "app/main.blood").read_text()
     added = "".join(f'        sql.Migration {{ version: {number}, name: "step_{number}", up: "{up}" }},\n'
                     for number, up in enumerate(migrations, 2))
-    for old, new in (
-        ("struct Note { id: i64, text: str }", "struct Note { id: i64, text: str, priority: i64 }"),
-        ("INSERT INTO notes(owner, text) VALUES($owner, $text) RETURNING id, text", "INSERT INTO notes(owner, text, priority) VALUES($owner, $text, 1) RETURNING id, text, priority"),
-        ("SELECT id, text FROM notes", f"SELECT id, text, {reads} FROM notes"),
-        ("        },\n    ]\n}", f"        }},\n{added}    ]\n}}"),
-    ):
-        assert text.count(old) == 1, old
-        text = text.replace(old, new)
     subprocess.run(["cp", "-R", template, folder], check=True)
-    (folder / "app/main.blood").write_text(text)
+    notes, api = folder / "app/notes.blood", folder / "app/api.blood"
+    for file, count, old, new in (
+        (notes, 1, "struct Note { id: i64, text: str }", "struct Note { id: i64, text: str, priority: i64 }"),
+        (notes, 1, "INSERT INTO notes(owner, text) VALUES($owner, $text) RETURNING id, text", "INSERT INTO notes(owner, text, priority) VALUES($owner, $text, 1) RETURNING id, text, priority"),
+        (notes, 2, "SELECT id, text FROM notes", f"SELECT id, text, {reads} FROM notes"),
+        (notes, 1, "AND owner = $owner RETURNING id, text", f"AND owner = $owner RETURNING id, text, {reads}"),
+        (api, 1, "Notes.migration(1),\n", "Notes.migration(1),\n" + added),
+    ):
+        text = file.read_text()
+        assert text.count(old) == count, old
+        file.write_text(text.replace(old, new))
     return folder
 
 
