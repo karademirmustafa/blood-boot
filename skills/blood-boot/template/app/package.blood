@@ -5,6 +5,7 @@ Package {
     deps: [
         Dep { name: "boot.auth", source: .Git { url: "https://github.com/karademirmustafa/blood-boot.git", branch: "main", path: "packages/auth" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "boot.data", source: .Git { url: "https://github.com/karademirmustafa/blood-boot.git", branch: "main", path: "packages/data" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "boot.query", source: .Git { url: "https://github.com/karademirmustafa/blood-boot.git", branch: "main", path: "packages/query" }, caps: [.Clock] }
         Dep { name: "boot.web", source: .Git { url: "https://github.com/karademirmustafa/blood-boot.git", branch: "main", path: "packages/web" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "config", source: .Blood, caps: [.Env, .Fs] }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }

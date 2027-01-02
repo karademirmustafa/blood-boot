@@ -12,7 +12,7 @@ Blood Boot is a set of small, independent modules on top of Blood's own `http` a
 | `boot.web` | `serve` with a clean stop, `serve_threads` for several requests at once, `Cors` for web pages on other origins, `Logged` for a log of each request, `Traced` for calls to other services, and `Health`, which answers `/healthz` |
 | `boot.auth` | `Tokens` and `Guard`: bearer tokens, checked before a handler runs. `Provider`: tokens of an [identity provider](#accept-tokens-of-an-identity-provider). `Limited`: a limit of requests per user, see [Deploy](#deploy) |
 | `boot.describe` | The API as an [OpenAPI document](#describe-the-api-as-openapi) for other languages and tools, or as short JSON |
-| `boot.query` | SQL conditions whose column and value must fit together, for filters that vary. Not part of the templates: add it to `app/package.blood` like `boot.data`, with the path `packages/query` and `caps: [.Clock]`. See this [example](https://github.com/karademirmustafa/blood-boot/tree/main/experiments/queries) |
+| `boot.query` | SQL conditions whose column and value must fit together, for filters that vary, and lists that a request can sort. See this [example](https://github.com/karademirmustafa/blood-boot/tree/main/experiments/queries) |
 | `boot.jobs` | [Scheduled work](#run-work-at-fixed-times) that runs once across instances, on PostgreSQL |
 | `boot.metrics` | Requests, errors and times by route for Prometheus. See [Deploy](#deploy) |
 | `boot.data` | `stored`, `found` and `text`: database results and input as 404, 409, 422, 500 or 503. `Problems`: every wrong field in one 422. `Logged`: failed SQL in the log |
@@ -64,6 +64,14 @@ blood check && blood lint && blood test
 ```
 
 It writes `app/tasks.blood` with list, create, read, update and delete for the caller's own rows, a migration, and `app/tasks_tests.blood`. It also connects them in `app/main.blood` and the other files in `app/`. A link such as `task:tasks` becomes `task_id`. It must name a row of the same caller, otherwise the answer is 404. The first link also filters the list, as in `/steps?task_id=1`. A row that others link to cannot be deleted and answers 409.
+
+Mark a field to let requests filter or sort the list by it, or both:
+
+```sh
+blood run <this skill>/add_resource.blood -- Task tasks title:text:sort done:bool:filter minutes:int:filter:sort
+```
+
+`GET /tasks?done=true&sort=-minutes` then lists the longest finished ones first, 100 at a time. Pass the last `id` as `after` with the same filters to get the next ones. Another name in `sort` answers 422, and 404 means that the row `after` is gone, so start again. Each mark except a `bool` filter adds an index, which every write has to update, so mark only what the app needs. Lists on SQLite become [slow](https://github.com/karademirmustafa/blood-boot/tree/main/experiments/queries#lists-that-a-request-can-sort) with many thousand rows per user if they sort and filter at once.
 
 It refuses names and projects that it can see do not fit, and then changes nothing. If `blood check` then does not know `boot.data.Problems`, your modules are older than this skill: run `blood pkg update`. Commit first, so that you can undo the rest. Text is trimmed and holds 1 to 200 characters. The result is ordinary code: read it, then change the rules to what the user asked for. The migration and the test fit the database of the template you started from. If `Api.Live` needs a service of yours whose layer is not called `<service>.Live`, correct that name in the new test. If a linked table has rules of its own, such as a `CHECK`, correct its rows there too.
 

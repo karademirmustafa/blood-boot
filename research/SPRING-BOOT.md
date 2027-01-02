@@ -22,6 +22,7 @@ Reviewed on 2027-01-02. The goal is to offer what comparable frameworks offer, e
 | `validation` | `boot.data.Problems`, every wrong field in one answer |
 | `jdbc`, `flyway` | Blood's `sql` package with migrations, on SQLite and PostgreSQL, and `boot.data` for errors |
 | QueryDSL, jOOQ | `boot.query`: conditions, order and joins with typed columns beside plain SQL |
+| Filters, order and pages of lists (Spring Data, Django) | `boot.query.page`, written by the resource generator |
 | `security`, `security-oauth2-resource-server` | `boot.auth` with fixed tokens or an identity provider |
 | `restclient` | Blood's `http.Client` with time limits and retries, and `boot.web.Traced` |
 | `quartz` | `boot.jobs`, in one of several instances. Effects outside its database transaction can happen twice after a crash. |
@@ -57,7 +58,6 @@ Reviewed on 2027-01-02. The goal is to offer what comparable frameworks offer, e
 | Export traces | `opentelemetry`, Quarkus | `otel` | BB-075 |
 | Unchanged answers and lost updates (`ETag`) | [Spring MVC](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-caching.html), Django | `http.check_conditions`. Its use from an `http.App` is unproven. | BB-076 |
 | Safe repeats of a request | [NestJS](https://docs.nestjs.com/reliability/idempotency) | Nothing for a server | BB-114 |
-| Filters and order in lists | Spring Data, Django | `sql.order_by` | BB-113 |
 | Compressed answers | Spring Boot, ASP.NET Core | The algorithms, not for answers | BB-077 |
 | File uploads | Spring Boot, Laravel, Django | No multipart parser found | BB-078 |
 | Sign-in for browsers | Spring Security, Django, Laravel | Cookies and password hashing | BB-081 |

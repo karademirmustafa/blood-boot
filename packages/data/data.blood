@@ -125,7 +125,7 @@ priv fn logged<T>(move result: Result<T, sql.Error>, statement: str) -> T needs 
 }
 
 @derive(Copy, Eq, Show)
-pub enum Invalid { Text }
+pub enum Invalid { Text, Order }
 
 impl http.Status for Invalid {
     fn status(_: Self) -> u16 { 422 }
