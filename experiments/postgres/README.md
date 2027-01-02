@@ -64,5 +64,5 @@ python3 experiments/postgres/verify.py .blood-toolchain/blood
 - The driver keeps up to 10 connections per instance, so more than 10 threads wait for each other.
 - A connection lost during commit returns 503 although the transfer may be saved, so a retry can repeat it.
 - The app has no login. Keep it on a private address.
-- Run `migrate` once per release and not from every instance. Each migration is saved completely or not at all, also if the process is killed. If several start at once, one succeeds and the others can stop with exit code 1. Running `migrate` again is then safe. This is what we saw with one pending migration. Blood itself only promises it for one process at a time.
+- Run `migrate` once per release, before the new version starts. Each migration is saved completely or not at all, also if the process is killed. If several start at once, one works and the others wait for it. Blood's own `sql.migrate` only promises that for one process at a time, so use `boot.data.migrate`.
 - We did not test a database restart with this app, only with the [template](../kubernetes/README.md).

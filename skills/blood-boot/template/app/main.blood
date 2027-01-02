@@ -68,7 +68,7 @@ pub fn main() fails { UnknownCommand, boot.auth.InvalidTokens, boot.web.InvalidO
         let storage = config.Loader.new().with_env_keys(["DATABASE_PATH"]).decode<Storage>()?
         provide { std.Log.Null, log.Stderr(.{}), sql.sqlite.Open(storage.path, .{}), boot.data.Logged } {
             if args.len() > 0 {
-                let _ = sql.migrate(migrations())?
+                let _ = boot.data.migrate(migrations())?
                 return
             }
             let settings = config.Loader.new().with_env_keys(["HOST", "PORT", "API_TOKENS", "WEB_ORIGINS"]).decode<Settings>()?
