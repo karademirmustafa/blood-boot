@@ -9,7 +9,7 @@ Blood Boot is a set of small, independent modules on top of Blood's own `http` a
 
 | Module | Use it for |
 |---|---|
-| `boot.web` | `serve` with a clean stop, `serve_threads` for several requests at once, `Cors` for web pages on other origins, and `Health`, which answers `/healthz` |
+| `boot.web` | `serve` with a clean stop, `serve_threads` for several requests at once, `Cors` for web pages on other origins, `Logged` for a log of each request, and `Health`, which answers `/healthz` |
 | `boot.auth` | `Tokens` and `Guard`: bearer tokens, checked before a handler runs |
 | `boot.data` | `stored`, `found` and `text`: database results and input as 404, 409, 422, 500 or 503. `Problems`: every wrong field in one 422. `Logged`: failed SQL in the log |
 
@@ -90,8 +90,8 @@ Work in this order in `app/main.blood`. The compiler names each step you miss.
 
 - Put the caller in the `WHERE` clause. A row of another user must answer 404, like a row that does not exist.
 - Write values into SQL as `$name` or `${expression}` inside `sql"..."`. They become parameters. Never build the text yourself.
-- Keep the layer order `Tokens, Api.Live, Api.Http.App, Guard, Cors, Health`. `Guard` must wrap the app, `Cors` must wrap `Guard` because browsers ask for permission without a token, and `Health` must wrap `Guard` so that it stays open.
-- After a 500 or 503, read the log on standard error. `Logged` names the error and the SQL, without its parameters. It does write what stands in the SQL text itself, so keep secrets out of migrations. Errors outside the database call are not logged, such as a row that does not fit its struct.
+- Keep the layer order `Tokens, Api.Live, Api.Http.App, Guard, Cors, Logged, Health`. `Guard` must wrap the app, `Cors` must wrap `Guard` because browsers ask for permission without a token, and `Health` must wrap `Guard` so that it stays open.
+- After a 500 or 503, read the log on standard error. The `span` of a line is the `X-Request-Id` of the answer, so search for that. `boot.data.Logged` names the error and the SQL, without its parameters. It does write what stands in the SQL text itself, so keep secrets out of migrations. Errors outside the database call are not logged, such as a row that does not fit its struct.
 - Keep secrets in `std.Redacted<str>`, and never log them or write them into a file in the repository.
 
 ## Deploy

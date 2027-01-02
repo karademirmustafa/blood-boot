@@ -122,13 +122,20 @@ def serving(project, **options):
 
 
 def check_log(project):
-    """Without tables a request fails. The log must name the statement, but not what the user sent."""
+    """Without tables a request fails. The log must name the route and the statement under one ID, but not what the user sent."""
     with serving(project, stderr=subprocess.PIPE, text=True) as (server, base):
         headers = {"Authorization": "Bearer secret", "Content-Type": "application/json"}
-        assert status(urllib.request.Request(f"{base}/notes", b'{"text":"milk"}', headers)) == 500
+        try:
+            urllib.request.urlopen(urllib.request.Request(f"{base}/notes", b'{"text":"milk"}', headers), timeout=5)
+            raise AssertionError("expected 500")
+        except urllib.error.HTTPError as error:
+            assert error.code == 500
+            request_id = error.headers["X-Request-Id"]
         server.send_signal(signal.SIGTERM)
         log = server.communicate(timeout=10)[1]
-        assert "database failure" in log and "INSERT INTO notes" in log and "milk" not in log, log
+        begin, failure, end = (line for line in log.splitlines() if f"span={request_id}" in line)
+        assert "database failure" in failure and "INSERT INTO notes" in failure, log
+        assert "method=POST route=/notes status=500" in end and "milk" not in log and "secret" not in log, log
 
 
 def check_server(project):

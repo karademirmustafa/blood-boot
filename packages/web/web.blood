@@ -51,6 +51,24 @@ pub layer Cors(allowed: Vec<str>): http.App needs { http.App } fails { http.Rout
     }
 }
 
+/// Opens a span in `std.Log` for each request, so that everything logged while it runs carries the same ID.
+/// The caller gets that ID as `X-Request-Id`, and a `traceparent` of the caller is continued.
+/// Writes the route and not the path, which can hold personal data. An unknown path has an empty route.
+pub layer Logged: http.App needs { http.App, std.Log } fails { http.RouteConflict } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { http.App.routes(mut b)? }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        let caller: Option<std.log.SpanContext> = match req.header("traceparent") { .Some(value) => std.log.SpanContext.parse_traceparent(value), .None => .None }
+        let span = std.Log.span_at(.Info, "", caller, "request")
+        let answer = http.App.handle(mut req)
+        let method = req.method().name()
+        let route = match req.route_pattern() { .Some(pattern) => pattern.to_owned(), .None => "" }
+        if span.context() is .Some(context) { answer = answer.with_header("X-Request-Id", context.span_id.to_hex()) }
+        span.end_with(if answer.status >= 500 { .Error } else { .Ok }, [.Str("method", method), .Str("route", route), .Uint("status", answer.status.to_u64())])
+        answer
+    }
+}
+
 /// Serves until SIGINT or SIGTERM. `host` is an IPv4 address: `127.0.0.1` accepts only this machine, `0.0.0.0` everyone.
 pub fn serve(host: str, port: u16) needs { http.App, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals } fails { std.Malformed, std.sys.IoError, http.RouteConflict } {
     let listener = http.listen_on(std.sys.Ipv4Addr.parse(host)?.bits(), port)?

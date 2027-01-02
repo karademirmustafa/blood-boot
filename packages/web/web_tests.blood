@@ -77,3 +77,39 @@ test "a thread that cannot serve names the reason and stops the others" {
     let Run { failure, .. } = move run
     assert std.sync.Mutex.into_inner(move failure) == .Some("a route is invalid or conflicts with another")
 }
+
+layer Recorder(lines: std.sync.Shared<std.sync.Mutex<Vec<str>>>): std.Log {
+    fn enabled(_: std.log.Level, _: str) -> bool { true }
+    fn emit(_: std.log.Level, _: str, _: Option<std.log.SpanContext>, _: str, _: [std.log.Field]) {}
+    fn begin_span(_: std.log.Level, _: str, parent: Option<std.log.SpanContext>, _: str, _: [std.log.Field]) -> Option<std.log.SpanOpen> {
+        match parent { .Some(caller) => .Some(std.log.SpanOpen.new(caller, .None, 0)), .None => .None }
+    }
+    fn end_span(move open: std.log.SpanOpen, outcome: std.log.SpanStatus, fields: [std.log.Field]) {
+        let (context, _, _) = std.log.SpanOpen.into_parts(move open)
+        let line = "${context.trace_id.to_hex()} $outcome"
+        for field in std.log.own_fields(fields) {
+            let value = match field.value { .Str(text) => text.clone(), .Uint(number) => "$number", _ => "?" }
+            line.push(" ${field.key}=$value")
+        }
+        lines.with_mutex { mut all => all.push(line) }
+    }
+}
+
+layer Broken: http.App {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { b.add(.Get, "/", 0)? }
+    fn handle(mut req: http.Request) -> http.Response { http.problem(500u16, "broken") }
+}
+
+test "a request is logged with its outcome and the caller's trace" {
+    let trace = "0af7651916cd43dd8448eb211c80319c"
+    let headers = "traceparent: 00-$trace-b7ad6b7169203331-01\r\n"
+    let lines = std.sync.Shared.new_mutex<Vec<str>>([])
+    defer std.sync.Shared.release_mutex(move lines)
+    provide { Recorder(lines), Closed, Logged } {
+        assert http.call(.Get, "/?secret=1", headers).header("X-Request-Id") == .Some("b7ad6b7169203331")
+        assert http.call(.Get, "/", "traceparent: wrong\r\n").header("X-Request-Id") is .None
+    }
+    provide { Recorder(lines), Broken, Logged } { let _ = http.call(.Post, "/", headers, "secret") }
+    let all = lines.with_mutex { mut all => all.clone() }
+    assert all == ["$trace SpanStatus.Ok method=GET route=/ status=401", "$trace SpanStatus.Error method=POST route= status=500"]
+}
