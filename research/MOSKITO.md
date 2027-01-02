@@ -39,7 +39,7 @@ Reviewed on 2027-01-02. [Moskito](https://github.com/DarthBenro008/moskito/tree/
 | Limit of requests per user | Yes, per instance | Planned |
 | Roles | Yes, from a setting or the token of an identity provider | Planned. An example checks an admin flag by hand. |
 | CORS, request IDs, request log | Yes | Yes |
-| Security headers | No, BB-061 | Yes |
+| Security headers | Yes | Yes |
 | **Run it** | | |
 | Several threads, clean stop | Yes | Yes |
 | Refuse requests with 503 when too many wait | No, BB-073 | Yes |

@@ -55,7 +55,7 @@ pub fn main() fails { UnknownCommand, boot.auth.InvalidTokens, boot.auth.Invalid
                 return
             }
             let settings = config.Loader.new().with_env_keys(["HOST", "PORT", "API_TOKENS", "API_ROLES", "WEB_ORIGINS"]).decode<Settings>()?
-            provide { boot.auth.Tokens(settings.tokens.clone()), boot.auth.Roles(boot.auth.roles(settings.roles)?), Notes.Live, Api.Live, Api.Http.App, boot.auth.GuardUnlessPublic(Api.Http.contract()), boot.web.Cors(boot.web.origins(settings.web_origins)?), boot.web.Logged, boot.web.Health } {
+            provide { boot.auth.Tokens(settings.tokens.clone()), boot.auth.Roles(boot.auth.roles(settings.roles)?), Notes.Live, Api.Live, Api.Http.App, boot.auth.GuardUnlessPublic(Api.Http.contract()), boot.web.Cors(boot.web.origins(settings.web_origins)?), boot.web.Secured, boot.web.Logged, boot.web.Health } {
                 boot.web.serve(settings.host, settings.port)?
             }
         }
@@ -312,7 +312,7 @@ struct Settings {
 
 /// Each thread runs this, and all of them share the pool.
 fn worker(pool: sql.pg.Pool, origins: Vec<str>, run: boot.web.Run) needs { boot.auth.Auth, std.Log, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, crypto.Crypto, tls.Tls } {
-    provide { sql.pg.Pooled(pool), boot.data.Logged, Notes.Live, Api.Live, Api.Http.App, boot.auth.GuardUnlessPublic(Api.Http.contract()), boot.web.Cors(origins), boot.web.Logged, boot.web.Ready(run), boot.web.Health } { boot.web.serve_thread(run) }
+    provide { sql.pg.Pooled(pool), boot.data.Logged, Notes.Live, Api.Live, Api.Http.App, boot.auth.GuardUnlessPublic(Api.Http.contract()), boot.web.Cors(origins), boot.web.Secured, boot.web.Logged, boot.web.Ready(run), boot.web.Health } { boot.web.serve_thread(run) }
 }
 
 @derive(Copy)

@@ -116,6 +116,7 @@ def refused_id(request):
         urllib.request.urlopen(request, timeout=5)
     except urllib.error.HTTPError as error:
         assert error.code == 500
+        assert error.headers["Cache-Control"] == "no-store"
         return error.headers["X-Request-Id"]
     raise AssertionError("expected 500")
 
