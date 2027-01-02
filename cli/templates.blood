@@ -7,6 +7,7 @@ fn template() -> Vec<(str, str)> {
 **/.env*
 server
 app.db*
+target
 "###),
         (".github/workflows/check.yml", r###"name: Check
 on:
@@ -362,6 +363,7 @@ fn template_postgres() -> Vec<(str, str)> {
 **/.env*
 server
 app.db*
+target
 "###),
         (".github/workflows/check.yml", r###"name: Check
 on:

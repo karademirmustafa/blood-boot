@@ -2,3 +2,4 @@
 **/.env*
 server
 app.db*
+target

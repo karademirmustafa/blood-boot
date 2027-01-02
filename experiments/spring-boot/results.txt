@@ -27,9 +27,13 @@ write_machine_busy_% | Blood Boot: 73.0 (72.7 to 74.6) | all parts: 73.9 (71.9 t
 write_wrk_busy_% | Blood Boot: 14.4 (14.2 to 14.8) | all parts: 14.4 (13.3 to 14.8) | Spring Boot: 13.1 (13.1 to 13.3) | virtual threads: 14.0 (14.0 to 14.0) | AOT cache: 13.2 (13.2 to 13.3) | AOT cache, small heap: 13.5 (13.4 to 13.7) | all parts, telemetry: 13.5 (13.5 to 13.6)
 loaded_mb | Blood Boot: 7.7 (7.6 to 8.3) | all parts: 9.2 (9.1 to 9.2) | Spring Boot: 391.0 (360.8 to 408.6) | virtual threads: 396.7 (394.8 to 424.0) | AOT cache: 396.4 (377.9 to 400.7) | AOT cache, small heap: 277.5 (271.1 to 284.6) | all parts, telemetry: 26.4 (26.1 to 26.8)
 
-Afterwards, the template in different versions and with different THREADS, mean of two rounds of 3 seconds each:
-version of #140, 4 threads (its default): 41,240 reads/s, p99 2.2 ms, 36 us CPU per read, 8,309 writes/s
-version of #140, 10 threads: 37,764 reads/s, p99 2.8 ms, 44 us CPU per read, 13,899 writes/s
-this version, 4 threads: 35,987 reads/s, p99 1.8 ms, 48 us CPU per read, 8,977 writes/s
-this version, 6 threads: 35,696 reads/s, p99 1.9 ms, 49 us CPU per read, 12,024 writes/s
-this version, 10 threads (its default): 30,956 reads/s, p99 2.6 ms, 57 us CPU per read, 13,197 writes/s
+Afterwards on the same machine, median of three rounds (lowest to highest), the app started anew for each.
+The template before and after #180, 4 seconds of reads and 3 of writes:
+before, 4 threads (the default then): 36,810 (36,586 to 40,533) reads/s, 40 us CPU per read, 8,800 (7,477 to 9,841) writes/s
+after, 4 threads: 31,236 (30,643 to 31,638) reads/s, 54 us CPU per read, 8,400 (8,212 to 8,533) writes/s
+before, 10 threads: 34,599 (32,629 to 36,852) reads/s, 48 us CPU per read, 12,795 (12,621 to 14,338) writes/s
+after, 10 threads (the default now): 31,266 (27,810 to 31,795) reads/s, 57 us CPU per read, 14,213 (14,055 to 14,507) writes/s
+
+All parts, 5 seconds of reads with a token or with the cookie of boot.login:
+token: 30,782 (26,199 to 31,817) reads/s, p99 2.5 ms, 61 us CPU per read
+cookie: 20,097 (20,074 to 20,465) reads/s, p99 3.3 ms, 88 us CPU per read
