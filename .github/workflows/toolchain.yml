@@ -43,8 +43,9 @@ jobs:
           mapfile -t paths < <(sed -n '/^    paths:/,/^  workflow_dispatch:/s/^      - /:(glob)/p' .github/workflows/toolchain.yml)
           test "${#paths[@]}" -gt 0
           product=true
-          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            # The first parent of the merge commit is the branch that the pull request goes into.
+          # A pull request into another branch can move to main later, and would keep the result without a new run.
+          if [ "$GITHUB_BASE_REF" = main ]; then
+            # The first parent of the merge commit is main.
             changed=$(git diff --name-only HEAD^1 HEAD -- "${paths[@]}")
             test -n "$changed" || product=false
           fi
