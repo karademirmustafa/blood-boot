@@ -17,13 +17,13 @@ Blood Boot has no annotations that act at runtime, no reflection and no containe
 | `@Service` | A `service` and its layer | [orders.blood](../../experiments/layers/app/orders.blood) |
 | `@Repository`, `JdbcClient` | A `service` whose layer needs `sql.Db` | [store.blood](../../experiments/layers/app/store.blood) |
 | QueryDSL, jOOQ | `boot.query` | [Queries](../../experiments/queries/README.md) |
-| `@Transactional` | `sql.tx_write` | [Below](#data-and-transactions) |
+| `@Transactional` | `sql.tx_write`, only for the statements sent through it | [Below](#data-and-transactions) |
 | Flyway | A list of `sql.Migration` and `boot.data.migrate` | [store.blood](../../experiments/layers/app/store.blood) |
 | `@Autowired`, `@Configuration`, `@Bean` | `needs` and `provide` | [Below](#putting-it-together) |
 | `@ConfigurationProperties` | A `struct` with `@derive(config.Config)` | [main.blood](../../experiments/layers/app/main.blood) |
 | Spring Security, tokens | `boot.auth.Guard` with `Tokens` or `Provider` | [Identity provider](../../experiments/identity-provider/README.md) |
 | `RestClient`, `@HttpExchange` | `http.Client`, or the client that `@derive(http.Api)` writes | [Service call](../../experiments/service-call/README.md) |
-| `@Scheduled`, Quartz | `boot.jobs` | [Scheduled jobs](../../experiments/scheduled-jobs/README.md) |
+| `@Scheduled`, Quartz | `boot.jobs`, on PostgreSQL | [Scheduled jobs](../../experiments/scheduled-jobs/README.md) |
 | Tracing with Micrometer | `boot.web.Logged` and `Traced`. They continue a `traceparent` and write to the log. | [Service call](../../experiments/service-call/README.md) |
 | Actuator `health` and `prometheus` | `boot.web.Health`, `boot.metrics` | [Modules](../../packages/README.md) |
 | `@MockitoBean` | Another layer for the same service | [Below](#tests-without-a-database) |
@@ -76,7 +76,7 @@ layer NeedsClient: http.App needs { http.App } fails { http.RouteConflict } {
 
 ## Errors
 
-A function lists its failures after `fails`. The compiler refuses a caller that neither handles nor lists one of them, so an error cannot surprise you in production as an unhandled exception would. `std.NotFound` answers 404 and `boot.auth.Denied` 401. An error of your own either gets a status with `impl http.Status`, or the API turns it into an answer:
+A function lists its failures after `fails`. The compiler refuses a caller that neither handles nor lists one of them, so no declared failure is forgotten. A bug such as an index out of range is not a failure and still stops the process. `std.NotFound` answers 404 and `boot.auth.Denied` 401. An error of your own either gets a status with `impl http.Status`, or the API turns it into an answer:
 
 ```blood
             OutOfStock { left } => fail http.Answered { answer: http.problem(409u16, "only $left left") },
@@ -86,12 +86,14 @@ The caller gets `{"title":"Conflict","status":409,"detail":"only 1 left"}`, in t
 
 ## Data and transactions
 
-Everything between the braces happens completely or not at all. Returning commits, and any failure undoes all of it:
+All statements sent through `tx` happen or none of them. Returning commits, and any failure undoes them:
 
 ```blood
     sql.tx_write(|mut tx: sql.Tx| -> Option<Order> {
         if tx.exec(sql"UPDATE products SET stock = stock - $count WHERE name = $product AND stock >= $count")? == 0 { return .None }
 ```
+
+Unlike `@Transactional`, this does not reach into other functions. A query without `tx`, or a call of a function that needs `sql.Db`, is not part of the transaction, and its changes stay after a failure. To include such calls, wrap them in `provide { sql.InTx(tx.id()) } { ... }`.
 
 `$count` is sent as a parameter and never becomes part of the SQL.
 
@@ -103,7 +105,7 @@ Everything between the braces happens completely or not at all. Returning commit
         provide { std.Log.Null, log.Stderr(.{}), sql.sqlite.Open("shop.db", .{}), boot.auth.Tokens(tokens), Store.Sql, Orders.Live, Api.Live, Api.Http.App, NeedsClient, boot.auth.Guard, boot.web.Logged } {
 ```
 
-A request therefore goes from right to left. It is logged first, then its token is checked, then the header. Move `NeedsClient` behind `boot.auth.Guard` to check the header before the token.
+A request therefore goes from right to left. It is logged first, then its token is checked, then the header. Move `NeedsClient` to the right of `boot.auth.Guard` to check the header before the token. The [templates](../../skills/blood-boot/SKILL.md#start-a-project) also log failed SQL, answer health checks and can allow web pages of other origins.
 
 ## Tests without a database
 

@@ -50,3 +50,18 @@ test "the rules work without a database" {
         assert try { let _ = Orders.place("ada", "ink", 1)?; false } catch { std.NotFound {} => true, error => fail error }
     }
 }
+
+fn add_product(name: str) needs { sql.Db } fails { sql.Error } { let _ = sql"INSERT INTO products VALUES ($name, 1, 1)".exec()? }
+
+test "another function joins a transaction through InTx" {
+    provide { std.sys.Host } {
+        provide { sql.sqlite.MemoryWith(.{ migrations: migrations() }) } {
+            let failed: Option<()> = try sql.tx_write(|mut tx: sql.Tx| {
+                provide { sql.InTx(tx.id()) } { add_product("ink")? }
+                fail sql.Error.NotFound
+            })
+            assert failed is .None
+            assert sql"SELECT count(*) FROM products WHERE name = 'ink'".scalar<i64>()? == 0
+        }
+    }
+}
