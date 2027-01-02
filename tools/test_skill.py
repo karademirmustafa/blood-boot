@@ -268,34 +268,36 @@ class Link:
             self.open.clear()
 
 
+def wait_ready(base, code):
+    """The seconds until /readyz answers `code`."""
+    begun = time.monotonic()
+    while status(f"{base}/readyz") != code:
+        assert time.monotonic() - begun < 15, f"/readyz does not answer {code}"
+        time.sleep(0.02)
+    return time.monotonic() - begun
+
+
 def check_ready(project):
     """/readyz follows the database and a stop, while /healthz and the other requests go on."""
     url = urllib.parse.urlsplit(os.environ["DATABASE_URL"])
     link = Link(url.hostname, url.port or 5432)
     through = url._replace(netloc=f"{url.username}:{url.password}@127.0.0.1:{link.port}").geturl()
     with serving(project, {"DATABASE_URL": through, "STOP_DELAY": "3"}) as (server, base):
-        def waits_for(code):
-            begun = time.monotonic()
-            while status(f"{base}/readyz") != code:
-                assert time.monotonic() - begun < 15, f"/readyz does not answer {code}"
-                time.sleep(0.02)
-            return time.monotonic() - begun
-
-        times = [waits_for(200)]
+        times = [wait_ready(base, 200)]
         for state, code in (("down", 503), ("up", 200), ("silent", 503), ("up", 200)):
             link.set(state)
-            times.append(waits_for(code))
+            times.append(wait_ready(base, code))
             assert status(f"{base}/healthz") == 200
         server.send_signal(signal.SIGTERM)
         begun = time.monotonic()
-        times.append(waits_for(503))
+        times.append(wait_ready(base, 503))
         assert status(urllib.request.Request(f"{base}/notes", headers={"Authorization": "Bearer secret"})) == 200
         assert server.wait(timeout=10) == 0
         assert 2.5 < time.monotonic() - begun < 5
     with serving(project, {"STOP_DELAY": "60"}) as (server, base):
+        wait_ready(base, 200)
         server.send_signal(signal.SIGTERM)
-        while status(f"{base}/readyz") != 503:
-            time.sleep(0.02)
+        wait_ready(base, 503)
         server.send_signal(signal.SIGTERM)
         assert server.wait(timeout=10) == 0
     print("Seconds until /readyz showed the start, cut, back, silent, back and stop:", *(f"{t:.1f}" for t in times))
