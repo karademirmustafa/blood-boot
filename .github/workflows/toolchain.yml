@@ -9,6 +9,7 @@ on:
       - skills/**
       - tools/test_skill.py
       - tools/test_guide.py
+      - tools/test_pooler.py
       - tools/test_tls.py
       - workspace.blood
       - package.lock
@@ -23,6 +24,7 @@ on:
       - skills/**
       - tools/test_skill.py
       - tools/test_guide.py
+      - tools/test_pooler.py
       - tools/test_tls.py
       - workspace.blood
       - package.lock
@@ -96,6 +98,7 @@ jobs:
         env:
           SERVER: postgres://boot:local-test@127.0.0.1:5432
           DATABASE_URL: postgres://boot:local-test@127.0.0.1:5432/addresses?sslmode=disable
+      - run: sudo apt-get update -q && sudo apt-get install -yq pgbouncer
       - run: psql "$SERVER/demo" -c 'CREATE DATABASE skill' && python3 tools/test_skill.py .blood-toolchain/blood --postgres
         env:
           SERVER: postgres://boot:local-test@127.0.0.1:5432
