@@ -46,9 +46,17 @@ class Instance:
         return self.log.read().count("job failed")
 
 
-def make_due(hours=1):
-    """As if the job had last run `hours` ago."""
-    query(f"UPDATE boot_jobs SET ran = EXTRACT(EPOCH FROM now()) - {hours} * 3600, retry_at = 0")
+# The jobs read the time from the database, so the test replaces its clock. It stands still until `forward` moves it.
+CLOCK = """
+CREATE TABLE clock(at TIMESTAMPTZ NOT NULL);
+INSERT INTO clock VALUES ('2030-01-01 00:30Z');
+CREATE FUNCTION public.clock_timestamp() RETURNS TIMESTAMPTZ LANGUAGE SQL AS 'SELECT at FROM public.clock';
+DO $$ BEGIN EXECUTE format('ALTER DATABASE %I SET search_path = public, pg_catalog', current_database()); END $$;
+"""
+
+
+def forward(interval="1 hour"):
+    query(f"UPDATE clock SET at = at + INTERVAL '{interval}'")
 
 
 def runs():
@@ -65,11 +73,14 @@ def check(project, folder, started):
 
     three = [start(name) for name in ("a", "b", "c")]
     until("new job", "SELECT count(*) FROM boot_jobs", "1")
+    forward("29 minutes 59.6 seconds")
     time.sleep(2)
-    expect("runs before the first time", runs(), "0")
+    expect("runs 0.4 seconds before the first time", runs(), "0")
+    forward("0.4 seconds")
+    until("run", "SELECT count(*) FROM counts", "1")
     slowest = 0
-    for number in range(1, ROUNDS + 1):
-        make_due(hours=5 if number == ROUNDS else 1)
+    for number in range(2, ROUNDS + 1):
+        forward("5 hours" if number == ROUNDS else "1 hour")
         slowest = max(slowest, until("run", "SELECT count(*) FROM counts", str(number)))
     time.sleep(2)
     expect(f"runs for {ROUNDS} times on three instances, one of them five hours late", runs(), str(ROUNDS))
@@ -77,12 +88,13 @@ def check(project, folder, started):
     print("runs by instance:", query("SELECT string_agg(instance || ' ' || n, ', ' ORDER BY instance) FROM (SELECT instance, count(*) n FROM counts GROUP BY 1) x"))
 
     query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = current_user AND datname = current_database() AND pid <> pg_backend_pid()")
-    make_due()
+    forward()
     print(f"run after every connection was cut: {until('run', 'SELECT count(*) FROM counts', str(ROUNDS + 1)):.1f} s")
     expect("stopped", [instance.stop() for instance in three], [0, 0, 0])
+    expect("failures in the log", sum(instance.failures() for instance in three), 0)
 
     query("TRUNCATE counts")
-    make_due()
+    forward()
     slow = start("slow", seconds=60)
     until("slow run", WORKING, "1")
     other = start("other")
@@ -93,21 +105,26 @@ def check(project, folder, started):
     expect("run saved by", query("SELECT instance FROM counts"), "other")
     expect("stopped", other.stop(), 0)
 
-    make_due()
+    forward()
     last = start("last", seconds=3)
     until("run", WORKING, "1")
     expect("stopped while it works", last.stop(), 0)
     expect("the run is saved", query("SELECT count(*) FROM counts WHERE instance = 'last'"), "1")
 
-    query("INSERT INTO orders VALUES (-1)")
     three = [start(name) for name in ("d", "e", "f")]
-    for _ in range(FAILURES):
-        make_due()
-        until("failure", "SELECT count(*) FROM boot_jobs WHERE retry_at > ran + 3600", "1")
+    # The first is refused at once, the second only when the transaction ends.
+    for reason in ("INSERT INTO orders VALUES (-1)",
+                   "DELETE FROM orders; ALTER TABLE counts ADD CONSTRAINT late FOREIGN KEY (orders) REFERENCES orders(id) DEFERRABLE INITIALLY DEFERRED NOT VALID"):
+        query(reason)
+        for _ in range(FAILURES // 2):
+            forward()
+            until("failure", "SELECT count(*) FROM boot_jobs, clock WHERE retry_at = FLOOR(EXTRACT(EPOCH FROM at)) + 60", "1")
+    query("ALTER TABLE counts DROP CONSTRAINT late")
+    forward("59 seconds")
     time.sleep(3)
     expect(f"lines in the log for {FAILURES} failures", sum(instance.failures() for instance in three), FAILURES)
-    expect("runs saved by them", runs(), "2")
-    query("DELETE FROM orders; UPDATE boot_jobs SET retry_at = 0")
+    expect("runs saved before the wait is over", runs(), "2")
+    forward("1 second")
     until("retry", "SELECT count(*) FROM counts", "3")
     print("run again after the wait")
     expect("stopped", [instance.stop() for instance in three], [0, 0, 0])
@@ -121,6 +138,7 @@ def main(compiler):
         for command in (["check"], ["lint"], ["build", "app.main", "-o", "server"]):
             subprocess.run([compiler, *command], cwd=project, check=True, stdout=sys.stderr, timeout=300)
         subprocess.run([project / "server", "migrate"], check=True, timeout=60)
+        query(CLOCK)
         started = []
         try:
             check(project, temporary, started)

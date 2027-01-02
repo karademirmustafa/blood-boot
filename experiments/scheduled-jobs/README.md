@@ -7,11 +7,12 @@ A job that runs at fixed times must not run once per instance, and must not stop
 | Case | What happened |
 |---|---|
 | 20 due times on three instances | 20 runs, each started within about a second |
+| The time is 0.4 seconds away | No run until it has come |
 | The job is five hours late | One run, not five |
 | Every database connection is cut | The next run started within about a second |
 | The working instance is killed | Another one started over about a second later. Nothing of the first attempt was saved. |
 | The working instance receives SIGTERM | It finished the job, saved it and ended with exit code 0 |
-| The job fails, 10 times on three instances | 10 lines in the log and nothing saved. No instance tried again within 3 seconds. With the wait of 60 seconds cut short, it ran again. |
+| The job fails, 10 times on three instances, half of them only at the commit | 10 lines in the log and nothing saved. No instance tried again after 59 seconds, and one did after 60. |
 
 ## Run it
 
@@ -22,7 +23,7 @@ export DATABASE_URL='postgres://user:password@127.0.0.1:5432/demo?sslmode=disabl
 python3 experiments/scheduled-jobs/verify.py .blood-toolchain/blood
 ```
 
-The test does not wait for the hour. It changes the time of the last run in the table.
+The test does not wait for the hour. It replaces the clock of the database it gets, so never give it one that you use.
 
 ## How it works
 
@@ -36,6 +37,8 @@ The times come from `schedule.CronSchedule` of Blood. `run_due` takes a function
 - The transaction stays open while the job runs. Keep it to minutes, because it holds a connection and keeps PostgreSQL from cleaning up old rows.
 - A killed process is noticed within about a second. A machine that disappears without closing its connections is noticed only by TCP keepalive, which takes two hours by default on Linux. Set `tcp_keepalives_idle`, `tcp_keepalives_interval` and `tcp_keepalives_count` in PostgreSQL if that is too long. This was not tested.
 - The jobs of one process run one after another. Another process can take the next one meanwhile.
-- A job that kills its process is started again at once by another instance, without the wait of 60 seconds.
+- A job that kills its process or loses its connection is started again at once, without the wait of 60 seconds.
+- After SIGTERM, all jobs that are due in the current pass still run. Give the process more time to stop than they take together.
+- PgBouncer was not tested.
 - Times are in UTC. `CronSchedule.next_after_with_offset` knows time zones, but we have not tried it.
 - PostgreSQL 14 or newer, because older versions cannot notice a dead client during a statement. Windows servers cannot either, and refuse the setting. SQLite does not work.

@@ -19,7 +19,7 @@ struct State { now: i64, ran: i64, retry_at: i64 }
 pub fn run_due<E: std.Show>(name: str, next: |i64| -> Option<i64>, work: |sql.Tx| -> Result<(), E>) needs { sql.Db, std.Log } {
     let problem: Option<str> = try {
         let .Some(seen) = state(name).query_opt<State>()? else {
-            let _ = sql"INSERT INTO boot_jobs(name, ran) VALUES($name, CAST(EXTRACT(EPOCH FROM clock_timestamp()) AS BIGINT)) ON CONFLICT DO NOTHING".exec()?
+            let _ = sql"INSERT INTO boot_jobs(name, ran) VALUES($name, ${clock()}) ON CONFLICT DO NOTHING".exec()?
             return
         }
         // So that waiting instances open no transaction.
@@ -30,12 +30,20 @@ pub fn run_due<E: std.Show>(name: str, next: |i64| -> Option<i64>, work: |sql.Tx
             if !due(locked, next(locked.ran * SECOND)) { return .None }
             // Otherwise a long statement keeps the row although its instance is dead.
             let _ = tx.exec(sql"SET LOCAL client_connection_check_interval = '1s'")?
-            let _ = tx.exec(sql"SAVEPOINT work")?
-            if work(tx) is .Err(error) {
+            let _ = tx.exec(sql"SAVEPOINT boot_jobs_work")?
+            let failure: Option<str> = match work(tx) {
+                .Err(error) => .Some("$error"),
+                // Finds what would only fail at the commit, when the wait can no longer be written down.
+                .Ok(_) => match try tx.exec(sql"SET CONSTRAINTS ALL IMMEDIATE") {
+                    .Err(error) => .Some("$error"),
+                    .Ok(_) => .None,
+                },
+            }
+            if failure is .Some(_) {
                 // Undo the work but keep the row, or another instance would try before the wait is written down.
-                let _ = tx.exec(sql"ROLLBACK TO SAVEPOINT work")?
-                let _ = tx.exec(sql"UPDATE boot_jobs SET retry_at = CAST(EXTRACT(EPOCH FROM clock_timestamp()) AS BIGINT) + $RETRY WHERE name = $name")?
-                return .Some(.Some("$error"))
+                let _ = tx.exec(sql"ROLLBACK TO SAVEPOINT boot_jobs_work")?
+                let _ = tx.exec(sql"UPDATE boot_jobs SET retry_at = ${clock()} + $RETRY WHERE name = $name")?
+                return .Some(failure)
             }
             let now = locked.now
             let _ = tx.exec(sql"UPDATE boot_jobs SET ran = $now, retry_at = 0 WHERE name = $name")?
@@ -44,8 +52,12 @@ pub fn run_due<E: std.Show>(name: str, next: |i64| -> Option<i64>, work: |sql.Tx
         let .Some(problem) = outcome else { return }
         problem
     } catch {
-        // The database itself failed, so nothing is saved and the next call tries again.
-        error => .Some("$error"),
+        // The database itself failed, perhaps without a job to run. The next call tries again.
+        error => {
+            let reason = "$error"
+            std.Log.error("database failed for job", [.Str("job", name), .Str("error", reason)])
+            return
+        },
     }
     match problem {
         .None => std.Log.info("job ran", [.Str("job", name)]),
@@ -55,8 +67,13 @@ pub fn run_due<E: std.Show>(name: str, next: |i64| -> Option<i64>, work: |sql.Tx
 
 const SECOND: i64 = 1_000_000_000
 
+/// Whole seconds, cut off: a cast alone rounds, and would start a job before its time.
+fn clock() -> sql.Query {
+    sql"CAST(FLOOR(EXTRACT(EPOCH FROM clock_timestamp())) AS BIGINT)"
+}
+
 fn state(name: str) -> sql.Query {
-    sql"SELECT CAST(EXTRACT(EPOCH FROM clock_timestamp()) AS BIGINT) AS now, ran, retry_at FROM boot_jobs WHERE name = $name"
+    sql"SELECT ${clock()} AS now, ran, retry_at FROM boot_jobs WHERE name = $name"
 }
 
 fn due(state: State, next: Option<i64>) -> bool {
