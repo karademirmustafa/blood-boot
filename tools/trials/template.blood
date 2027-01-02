@@ -86,10 +86,11 @@ fn Trial.resources(t: Trial, project: str) needs { std.sys.Env, std.sys.Fs, std.
         "Plan plans shelf:shelves title:text",
         "Step steps plan:plans category:categories:filter:optional due:int:optional:filter:min=0 urgent:bool:optional title:text:sort",
     ] { t.boot(project, "add $words")? }
-    for args in [
+    let extensions: Vec<Vec<str>> = [
         ["extend", "order_lines", "remark:text:optional", "level:int:default=3:max=9"],
         ["extend", "shelves", "locked:bool:default=false", "state:text:default=in use"],
-    ] { let _ = must(project, t.tool, args)? }
+    ]
+    for args in extensions { let _ = must(project, t.tool, args)? }
     // Everyone may read the list of categories, as SKILL.md says.
     let file = "$project/app/categories.blood"
     let text = std.sys.Fs.read_text(file)?
