@@ -2,7 +2,7 @@ namespace app
 
 test "only the owner can work with notes" {
     provide { std.sys.Host } {
-        provide { sql.sqlite.MemoryWith(.{ migrations: migrations() }), std.Log.Null, boot.auth.Tokens(std.Redacted.new("ada=ada-token,bob=bob-token")), Notes.Live, Api.Live, Api.Http.App, boot.auth.Guard, boot.web.Health } {
+        provide { sql.sqlite.MemoryWith(.{ migrations: migrations() }), std.Log.Null, boot.auth.Tokens(std.Redacted.new("ada=ada-token,bob=bob-token")), Notes.Live, Api.Live, Api.Http.App, boot.auth.GuardUnlessPublic(Api.Http.contract()), boot.web.Health } {
             let ada = "Authorization: Bearer ada-token\r\nContent-Type: application/json\r\n"
             let bob = "Authorization: Bearer bob-token\r\nContent-Type: application/json\r\n"
             let input = r#"{"text":" x "}"#

@@ -144,6 +144,27 @@ test "two types with the same short name stay apart" {
     assert part(["components", "schemas", "Box.Input", "properties"])? == r##"{"size":{"type":"integer","minimum":0,"maximum":255}}"##
 }
 
+@derive(http.Api, Typed)
+service Shop {
+    @http.get(path: "/prices", public: true)
+    fn prices() -> str
+
+    @http.get(path: "/price", public: true)
+    @http.headers(auth: "Authorization")
+    fn price(auth: Option<str>) -> str
+
+    @http.get(path: "/stock")
+    fn stock() -> str
+}
+
+test "an operation needs the token unless it is public" {
+    let paths = std.json.Value.parse(openapi(Shop.Http.contract(), Shop.types(), "1")?)?.get("paths")?
+    assert std.json.encode(paths.get("/price")?.get("get")?.get("security")?) == r##"[{},{"bearer":[]}]"##
+    assert std.json.encode(paths.get("/stock")?.get("get")?.get("security")?) == r##"[{"bearer":[]}]"##
+    let open: Option<std.json.Value> = try paths.get("/prices")?.get("get")?.get("security")
+    assert open is .None
+}
+
 test "answers have the type of the operation and the statuses of its failures" {
     assert part(["paths", "/items", "get", "responses", "200", "content"])? == r##"{"application/json":{"schema":{"type":"array","items":{"$ref":"#/components/schemas/Item"}}}}"##
     assert part(["paths", "/boxes", "post", "responses", "201", "content", "application/json", "schema", "anyOf"])? == r##"[{"type":"array","items":{"$ref":"#/components/schemas/Item"}},{"type":"null"}]"##

@@ -29,6 +29,7 @@ Reviewed on 2027-01-02. The goal is to offer what comparable frameworks offer, e
 | `micrometer-metrics`, `prometheus` endpoint | `boot.metrics` |
 | `opentelemetry` | `boot.otel`, [tested](../experiments/telemetry/README.md) with the collector |
 | `mappings` endpoint | `boot.describe`, as JSON and OpenAPI |
+| Public routes beside protected ones (Spring Security, ASP.NET Core) | `public: true` in the declaration, with `boot.auth.GuardUnlessPublic` |
 | CORS, request log | `boot.web.Cors` and `boot.web.Logged` |
 | Roles (Spring Security, Django) | `boot.auth.user_with_role`, from a setting or the token of an identity provider. The generator writes tables that all read and one role changes. |
 | Limit of requests per user (Quarkus, Laravel, ASP.NET Core) | `boot.auth.Limited`, per instance |
@@ -49,7 +50,6 @@ Reviewed on 2027-01-02. The goal is to offer what comparable frameworks offer, e
 | Durable background work | Laravel queues, NestJS, Django tasks | `schedule` for retries | BB-062 |
 | Rules declared on fields | Bean Validation, NestJS, Laravel | Nothing | BB-110 |
 | Fixed tokens without the package for an identity provider | Our addition | `jwt`, which both share today | BB-099 |
-| Public routes beside protected ones | Spring Security, ASP.NET Core | A mark in the route description (`is_public`). We did not find how to set it. | BB-070 |
 | Readiness that checks the database | `health` endpoint, ASP.NET Core | Nothing | BB-071 |
 | Cached results | Spring Boot, Laravel, Django | `cache` | BB-072 |
 | Refuse work when overloaded | Quarkus, [Spring](https://docs.spring.io/spring-framework/reference/core/resilience.html) | `http.OffloadGate`, which limits work in flight, and an overload answer | BB-073 |

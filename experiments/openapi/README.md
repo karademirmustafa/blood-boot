@@ -34,7 +34,7 @@ Blood's own `ApiContract.openapi` lists only paths, methods and the status of su
 
 - Failures have a status but no description of their body. That includes the list of wrong fields from `boot.data.Problems`, which is JSON.
 - `default` stands for every other answer: `http.Answered`, failures that carry data, and what Blood or a layer refuses before the operation runs, such as 400, 413 or 429.
-- Every `Authorization` header is described as a required bearer token. An operation without that header is described as open, although `boot.auth.Guard` still refuses requests without a token. Declare the header on every operation.
+- An `Authorization` header is described as a required bearer token, or an optional one if the operation says `public: true`. Without the header, an operation is described as open until another one is public. With `boot.auth.Guard` it is not, so declare the header on every operation there.
 - `http.With` answers with a status of its own, such as 200 from `With.ok`. The document has the status of the route, so keep the two equal.
 - The fields of a query struct and the values of an enum have the names of their JSON form. Names set only with `@http.Query(name: ...)` or `@http.ParamValue(name: ...)` are missing.
 - Integers have no `format`. Check that your generator uses 64 bits for `i64` and `u64`.

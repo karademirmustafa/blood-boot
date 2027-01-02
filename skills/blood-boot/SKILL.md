@@ -10,7 +10,7 @@ Blood Boot is a set of small, independent modules on top of Blood's own `http` a
 | Module | Use it for |
 |---|---|
 | `boot.web` | `serve` with a clean stop, `serve_threads` for several requests at once, `Cors` for web pages on other origins, `Logged` for a log of each request, `Traced` for calls to other services, and `Health`, which answers `/healthz` |
-| `boot.auth` | `Tokens` and `Guard`: bearer tokens, checked before a handler runs. `Provider`: tokens of an [identity provider](#accept-tokens-of-an-identity-provider). `user_with_role` and `Roles`: what only some users [may do](#allow-something-only-to-some-users). `Limited`: a limit of requests per user, see [Deploy](#deploy) |
+| `boot.auth` | `Tokens` and `GuardUnlessPublic`: bearer tokens, checked before a handler runs, except for operations that are [open to everyone](#open-an-operation-to-everyone). `Provider`: tokens of an [identity provider](#accept-tokens-of-an-identity-provider). `user_with_role` and `Roles`: what only some users [may do](#allow-something-only-to-some-users). `Limited`: a limit of requests per user, see [Deploy](#deploy) |
 | `boot.describe` | The API as an [OpenAPI document](#describe-the-api-as-openapi) for other languages and tools, or as short JSON |
 | `boot.query` | SQL conditions whose column and value must fit together, for filters that vary, and lists that a request can sort. See this [example](https://github.com/karademirmustafa/blood-boot/tree/main/experiments/queries) |
 | `boot.jobs` | [Scheduled work](#run-work-at-fixed-times) that runs once across instances, on PostgreSQL |
@@ -133,6 +133,20 @@ For a table that all users share, such as categories, `boot add` with `--writers
 
 An identity provider can send the roles in its token instead, see below. A change of `API_ROLES` needs a restart.
 
+## Open an operation to everyone
+
+Every operation needs a token unless its declaration says `public: true`:
+
+```blood
+    @http.get(path: "/", public: true)
+```
+
+1. Remove `boot.auth.user(auth)?` from the operation in the layer, because it refuses a caller without a token.
+2. Change the test: the generated one expects 401 without a token.
+3. Do not open an operation whose SQL filters by `owner`, since nobody is the owner then. `boot.auth.Limited` does not count requests without a token.
+
+This works with `boot.auth.GuardUnlessPublic(Api.Http.contract())` in `main` and in the tests, as in the templates. With `boot.auth.Guard`, every operation stays closed. `boot.describe` shows which ones are public.
+
 ## Call another service
 
 Follow this [example](https://github.com/karademirmustafa/blood-boot/tree/main/experiments/service-call), which a test runs against a slow and a stopped service.
@@ -183,7 +197,7 @@ The templates read fixed tokens from `API_TOKENS`. To let users sign in with a s
 
 1. Add `tls` and the two `awslc` packages of the example to `app/package.blood`, and `std.tasks.PoolTasks` and its layers from `crypto.awslc.Sys` to `http.Client.Reactor` to `main`, each only if it is not there yet. Write `http.Client.Reactor(.{})`, which accepts only HTTPS and public addresses. In the SQLite template, also remove the grant for `["http", "tls"]` from `workspace.blood`. Run `blood pkg lock`.
 2. Replace the setting `API_TOKENS` with the three `OIDC_` settings. The audience is the name of your API at the provider.
-3. Create `boot.auth.Keys` once, and replace `boot.auth.Tokens(...)` with `boot.auth.Provider(...)`. Its last argument says where the token lists the roles of the user: `["realm_access", "roles"]` for Keycloak, `["roles"]` for Microsoft Entra, and the name of your own claim for Auth0. A wrong place gives nobody a role and is logged. Scopes are not roles: they say what the app asked for, not what its user may do. `Guard`, `boot.auth.user` and `boot.auth.Roles(...)` stay as they are, so `API_ROLES` can add roles. In `main`, replace `boot.auth.InvalidTokens` with `boot.auth.KeysUnavailable`.
+3. Create `boot.auth.Keys` once, and replace `boot.auth.Tokens(...)` with `boot.auth.Provider(...)`. Its last argument says where the token lists the roles of the user: `["realm_access", "roles"]` for Keycloak, `["roles"]` for Microsoft Entra, and the name of your own claim for Auth0. A wrong place gives nobody a role and is logged. Scopes are not roles: they say what the app asked for, not what its user may do. The guard, `boot.auth.user` and `boot.auth.Roles(...)` stay as they are, so `API_ROLES` can add roles. In `main`, replace `boot.auth.InvalidTokens` with `boot.auth.KeysUnavailable`.
 
 Pages must send the access token for your API, not the ID token. The name of the user is the `sub` of the token, so existing rows of `API_TOKENS` users do not belong to them. Run more than one thread if you can, because one waits while the service asks for keys. Tell the user that Blood calls its `jwt` package unaudited and not for production, and let them decide.
 
@@ -213,7 +227,7 @@ Other languages can generate a client from an OpenAPI document, and API tools ca
 
 - Put the caller in the `WHERE` clause. A row of another user must answer 404, like a row that does not exist.
 - Write values into SQL as `$name` or `${expression}` inside `sql"..."`. They become parameters. Never build the text yourself.
-- Keep the layer order `Tokens, Notes.Live, Api.Live, Api.Http.App, Guard, Cors, Logged, Health`. `Guard` must wrap the app, `Cors` must wrap `Guard` because browsers ask for permission without a token, and `Health` must wrap `Guard` so that it stays open.
+- Keep the layer order `Tokens, Notes.Live, Api.Live, Api.Http.App, GuardUnlessPublic, Cors, Logged, Health`. The guard must wrap the app, `Cors` must wrap the guard because browsers ask for permission without a token, and `Health` must wrap the guard so that it stays open.
 - After a 500 or 503, read the log on standard error. The `span` of a line is the `X-Request-Id` of the answer, so search for that. `boot.data.Logged` names the error and the SQL, without its parameters. It does write what stands in the SQL text itself, so keep secrets out of migrations. `stored` and `found` log a row that does not fit its struct, or is missing where the query needs one, without the SQL. Other errors of your own code are not logged, such as a wrong number of parameters.
 - Keep secrets in `std.Redacted<str>`, and never log them or write them into a file in the repository.
 
@@ -228,12 +242,12 @@ The result is one binary. Run `server migrate` once per release, before the new 
 - Kubernetes: copy [app.yaml, migrate.yaml and the Dockerfile](https://github.com/karademirmustafa/blood-boot/tree/main/experiments/kubernetes) for a project made from `template-postgres`. Run the migration Job and wait for it before you apply `app.yaml`. Keep the `preStop` sleep: without it, each release loses requests.
 - Changing a table: the old version still runs when `migrate` has finished, so a migration must not break it. Add a required column in [these steps](https://github.com/karademirmustafa/blood-boot/tree/main/experiments/schema-change), and start each `ALTER TABLE` on PostgreSQL with `SET LOCAL lock_timeout = '500ms'; `, or one open transaction can hold up every request. If `migrate` gives up because of that timeout, run it again.
 - Limits: a body over 1 MiB answers 413 and headers over 8 KiB, or more than 32 of them, 431. A request that has not arrived completely after 60 seconds is closed, and so is an idle connection. Until then each holds an open file. With a limit of 1024 files, a common default on Linux, about 1,000 slow connections shut everyone else out. Raise it (`ulimit -n`, or `LimitNOFILE` in systemd; each server thread closes what comes after 10,000 connections), and put a proxy that limits connections per client in front of a public service.
-- Limit per user: not part of the templates. In `main`, create `let limits = boot.auth.Limits.new(600, 100)?` once, close it with `defer limits.close()`, and add `boot.auth.InvalidLimit` to what `main` fails with. Order the layers `Api.Http.App, boot.auth.Limited(limits), Guard`, and put `boot.metrics.Page` between the last two if you use it, so that reading the metrics does not count. In `template-postgres`, pass it to `worker` like `pool`. Each user can then send 100 requests at once and gets 10 back per second. More answer 429 with `Retry-After` in seconds. Each instance counts on its own and starts anew, so with two instances a user can reach twice the limit: divide it by their number. A user whose requests all reach one instance then gets only that share. It protects the service from a user who sends too much. Do not use it for a quota that must be exact. Requests without a valid token are not counted, so limit those at the proxy. It keeps a small entry for each user until the restart.
+- Limit per user: not part of the templates. In `main`, create `let limits = boot.auth.Limits.new(600, 100)?` once, close it with `defer limits.close()`, and add `boot.auth.InvalidLimit` to what `main` fails with. Order the layers `Api.Http.App, boot.auth.Limited(limits), GuardUnlessPublic`, and put `boot.metrics.Page` between the last two if you use it, so that reading the metrics does not count. In `template-postgres`, pass it to `worker` like `pool`. Each user can then send 100 requests at once and gets 10 back per second. More answer 429 with `Retry-After` in seconds. Each instance counts on its own and starts anew, so with two instances a user can reach twice the limit: divide it by their number. A user whose requests all reach one instance then gets only that share. It protects the service from a user who sends too much. Do not use it for a quota that must be exact. Requests without a valid token are not counted, so limit those at the proxy. It keeps a small entry for each user until the restart.
 - Log: two lines per request on standard error, and one more for a token that `boot.auth.Provider` refuses, also for callers without a token. Let the platform rotate them. `log.Stderr(.{ format: .Json })` writes JSON with the trace ID of a caller's `traceparent`. Do not use `X-Request-Id` as a secret.
 - Metrics: `boot.metrics` counts and times requests for Prometheus and is not part of the templates.
   1. Add `boot.metrics` to `app/package.blood` like `boot.data`, with the path `packages/metrics`, and `Dep { name: "metrics", source: .Blood }`. Run `blood pkg lock`.
   2. In `main`, create `let meter = boot.metrics.Meter.new()?` once, close it with `defer meter.close()`, and add `metrics.Error` to what `main` fails with. All threads share it. In `template-postgres`, pass it to `worker` like `pool`: one meter per thread would show a different part of the requests each time.
-  3. Order the layers `Api.Http.App, boot.metrics.Page(meter), Guard, Cors, Logged, boot.metrics.Measured(meter), Health`. Then `/metrics` needs a token, and requests that `Guard` or `Cors` refuses count too.
+  3. Order the layers `Api.Http.App, boot.metrics.Page(meter), GuardUnlessPublic, Cors, Logged, boot.metrics.Measured(meter), Health`. Then `/metrics` needs a token, and requests that the guard or `Cors` refuses count too.
 
   Every valid token can read `/metrics`. Each instance counts only its own requests and starts at zero. The time is that of the handler and the layers inside `Measured`, without waiting for a busy thread, receiving or sending. `/healthz` and requests that the server itself refuses, such as 413 and 431, are missing.
 

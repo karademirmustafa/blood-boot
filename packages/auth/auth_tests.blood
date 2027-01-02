@@ -33,6 +33,61 @@ test "the guard refuses a request without a token" {
     }
 }
 
+@derive(http.Api)
+service Shop {
+    @http.get(path: "/", public: true)
+    fn prices() -> str
+
+    @http.get(path: "/{id}", public: true)
+    fn price(id: i64) -> str
+
+    @http.put(path: "/{id}")
+    fn change(id: i64) -> str
+
+    @http.get(path: "/stock")
+    fn stock() -> str
+
+    @http.get(path: "/{id}/cost", public: true)
+    fn cost(id: i64) -> str
+
+    @http.head(path: "/{id}/cost")
+    fn cost_head(id: i64)
+}
+
+layer Shop.Live: Shop {
+    fn prices() -> str { "prices" }
+    fn price(id: i64) -> str { "price $id" }
+    fn change(id: i64) -> str { "changed $id" }
+    fn stock() -> str { "stock" }
+    fn cost(id: i64) -> str { "cost $id" }
+    fn cost_head(_id: i64) {}
+}
+
+@derive(http.Api)
+service Root {
+    @http.mount(path: "/shop")
+    fn shop(mut r: http.At<Shop.Http.Routes>) -> http.Response
+}
+
+layer Root.Live: Root needs { Shop } {
+    fn shop(mut r: http.At<Shop.Http.Routes>) -> http.Response { Shop.Http.handle(mut r) }
+}
+
+test "only an operation that says so is open to everyone" {
+    provide { Shop.Live, Root.Live, Root.Http.App, Tokens(std.Redacted.new("ada=one")), GuardUnlessPublic(Root.Http.contract()) } {
+        for path in ["/shop", "/shop/7", "/shop/7?a=b", "/shop/7/cost"] { assert http.call(.Get, path).status == 200 }
+        assert http.call(.Get, "/shop/7", "Authorization: Bearer wrong\r\n").status == 200
+        assert http.call(.Head, "/shop/7").status == 200
+        for (method, path) in [(http.Method.Put, "/shop/7"), (.Head, "/shop/7/cost"), (.Get, "/shop/stock"), (.Get, "/shop/stock?x=/shop/7")] {
+            assert http.call(method, path).status == 401
+        }
+        // Blood does not decode the path to find the route, so this asks for the price of `stock`.
+        assert http.call(.Get, "/shop/%73tock").status == 404
+        assert http.call(.Get, "/shop/stock", "Authorization: Bearer one\r\n").status == 200
+    }
+    provide { Shop.Live, Root.Live, Root.Http.App, Tokens(std.Redacted.new("ada=one")), Guard } { assert http.call(.Get, "/shop").status == 401 }
+}
+
 /// The status and `Retry-After`.
 fn send(header: str) -> (u16, Option<str>) needs { http.App } {
     let answer = http.call(.Get, "/", header)
