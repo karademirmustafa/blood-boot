@@ -135,7 +135,7 @@ $ curl -H 'Authorization: Bearer secret' -H 'Content-Type: application/json' -d 
 
 A form can show every error next to its field, because the answer lists them all.
 
-`server` is one file that you can copy to another machine with the same system. The skill describes [containers, PostgreSQL and several instances](../../skills/blood-boot/SKILL.md#deploy).
+`server` is one file that you can copy to another machine with the same system. The skill describes [containers, PostgreSQL and several instances](../../skills/blood-boot/references/deploy.md).
 
 ## Work in short loops
 

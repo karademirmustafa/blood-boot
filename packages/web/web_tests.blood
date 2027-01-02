@@ -168,7 +168,11 @@ layer FromExchange: http.App needs { http.Exchange } {
 
 layer Recorder(lines: std.sync.Shared<std.sync.Mutex<Vec<str>>>): std.Log {
     fn enabled(_: std.log.Level, _: str) -> bool { true }
-    fn emit(_: std.log.Level, _: str, _: Option<std.log.SpanContext>, _: str, _: [std.log.Field]) {}
+    fn emit(level: std.log.Level, _: str, _: Option<std.log.SpanContext>, message: str, fields: [std.log.Field]) {
+        let line = "$level $message"
+        for field in std.log.own_fields(fields) { if field.value is .Str(text) { line.push(" ${field.key}=$text") } }
+        lines.with_mutex { mut all => all.push(line) }
+    }
     fn begin_span(_: std.log.Level, _: str, parent: Option<std.log.SpanContext>, _: str, _: [std.log.Field]) -> Option<std.log.SpanOpen> {
         match parent { .Some(caller) => .Some(std.log.SpanOpen.new(caller, .None, 0)), .None => .None }
     }
@@ -206,6 +210,16 @@ test "a request is logged with its outcome and the caller's trace" {
     provide { Recorder(lines), Broken, Logged } { let _ = http.call(.Post, "/", headers, "secret") }
     let all = lines.with_mutex { mut all => all.clone() }
     assert all == ["$trace SpanStatus.Ok method=GET route=/ http_status=401", "$trace SpanStatus.Error method=POST route= http_status=500"]
+}
+
+test "the log says why the server did not start" {
+    let lines = std.sync.Shared.new_mutex<Vec<str>>([])
+    defer std.sync.Shared.release_mutex(move lines)
+    provide { std.sys.Host, std.tasks.PoolTasks, Recorder(lines) } {
+        let served: Option<()> = try serve_checked("127.0.0.1", 0, 1, 0, || true, |_run| {})
+        assert served is .None
+    }
+    assert lines.with_mutex { mut all => all.clone() } == ["Level.Error the server stopped reason=needs a port and 1 to $MAX_THREADS threads"]
 }
 
 /// Stands in for a log in which a request is open.

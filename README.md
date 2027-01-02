@@ -25,6 +25,7 @@ Add address management to an existing customer API. Check validation, permission
 - [Features of other frameworks and Blood Boot](research/SPRING-BOOT.md) lists what exists, what comes first, what follows as an extra and what we leave out.
 - [One task, three ways](experiments/addresses/README.md) compares plain Blood, Blood Boot and Moskito.
 - [The same API in Spring Boot](experiments/spring-boot/README.md) compares start, memory, speed, builds and image size.
+- [What a change costs a coding agent](experiments/agent-tokens/README.md) counts tokens for three tasks, here and in Spring Boot.
 - [The same API in Go, Rust, .NET, Node.js and Python](experiments/languages/README.md) compares speed, memory and builds, also with plain Blood.
 - [Two instances, one PostgreSQL](experiments/postgres/README.md) shows several copies of one app on one database.
 - [Change a table while both versions serve](experiments/schema-change/README.md) adds a required column without a failed request.
