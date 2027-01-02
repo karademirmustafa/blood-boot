@@ -1,0 +1,218 @@
+/// The experiments with a service that calls another one, which the trial plays.
+namespace boot.trials
+
+const TRACE: str = "0af7651916cd43dd8448eb211c80319c"
+const CALLER: str = "b7ad6b7169203331"
+
+/// The other service: it knows people, and it publishes the first keys of an identity provider.
+struct Other {
+    keys: [str; 2],
+    /// How many keys it publishes.
+    shown: std.sync.Atomic<u64>,
+    /// How many requests it still refuses.
+    failures: std.sync.Atomic<u64>,
+    delay_ms: std.sync.Atomic<i64>,
+    /// Closes every connection without an answer.
+    stopped: std.sync.Atomic<bool>,
+    /// Requests since the last look.
+    seen: std.sync.Atomic<u64>,
+    /// The ID that the last caller sent for its call, when the trace was right.
+    span: std.sync.Atomic<u64>,
+}
+
+fn Other.new(move keys: [str; 2]) -> Other {
+    Other { keys: move keys, shown: std.sync.Atomic.new(1u64), failures: std.sync.Atomic.new(0u64), delay_ms: std.sync.Atomic.new(0i64), stopped: std.sync.Atomic.new(false), seen: std.sync.Atomic.new(0u64), span: std.sync.Atomic.new(0u64) }
+}
+
+/// Answers every request until the task is cancelled, several at a time.
+fn Other.listen(o: Other, listener: std.os.Fd) needs { std.sys.Net, std.tasks.Tasks } {
+    std.tasks.parallel_for(8) { _ => while !std.tasks.scope_cancelled() {
+        let client = std.sys.Net.accept(listener) catch { std.sys.IoError { .. } => continue }
+        defer { std.sys.Net.close_quiet(move client) }
+        if o.stopped.load(.SeqCst) { continue }
+        let rx = std.bytes.Bytes.new()
+        while !std.text.from_utf8_lossy(rx.view_of()).contains("\r\n\r\n") && (std.sys.Net.recv(client, mut rx) ?? 0) > 0 { }
+        let answer = o.answer(reply_of(std.text.from_utf8_lossy(rx.view_of())))
+        // The caller may have stopped waiting.
+        std.sys.Net.send(client, std.bytes.of_str(answer).view_of()) ?? ()
+    } }
+}
+
+/// `request` has the same layout as an answer.
+fn Other.answer(o: Other, request: Reply) -> str needs { std.tasks.Tasks } {
+    let _ = o.seen.fetch_add(1, .SeqCst)
+    let path = request.head.split(" ").get(1) ?? ""
+    if path == "/keys" {
+        let body = "{\"keys\": [${if o.shown.load(.SeqCst) == 1 { o.keys[0].clone() } else { "${o.keys[0]}, ${o.keys[1]}" }}]}"
+        return "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: ${body.len()}\r\n\r\n$body"
+    }
+    let parts = request.header("traceparent").split("-")
+    if parts.len() == 4 && parts[1] == TRACE { o.span.store(from_hex(parts[2]), .SeqCst) }
+    std.tasks.sleep(std.time.millis(o.delay_ms.load(.SeqCst))) ?? ()
+    let refused = o.failures.load(.SeqCst) > 0
+    if refused { let _ = o.failures.fetch_sub(1, .SeqCst) }
+    let status = if refused { "503 Service Unavailable" } else if path.starts_with("/people/1") || path.starts_with("/people/3") { "200 OK" } else { "404 Not Found" }
+    // The answer about person 3 breaks off.
+    let length: u64 = if path.starts_with("/people/3") { 19 } else { 14 }
+    "HTTP/1.1 $status\r\nConnection: close\r\nContent-Length: $length\r\n\r\n{\"name\":\"Ada\"}"
+}
+
+fn from_hex(text: str) -> u64 {
+    let at: u64 = 0
+    std.bytes.parse_u64(std.bytes.of_str(text).view_of(), 16, mut at) ?? 0
+}
+
+/// The lines of a log, which are all JSON.
+fn read_log(path: str) -> Vec<std.json.Value> needs { std.sys.Fs } fails { Refused, std.sys.IoError, std.Malformed } {
+    let lines: Vec<std.json.Value> = []
+    for line in std.sys.Fs.read_text(path)?.trim().split("\n") { lines.push(std.json.Value.parse(line) catch { _ => fail Refused { reason: "The log has a line that is not JSON: $line" } }) }
+    lines
+}
+
+fn text_at(value: std.json.Value, key: str) -> str { (value.get(key) ?? .Null).as_str() ?? "" }
+
+/// Asks once, and compares the answer, how often the other service was asked for it, and how long it took.
+fn asked(port: u16, other: Other, what: str, line: str, status: u64, attempts: (u64, u64), longest_ms: u64) -> Reply needs { std.sys.Clock, std.sys.Net, std.tasks.Tasks } fails { Refused } {
+    other.seen.store(0, .SeqCst)
+    let took = std.time.Timer.start()
+    let reply = ask(port, line, "", "", [("traceparent", "00-$TRACE-$CALLER-01")])
+    let (ms, seen) = (took.elapsed_ms(), other.seen.load(.SeqCst))
+    expect("$status for $what after ${attempts.0} to ${attempts.1} attempts within $longest_ms ms, not ${reply.status} after $seen in $ms ms", reply.status == status && seen >= attempts.0 && seen <= attempts.1 && ms < longest_ms)?
+    expect("JSON for $what, not ${reply.body}", !reply.json().is_null())?
+    reply
+}
+
+/// A service answers while the one that it calls is fine, unsure, slow and stopped.
+fn try_service_call(folder: str) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { Refused, std.sys.IoError, std.Malformed } {
+    let project = experiment(folder, "service-call")?
+    for words in ["check", "lint", "build app.main -o server"] { blood(project, words)? }
+    let (other, port, log) = (Other.new(["", ""]), free_port()?, "$folder/log")
+    let server = serve(project, [("PEOPLE_URL", "http://127.0.0.1:$port")], .File { path: log.clone() })?
+    defer { server.stop() }
+    let first: u64 = 0
+    {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(port), std.sys.ListenOptions {})?
+        defer { std.sys.Net.close_quiet(move listener) }
+        scope {
+            let people = fork { other.listen(listener) }
+            defer { people.cancel() }
+            let greeting = asked(server.port, other, "a working service", "GET /greetings/1", 200, (1, 1), 1_000)?
+            expect("the greeting has the name, not ${greeting.body}", greeting.json() == (std.json.Value.parse("{\"text\": \"Hello, Ada\"}") ?? .Null))?
+            first = other.span.load(.SeqCst)
+            let _ = asked(server.port, other, "an unknown person", "GET /greetings/2", 404, (1, 1), 1_000)?
+            other.failures.store(1, .SeqCst)
+            let _ = asked(server.port, other, "one refusal, then an answer", "GET /greetings/1", 200, (2, 2), 1_000)?
+            other.failures.store(1, .SeqCst)
+            let _ = asked(server.port, other, "one refusal of a POST", "POST /visits/1", 503, (1, 1), 1_000)?
+            other.failures.store(9, .SeqCst)
+            let _ = asked(server.port, other, "only refusals", "GET /greetings/1", 503, (3, 3), 1_000)?
+            other.failures.store(0, .SeqCst)
+            let _ = asked(server.port, other, "an answer that breaks off", "GET /greetings/3", 503, (1, 1), 1_000)?
+            other.delay_ms.store(2_000, .SeqCst)
+            // On a busy machine, the deadline can come before the third attempt.
+            let _ = asked(server.port, other, "a slow service", "GET /greetings/1", 503, (2, 3), 1_500)?
+            let _ = asked(server.port, other, "a slow service and a POST", "POST /visits/1", 503, (1, 1), 800)?
+            other.delay_ms.store(0, .SeqCst)
+        }
+    }
+    let _ = asked(server.port, other, "a stopped service", "GET /greetings/1", 503, (0, 0), 1_500)?
+    {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(port), std.sys.ListenOptions {})?
+        defer { std.sys.Net.close_quiet(move listener) }
+        scope {
+            let people = fork { other.listen(listener) }
+            defer { people.cancel() }
+            let _ = asked(server.port, other, "a service that is back", "GET /greetings/1", 200, (1, 1), 1_000)?
+        }
+    }
+    server.ends()?
+    // Each call belongs to its request, and the other service got the ID of the call.
+    let ended = [line.clone() for line in read_log(log)? if text_at(line, "kind") == "span_end" && ((line.get("fields") ?? .Null).get("route") ?? .Null).as_str() != .Some("")]
+    let text = std.sys.Fs.read_text(log)?
+    expect("a log with calls and requests:\n$text", ended.len() > 2 && text_at(ended[0], "msg") == "call" && text_at(ended[1], "msg") == "request")?
+    expect("the call belongs to its request and to the caller:\n$text", from_hex(text_at(ended[0], "span_id")) == first && first != 0 && text_at(ended[0], "parent_id") == text_at(ended[1], "span_id") && text_at(ended[1], "parent_id") == CALLER)?
+    for line in ended { expect("one trace in the log:\n$text", text_at(line, "trace_id") == TRACE)? }
+}
+
+const ISSUER: str = "https://login.example/"
+const AUDIENCE: str = "https://shop.example"
+
+fn encoded(bytes: [u8]) -> str { std.enc.base64_str(bytes, .UrlNoPad) }
+
+/// A key of the identity provider, which OpenSSL made and uses.
+struct Key { folder: str, name: str }
+
+fn Key.new(folder: str, name: str) -> Key needs { std.sys.Env, std.sys.Process, std.sys.Stdio } fails { Refused } {
+    let _ = must(folder, "openssl", ["genrsa", "-out", "$name.pem", "2048"])?
+    Key { folder: folder.clone(), name: name.clone() }
+}
+
+fn Key.public(k: Key) -> str needs { std.sys.Env, std.sys.Process, std.sys.Stdio } fails { Refused, std.Malformed } {
+    let modulus = Vec<u8>.new()
+    let _ = modulus.push_hex_decoded(must(k.folder, "openssl", ["rsa", "-in", "${k.name}.pem", "-noout", "-modulus"])?.trim().replace("Modulus=", ""))?
+    "{\"kty\":\"RSA\",\"kid\":\"${k.name}\",\"use\":\"sig\",\"alg\":\"RS256\",\"n\":\"${encoded(modulus[..])}\",\"e\":\"AQAB\"}"
+}
+
+/// `expires` is in seconds from now.
+struct Claims { kid: str, issuer: str = ISSUER, audience: str = AUDIENCE, subject: str = "ada", expires: i64 = 600, more: str = "" }
+
+fn Claims.text(c: Claims) -> str needs { std.sys.Clock } {
+    let head = "{\"alg\":\"RS256\",\"kid\":\"${c.kid}\"}"
+    let claims = "{\"iss\":\"${c.issuer}\",\"aud\":[\"${c.audience}\"],\"sub\":\"${c.subject}\",\"exp\":${std.time.wall_ns() / 1_000_000_000 + c.expires}${c.more}}"
+    "${encoded(std.bytes.of_str(head).view_of())}.${encoded(std.bytes.of_str(claims).view_of())}"
+}
+
+fn Key.token(k: Key, claims: Claims) -> str needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Refused, std.sys.IoError } {
+    let text = claims.text()
+    std.sys.write_text("${k.folder}/signed", text)?
+    let _ = must(k.folder, "openssl", ["dgst", "-sha256", "-sign", "${k.name}.pem", "-out", "signature", "signed"])?
+    "$text.${encoded(std.sys.Fs.read("${k.folder}/signature")?[..])}"
+}
+
+/// A service accepts tokens that OpenSSL signed, while the provider changes its keys and stops.
+fn try_identity_provider(folder: str) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { Refused, std.sys.IoError, std.Malformed } {
+    let project = experiment(folder, "identity-provider")?
+    for words in ["check", "lint", "build app.main -o server"] { blood(project, words)? }
+    let (first, second, port, log) = (Key.new(folder, "first")?, Key.new(folder, "second")?, free_port()?, "$folder/log")
+    let provider = Other.new([first.public()?, second.public()?])
+    let settings: Vec<(str, str)> = [("OIDC_ISSUER", ISSUER), ("OIDC_AUDIENCE", AUDIENCE), ("OIDC_KEYS_URL", "http://127.0.0.1:$port/keys")]
+    {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(port), std.sys.ListenOptions {})?
+        defer { std.sys.Net.close_quiet(move listener) }
+        scope {
+            let keys = fork { provider.listen(listener) }
+            defer { keys.cancel() }
+            let server = serve(project, settings, .File { path: log.clone() })?
+            defer { server.stop() }
+            let good = first.token(Claims { kid: "first" })?
+            server.names("a valid token", "/me", good, 200, "ada")?
+            server.names("an operation for admins, without the role", "/admin", good, 403, "")?
+            server.names("an operation for admins, with the role", "/admin", first.token(Claims { kid: "first", more: ",\"realm_access\":{\"roles\":[\"admin\"]}" })?, 200, "ada")?
+            let other = Claims { kid: "first", subject: "grace" }.text()
+            server.names("another name under the same signature", "/me", "$other.${good.split(".")[2]}", 401, "")?
+            server.names("a token signed with another key", "/me", second.token(Claims { kid: "first" })?, 401, "")?
+            server.names("another issuer", "/me", first.token(Claims { kid: "first", issuer: "https://evil.example/" })?, 401, "")?
+            server.names("another audience", "/me", first.token(Claims { kid: "first", audience: "other" })?, 401, "")?
+            server.names("an expired token", "/me", first.token(Claims { kid: "first", expires: -61 })?, 401, "")?
+            expect("one request to the provider, not ${provider.seen.load(.SeqCst)}", provider.seen.load(.SeqCst) == 1)?
+            provider.shown.store(2, .SeqCst)
+            let new = second.token(Claims { kid: "second" })?
+            server.names("a new key without a restart", "/me", new, 200, "ada")?
+            expect("two requests to the provider, not ${provider.seen.load(.SeqCst)}", provider.seen.load(.SeqCst) == 2)?
+            provider.stopped.store(true, .SeqCst)
+            server.names("a known key while the provider is away", "/me", new, 200, "ada")?
+            server.ends()?
+        }
+    }
+    let reasons = [text_at(line.get("fields") ?? .Null, "error").split(" ")[0].clone() for line in read_log(log)? if text_at(line, "msg") == "token refused"]
+    expect("the reasons in the log, not $reasons", std.text.join(reasons, " ") == "Error.InvalidSignature Error.InvalidSignature Error.InvalidIssuer Error.InvalidAudience Error.Expired")?
+    let own = settings.clone()
+    own.push(("PORT", "${free_port()?}"))
+    let refused = output(project, "$project/server", [], own, 30)?
+    expect("the service does not start without the provider:\n${refused.stderr}", code_of(refused) != 0 && !refused.timed_out && refused.stderr.contains("KeysUnavailable"))?
+}
+
+fn Server.names(s: Server, what: str, path: str, token: str, status: u64, name: str) needs { std.sys.Net, std.tasks.Tasks } fails { Refused } {
+    let reply = s.ask("GET $path", token)
+    expect("$status $name for $what, not ${reply.status} ${reply.body}", reply.status == status && !reply.json().is_null() && (status != 200 || text_at(reply.json(), "name") == name))?
+}

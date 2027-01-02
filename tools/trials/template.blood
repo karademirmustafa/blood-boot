@@ -13,12 +13,7 @@ const URL: str = "https://github.com/karademirmustafa/blood-boot.git"
 
 /// A Git repository with the modules as they are now, so that unmerged changes are tested too.
 fn publish(folder: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Refused, std.sys.IoError } {
-    for entry in std.fs_ops.walk_dir("$ROOT/packages")? {
-        if entry.is_dir { continue }
-        let copy = std.path.join(folder, entry.path["$ROOT/".len()..].clone())
-        std.sys.Fs.make_dir_all(std.path.parent(copy) ?? folder)?
-        std.sys.Fs.write(copy, std.sys.Fs.read(entry.path)?)?
-    }
+    copy_tree("packages", "$folder/packages")?
     for words in ["init -q -b main", "add -A", "-c user.name=test -c user.email=test@localhost commit -qm test"] { let _ = must(folder, "git", words.split(" "))? }
 }
 

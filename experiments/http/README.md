@@ -24,10 +24,10 @@ Blood also sends a `Date` header. `/plaintext` returns `Hello, World!`. Ctrl-C s
 From the repository root:
 
 ```sh
-python3 experiments/http/verify.py .blood-toolchain/blood
+(cd tools/trials && PATH="$PWD/../../.blood-toolchain:$PATH" blood run -- http)
 ```
 
-The script builds the server, sends real requests over one connection and compares status, body and headers. It covers both fixtures, `HEAD`, an unknown path, a wrong method and a clean stop on SIGTERM. It makes no performance claim.
+The trial builds the server, sends real requests over one connection and compares status, body and headers. It covers both fixtures, `HEAD`, an unknown path, a wrong method and a clean stop on SIGTERM. It makes no performance claim.
 
 ## What we learned
 

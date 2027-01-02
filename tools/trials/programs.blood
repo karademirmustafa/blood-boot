@@ -35,6 +35,17 @@ fn must(folder: str, program: str, args: Vec<str>, own: Vec<(str, str)> = []) ->
 
 fn blood(folder: str, words: str) needs { std.sys.Env, std.sys.Process, std.sys.Stdio } fails { Refused } { let _ = must(folder, "blood", words.split(" "))? }
 
+/// `from` is a folder of the repository.
+fn copy_tree(from: str, to: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let source = "$ROOT/$from"
+    for entry in std.fs_ops.walk_dir(source)? {
+        if entry.is_dir { continue }
+        let copy = "$to${entry.path[source.len()..]}"
+        std.sys.Fs.make_dir_all(std.path.parent(copy) ?? to)?
+        std.sys.Fs.write(copy, std.sys.Fs.read(entry.path)?)?
+    }
+}
+
 fn change(path: str, old: str, new: str) needs { std.sys.Fs } fails { Refused, std.sys.IoError, std.Malformed } {
     let text = std.sys.Fs.read_text(path)?
     expect("$path contains `$old` once", text.split(old).len() == 2)?
@@ -130,7 +141,10 @@ fn ask(port: u16, line: str, token: str, body: str = "", fields: Vec<(str, str)>
     if !token.is_empty() { head.push("Authorization: Bearer $token\r\n") }
     if !fields.any({ one => one.0 == "Content-Type" }) { head.push("Content-Type: application/json\r\n") }
     for (name, value) in fields { head.push("$name: $value\r\n") }
-    let text = exchange(port, "$head\r\n$body", "")
+    reply_of(exchange(port, "$head\r\n$body", ""))
+}
+
+fn reply_of(text: str) -> Reply {
     let parts = text.splitn("\r\n\r\n", 2)
     Reply { status: status_of(text), head: parts[0].clone(), body: (parts.get(1) ?? "").clone() }
 }
