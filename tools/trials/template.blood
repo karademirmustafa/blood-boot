@@ -1,0 +1,269 @@
+/// Builds a template as a project of its own, the way an agent would, and sends real requests.
+///
+/// `postgres` needs an empty database in DATABASE_URL and TEST_DATABASE_URL, which may be the same one. It also starts a PostgreSQL
+/// of its own to check encrypted connections, and a PgBouncer, so it needs their programs and openssl.
+/// `sqlite` needs the command `sqlite3`.
+namespace boot.trials
+
+/// The tokens of the two users that every server knows.
+const ADA: str = "secret"
+const BOB: str = "other"
+
+const URL: str = "https://github.com/karademirmustafa/blood-boot.git"
+
+/// A Git repository with the modules as they are now, so that unmerged changes are tested too.
+fn publish(folder: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Refused, std.sys.IoError } {
+    copy_tree("packages", "$folder/packages")?
+    for words in ["init -q -b main", "add -A", "-c user.name=test -c user.email=test@localhost commit -qm test"] { let _ = must(folder, "git", words.split(" "))? }
+}
+
+/// The programs and folders of one run.
+struct Trial { folder: str, tool: str, postgres: bool }
+
+/// A new project with the modules of this checkout.
+fn Trial.project(t: Trial, name: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Refused, std.sys.IoError, std.Malformed } {
+    let (project, source) = ("${t.folder}/$name", "file://${t.folder}/source")
+    let args: Vec<str> = ["new", project.clone(), "--modules", source.clone()]
+    if t.postgres { args.push("--postgres") }
+    let _ = must(t.folder, t.tool, args)?
+    let manifest = std.sys.Fs.read_text("$project/app/package.blood")?
+    expect("the four modules come from this checkout", !manifest.contains(URL) && manifest.split(source).len() == 5)?
+    project
+}
+
+fn Trial.boot(t: Trial, project: str, words: str) needs { std.sys.Env, std.sys.Process, std.sys.Stdio } fails { Refused } { let _ = must(project, t.tool, words.split(" "))? }
+
+fn try_template(folder: str, postgres: bool) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { Refused, std.sys.IoError, std.Malformed } {
+    let t = Trial { folder: folder.clone(), tool: "$folder/boot", postgres }
+    publish("$folder/source")?
+    blood("$ROOT/cli", "build -o ${t.tool}")?
+    t.refusals()?
+    t.removal()?
+    let project = t.project("project")?
+    t.resources(project)?
+    if !postgres {
+        // SQLite changes some tables only by building a new one while foreign keys are off.
+        let last = "Shelves.state_migration(12),\n"
+        change("$project/app/api.blood", last, "$last        sql.Migration { version: 13, name: \"rebuild_notes\", up: \"PRAGMA foreign_keys = OFF; CREATE TABLE new_notes(id INTEGER PRIMARY KEY, owner TEXT NOT NULL, text TEXT NOT NULL); INSERT INTO new_notes SELECT * FROM notes; DROP TABLE notes; ALTER TABLE new_notes RENAME TO notes\" },\n")?
+        std.sys.Fs.write("$project/app/migrate_tests.blood", std.sys.Fs.read("$ROOT/tools/migrate_tests.blood")?)?
+    }
+    for words in ["check", "lint", "test", "build --dev app.main -o server"] { blood(project, words)? }
+    if postgres { try_wrong_addresses(project)? }
+    t.waiting(project)?
+    t.log(project)?
+    try_server(project)?
+    try_limits(project)?
+    if postgres {
+        try_slow(project)?
+        try_certificates(folder, project)?
+        try_pooler(folder, project)?
+        try_ready(project)?
+    } else { try_unreadable(project)? }
+}
+
+/// Scripts see a refusal, and without a compiler the files stay and the message says how to go on.
+fn Trial.refusals(t: Trial) needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Refused, std.sys.IoError } {
+    let lonely = output(t.folder, t.tool, ["new", "lonely"], [("PATH", t.folder.clone())])?
+    expect("without a compiler the files stay, not ${lonely.stderr}", code_of(lonely) == 2 && lonely.stderr.contains("blood pkg lock") && std.sys.Fs.exists("${t.folder}/lonely/app/main.blood")?)?
+    expect("nothing is removed outside a project", code_of(output(t.folder, t.tool, ["remove", "notes"])?) == 2)?
+}
+
+/// A project without the sample works.
+fn Trial.removal(t: Trial) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Refused, std.sys.IoError, std.Malformed } {
+    let project = t.project("removal")?
+    t.boot(project, "add Task tasks title:text")?
+    t.boot(project, "remove notes")?
+    for words in ["check", "lint", "test"] { blood(project, words)? }
+}
+
+/// Several resources, so that each one finds those before it. cli/main_tests.blood covers what the tool refuses.
+fn Trial.resources(t: Trial, project: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Refused, std.sys.IoError, std.Malformed } {
+    for words in [
+        "Task tasks title:text:sort:max=80 done:bool:filter minutes:int:filter:sort:min=1:max=5",
+        "Partner partner_api quantity:int",
+        "OrderLine order_lines quantity:int:sort:min=10 task:tasks note:notes:optional code:text:unique:filter belongs_to:text:optional:max=80",
+        "Category categories name:text:sort:unique --writers admin",
+        "Shelf shelves category:categories co_owner:text size:int --writers shelf-keeper",
+        "Plan plans shelf:shelves title:text",
+        "Step steps plan:plans category:categories:filter:optional due:int:optional:filter:min=0 urgent:bool:optional title:text:sort",
+    ] { t.boot(project, "add $words")? }
+    let extensions: Vec<Vec<str>> = [
+        ["extend", "order_lines", "remark:text:optional", "level:int:default=3:max=9"],
+        ["extend", "shelves", "locked:bool:default=false", "state:text:default=in use"],
+    ]
+    for args in extensions { let _ = must(project, t.tool, args)? }
+    // Everyone may read the list of categories, as SKILL.md says.
+    let file = "$project/app/categories.blood"
+    let text = std.sys.Fs.read_text(file)?
+    let login = "        let _ = boot.auth.user(auth)?\n"
+    expect("the list of categories asks for a login", text.contains(login))?
+    std.sys.write_text(file, std.text.join(text.splitn(login, 2), ""))?
+    change(file, "@http.get(path: \"/\", body_plan: .Worker)\n", "@http.get(path: \"/\", public: true, body_plan: .Worker)\n")?
+    change("$project/app/categories_tests.blood", "assert http.call(.Get, \"/categories\").status == 401", "assert http.call(.Get, \"/categories\").status == 200")?
+}
+
+/// Changes the database behind the back of the server.
+fn Trial.statement(t: Trial, project: str, text: str) needs { std.sys.Env, std.sys.Process, std.sys.Stdio } fails { Refused } {
+    let _ = if t.postgres { must(project, "sh", ["-c", "psql -qXv ON_ERROR_STOP=1 \"$$DATABASE_URL\" -c \"$$0\"", text.clone()])? } else { must(project, "sqlite3", ["app.db", text.clone()])? }
+}
+
+/// Migrations at the same time wait for each other, on SQLite also beyond its timeout of 5 seconds.
+fn Trial.waiting(t: Trial, project: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.tasks.Tasks } fails { Refused, std.sys.IoError } {
+    let server = "$project/server"
+    let shown = output(project, server, ["pending"])?
+    expect("`pending` shows the first migration, not ${shown.stdout}${shown.stderr}", code_of(shown) == 0 && shown.stdout.contains("-- 1 create_notes\nCREATE TABLE notes("))?
+    let refused = output(project, server, [], [("API_TOKENS", "ada=secret")])?
+    expect("the server asks for the migration, not ${refused.stderr}", code_of(refused) != 0 && !refused.timed_out && refused.stderr.contains("run migrate first") && refused.stderr.contains("versions=1,"))?
+    if !t.postgres {
+        {
+            let command = std.sys.command("sqlite3")
+            command.args = ["app.db"]
+            command.cwd = project.clone()
+            let other = std.sys.spawn_io(command, std.sys.SpawnOptions.piped())?
+            defer { (move other).abort() }
+            other.write_all(std.bytes.of_str("BEGIN IMMEDIATE;\nSELECT 'locked';\n").view_of())?
+            let _ = other.read_stdout_within(mut std.bytes.Bytes.new(), 10_000_000_000)?
+            let waiting = start(project, server, ["migrate"], [], .Inherit)?
+            defer { (move waiting).abort() }
+            pause(7000)?
+            expect("migrate waits", waiting.try_wait()? is .None)?
+            other.write_all(std.bytes.of_str("ROLLBACK;\n").view_of())?
+            ends_well("The waiting migration", mut waiting, 30)?
+        }
+        for _ in 0..10 {
+            for entry in std.sys.Fs.list(project)? { if entry.name.starts_with("app.db") { std.sys.Fs.remove("$project/${entry.name}")? } }
+            migrate_at_once(project)?
+        }
+    }
+    migrate_at_once(project)?
+    expect("nothing is left to migrate", output(project, server, ["pending"])?.stdout == "Nothing to migrate\n")?
+}
+
+fn migrate_at_once(project: str) needs { std.sys.Env, std.sys.Process } fails { Refused, std.sys.IoError } {
+    let rivals: Vec<std.sys.IoChild> = []
+    defer { for rival in move rivals { (move rival).abort() } }
+    for _ in 0..4 { rivals.push(start(project, "$project/server", ["migrate"], [], .Inherit)?) }
+    for i in 0..4 { ends_well("One of four migrations", mut rivals[i], 60)? }
+}
+
+/// Without its table, requests fail. The log must name the route and the statement under the ID of each, but not what the user sent.
+fn Trial.log(t: Trial, project: str) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { Refused, std.sys.IoError, std.Malformed } {
+    t.statement(project, "ALTER TABLE notes RENAME TO gone")?
+    let file = "$project/server.log"
+    let server = serve(project, [], .File { path: file.clone() })?
+    defer { server.stop() }
+    let (port, ids) = (server.port, std.sync.Mutex.new(Vec<str>.new()))
+    std.tasks.parallel_for(20) { _ =>
+        let id = refused_id(ask(port, "POST /notes", ADA, "{\"text\":\"milk\"}"))
+        ids.with { all => all.push(id.clone()) }
+    }
+    let all = (move ids).into_inner()
+    server.ends()?
+    let text = std.sys.Fs.read_text(file)?
+    all.sort()
+    all.dedup()
+    expect("20 failures with an ID each", all.len() == 20 && !all.contains(""))?
+    expect("the log keeps what the user sent to itself:\n$text", !text.contains("milk") && !text.contains("secret"))?
+    for id in all {
+        let lines = [line.clone() for line in text.split("\n") if line.contains("span=$id")]
+        expect("the log explains $id:\n$text", lines.len() == 3 && lines[1].contains("database failure") && lines[1].contains("INSERT INTO notes") && lines[2].contains("method=POST route=/notes http_status=500"))?
+    }
+    t.statement(project, "ALTER TABLE gone RENAME TO notes")?
+}
+
+/// The ID of an unexpected failure, or nothing when the answer is another one.
+fn refused_id(reply: Reply) -> str { if reply.status == 500 && reply.header("Cache-Control") == "no-store" { reply.header("X-Request-Id") } else { "" } }
+
+/// A row that another program wrote with a wrong type must leave one reason in the log. Only SQLite stores it.
+fn try_unreadable(project: str) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { Refused, std.sys.IoError, std.Malformed } {
+    let _ = must(project, "sqlite3", ["app.db", "INSERT INTO notes(id, owner, text) VALUES(99, 'ada', x'ff')"])?
+    let file = "$project/server.log"
+    let server = serve(project, [], .File { path: file.clone() })?
+    defer { server.stop() }
+    let span = refused_id(server.ask("GET /notes/99", ADA))
+    server.ends()?
+    let text = std.sys.Fs.read_text(file)?
+    let errors = [line.clone() for line in text.split("\n") if line.contains("ERROR")]
+    expect("one reason in the log:\n$text", !span.is_empty() && errors.len() == 1 && errors[0].contains("error=Error.Decode") && errors[0].contains("span=$span"))?
+}
+
+fn try_server(project: str) needs { std.sys.Clock, std.sys.Env, std.sys.Net, std.sys.Process, std.tasks.Tasks } fails { Refused, std.sys.IoError } {
+    let server = serve(project, [], .Inherit)?
+    defer { server.stop() }
+    let note = "{\"text\":\"milk\"}"
+    server.answers(201, "POST /notes", ADA, note)?
+    server.answers(200, "GET /notes/1", ADA)?
+    server.answers(401, "GET /notes/1", "")?
+    server.answers(404, "GET /notes/2", ADA)?
+    // A browser asks without a token, and it sends text/plain to any site without asking.
+    let app = ("Origin", "https://app.example")
+    let asked = ask(server.port, "OPTIONS /notes", "", "", [app.clone(), ("Access-Control-Request-Method", "POST"), ("Access-Control-Request-Headers", "authorization")]).status
+    let used = ask(server.port, "GET /notes/1", ADA, "", [app.clone()]).status
+    let foreign = ask(server.port, "POST /notes", ADA, note, [("Content-Type", "text/plain"), ("Origin", "https://evil.example")]).status
+    expect("only the named origin may use the API, not $asked $used $foreign", asked == 204 && used == 200 && foreign == 403)?
+    let task = "{\"title\":\"milk\",\"done\":false,\"minutes\":5}"
+    server.answers(201, "POST /tasks", ADA, task)?
+    server.answers(200, "PUT /tasks/1", ADA, task)?
+    let tasks = server.ask("GET /tasks", ADA).json()
+    expect("the list has the one task, not ${tasks.encode()}", tasks == (std.json.Value.parse("[{\"id\":1,${task[1..]}]") ?? .Null))?
+    let line = "{\"quantity\":12,\"task_id\":1,\"note_id\":1,\"code\":\"a\"}"
+    server.answers(201, "POST /order_lines", ADA, line)?
+    server.answers(404, "POST /order_lines", ADA, line.replace(":1,", ":2,").replace("\"a\"", "\"b\""))?
+    server.answers(409, "POST /order_lines", ADA, line)?
+    let plain = server.ask("POST /order_lines", ADA, "{\"quantity\":12,\"task_id\":1,\"code\":\"c\"}")
+    server.answers(204, "DELETE /order_lines/${(plain.json().get("id") ?? .Null).encode()}", ADA)?
+    server.answers(409, "DELETE /tasks/1", ADA)?
+    server.answers(204, "DELETE /order_lines/1", ADA)?
+    server.answers(204, "DELETE /tasks/1", ADA)?
+    let category = "{\"name\":\"food\"}"
+    server.answers(403, "POST /categories", BOB, category)?
+    server.answers(201, "POST /categories", ADA, category)?
+    server.answers(200, "GET /categories/1", BOB)?
+    server.answers(200, "GET /categories", "")?
+    server.answers(401, "GET /categories/1", "")?
+    server.answers(401, "GET /shelves", "")?
+    server.ends()?
+}
+
+/// Oversized requests are refused, and clients that never finish theirs must not stop the others.
+fn try_limits(project: str) needs { std.sys.Clock, std.sys.Env, std.sys.Net, std.sys.Process, std.tasks.Tasks } fails { Refused, std.sys.IoError } {
+    let server = serve(project, [], .Null, 100)?
+    defer { server.stop() }
+    let post = "POST /notes HTTP/1.1\r\nHost: x\r\n"
+    for (what, wanted, rest) in [
+        ("a long body", 413u64, "Content-Length: 1048577\r\n\r\n"),
+        ("a long body in chunks", 413, "Transfer-Encoding: chunked\r\n\r\n${"10000\r\n${"a".repeat(65_536)}\r\n".repeat(17)}"),
+        ("a long header", 431, "X-Long: ${"a".repeat(40_000)}\r\n\r\n"),
+        ("101 headers", 431, "${"X-A: b\r\n".repeat(100)}\r\n"),
+        // Within the limits, the login refuses these.
+        ("100 headers", 401, "${"X-A: b\r\n".repeat(99)}\r\n"),
+        ("long cookies", 401, "Cookie: ${"a".repeat(30_000)}\r\n\r\n"),
+        ("the longest body", 401, "Content-Length: 1048576\r\n\r\n${"a".repeat(1_048_576)}"),
+    ] {
+        let status = status_of(exchange(server.port, "$post$rest", "\r\n"))
+        expect("$wanted for $what, not $status", status == wanted)?
+    }
+    {
+        let slow: Vec<std.os.Fd> = []
+        defer { for one in move slow { std.sys.Net.close_quiet(move one) } }
+        for _ in 0..50 {
+            slow.push(std.sys.Net.connect(std.sys.SocketAddr.localhost(server.port), .None)?)
+            std.sys.Net.send(slow[slow.len() - 1], std.bytes.of_str(post).view_of())?
+        }
+        expect("slow clients do not stop the others", server.get("/healthz", "") == 200)?
+        // More connections than the limit for open files block everyone, until they end. Linux lets new ones wait, macOS resets them.
+        for _ in 0..60 { slow.push(std.sys.Net.connect(std.sys.SocketAddr.localhost(server.port), .Some(std.os.Timespec { sec: 5, nsec: 0 }))?) }
+        // A busy machine may not have taken them all yet.
+        let tries: u64 = 0
+        while server.get("/healthz", "") != 0 {
+            tries += 1
+            expect("too many connections block the server", tries < 10)?
+            pause(200)?
+        }
+    }
+    let waited = std.time.Timer.start()
+    while server.get("/healthz", "") != 200 {
+        expect("the server recovers", waited.elapsed_ms() < 10_000)?
+        pause(100)?
+    }
+}

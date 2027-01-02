@@ -1,0 +1,72 @@
+/// Tests with real builds, ports and databases, too long for `blood test`.
+/// Run them in this directory with `blood` on the PATH: blood run -- sqlite
+namespace boot.trials
+
+const ROOT: str = "../.."
+
+struct Refused { reason: str }
+
+fn expect(what: str, holds: bool) fails { Refused } {
+    if !holds { fail Refused { reason: "Expected: $what" } }
+}
+
+fn say(line: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln(line) }
+
+fn pause(ms: i64) needs { std.tasks.Tasks } fails { Refused } {
+    std.tasks.sleep(std.time.millis(ms)) ?? ()
+    not_interrupted()?
+}
+
+/// After a signal, nothing new may start.
+fn not_interrupted() fails { Refused } {
+    if std.tasks.scope_cancelled() { fail Refused { reason: "Interrupted" } }
+}
+
+/// Returns what is wrong. Nothing means that the trial passed.
+fn run(name: str) -> str needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } {
+    let folder = std.path.join(std.sys.temp_dir(), "boot-trial-${std.sys.Process.pid()}")
+    defer { std.sys.Fs.remove_tree(folder) ?? () }
+    try {
+        std.sys.Fs.create_dir(folder)?
+        match name {
+            "sqlite" => try_template(folder, false)?,
+            "postgres" => try_template(folder, true)?,
+            "guide" => try_guide(folder)?,
+            "http" => try_http(folder)?,
+            "queries" => try_queries(folder)?,
+            "query-cost" => time_queries(folder)?,
+            "layers" => try_layers(folder)?,
+            "service-call" => try_service_call(folder)?,
+            "identity-provider" => try_identity_provider(folder)?,
+            _ => fail Refused { reason: "Name a trial: sqlite, postgres, guide, http, queries, query-cost, layers, service-call or identity-provider" },
+        }
+        if std.tasks.scope_cancelled() { "Interrupted" } else { "" }
+    } catch {
+        Refused { reason } => reason,
+        std.sys.IoError { kind, path } => "$path: $kind",
+        std.Malformed { .. } => "a file is not UTF-8 text",
+    }
+}
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        // A signal must not leave servers and the folder behind.
+        let signals = std.sys.Signals.open([.Int, .Term, .Hup])?
+        defer { std.sys.Signals.close(move signals) ?? () }
+        let environment = std.sys.Env.snapshot()
+        let name = std.os.args().get(0) ?? ""
+        let code = std.sync.Atomic.new(1u8)
+        scope {
+            let work = fork {
+                provide { std.sys.Env.Fixed(environment.clone()) } {
+                    let wrong = run(name)
+                    say(if wrong.is_empty() { "The trial passed" } else { wrong })
+                    if wrong.is_empty() { code.store(0, .Release) }
+                }
+            }
+            while !work.is_finished() && (std.sys.Signals.wait(signals, .Some(20_000_000)) ?? .None) is .None { }
+            work.cancel()
+        }
+        code.load(.Acquire)
+    }
+}

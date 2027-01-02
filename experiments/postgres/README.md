@@ -60,7 +60,7 @@ python3 experiments/postgres/verify.py .blood-toolchain/blood
 ## Limits
 
 - Passwords and TLS go through AWS-LC, which the compiler downloads and checks against a fixed hash. Blood describes its bindings to it as unaudited.
-- `sslmode=disable` is for a local database only. Use `sslmode=verify-full` elsewhere. [tools/test_tls.py](../../tools/test_tls.py) tests TLS with the template of the [skill](../../skills/blood-boot/SKILL.md), not with this app.
+- `sslmode=disable` is for a local database only. Use `sslmode=verify-full` elsewhere. [tools/trials](../../tools/trials/postgres.blood) tests TLS with the template of the [skill](../../skills/blood-boot/SKILL.md), not with this app.
 - A query may wait forever here. Add `&options=-c%20statement_timeout%3D5000` to the database address to end queries after 5 seconds with a 503. The template of the skill has a limit of 10 seconds. After SIGTERM, requests have 15 seconds to answer. The process then still waits for queries that run.
 - The driver keeps up to 10 connections per instance, so more than 10 threads wait for each other.
 - A connection lost during commit returns 503 although the transfer may be saved, so a retry can repeat it.

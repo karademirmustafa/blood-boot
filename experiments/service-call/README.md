@@ -7,10 +7,10 @@ A small service greets people whose names belong to another service. It shows wh
 From the repository root, with the [pinned toolchain](../toolchain/README.md):
 
 ```sh
-python3 experiments/service-call/verify.py .blood-toolchain/blood
+(cd tools/trials && PATH="$PWD/../../.blood-toolchain:$PATH" blood run -- service-call)
 ```
 
-The script plays the other service and counts the requests it gets.
+The trial plays the other service and counts the requests it gets.
 
 | The other service | GET | POST |
 |---|---|---|
@@ -27,7 +27,7 @@ A POST is not repeated, because it could have worked although its answer was los
 
 ## One trace
 
-`boot.web.Logged` continues the `traceparent` of a caller, and `boot.web.Traced` sends one with each attempt. In the JSON log, both services write the same `trace_id`, and the `parent_id` of a line names the step that caused it. The script checks that chain.
+`boot.web.Logged` continues the `traceparent` of a caller, and `boot.web.Traced` sends one with each attempt. In the JSON log, both services write the same `trace_id`, and the `parent_id` of a line names the step that caused it. The trial checks that chain.
 
 `Traced` logs a call until the headers of the answer arrive. If the body then breaks off, the log still says 200 for the call, and 503 for the request. `Retry` does not repeat such a call either.
 

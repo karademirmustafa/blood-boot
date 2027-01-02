@@ -14,8 +14,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
-import test_skill  # noqa: E402
-from test_tls import free_port  # noqa: E402
+import project as starter  # noqa: E402
 
 HEADERS = {"Authorization": "Bearer secret", "Content-Type": "application/json"}
 ROWS = 200_000
@@ -75,7 +74,7 @@ class Instance:
     running = []
 
     def __init__(self, project):
-        self.port, self.answers, self.slowest = free_port(), {}, 0
+        self.port, self.answers, self.slowest = starter.free_port(), {}, 0
         self.stop, self.lock = threading.Event(), threading.Lock()
         self.server = subprocess.Popen([project / "server"], stderr=subprocess.DEVNULL,
                                        env={**os.environ, "PORT": str(self.port), "API_TOKENS": "ada=secret"})
@@ -154,12 +153,12 @@ def fresh(old, rows):
 def main(compiler):
     with tempfile.TemporaryDirectory() as temporary:
         folder = Path(temporary)
-        test_skill.publish(folder / "source")
+        starter.publish(folder / "source")
         old = folder / "old"
-        subprocess.run(["cp", "-R", test_skill.SKILL / "template-postgres", old], check=True)
+        subprocess.run(["cp", "-R", starter.SKILL / "template-postgres", old], check=True)
         manifest = old / "app/package.blood"
-        manifest.write_text(manifest.read_text().replace(test_skill.URL, (folder / "source").as_uri()))
-        test_skill.run(compiler, "pkg", "lock", cwd=old)
+        manifest.write_text(manifest.read_text().replace(starter.URL, (folder / "source").as_uri()))
+        starter.run(compiler, "pkg", "lock", cwd=old)
         projects = [
             old,
             variant(old, folder / "at-once", AT_ONCE),
@@ -167,7 +166,7 @@ def main(compiler):
             variant(old, folder / "require", ADD + REQUIRE),
         ]
         for project in projects:
-            test_skill.run(compiler, "build", "app.main", "-o", "server", cwd=project)
+            starter.run(compiler, "build", "app.main", "-o", "server", cwd=project)
         _, at_once, add, require = projects
 
         fresh(old, ROWS)

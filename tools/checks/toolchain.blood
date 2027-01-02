@@ -4,8 +4,8 @@ namespace boot.checks
 const PIN: str = "tools/toolchain.json"
 const HOSTS: [str; 3] = ["linux-x86_64", "linux-arm64", "macos-arm64"]
 const UPSTREAM: str = "https://github.com/anomalyco/blood"
-/// The modules and the probe must name it.
-const NAMED: [str; 2] = ["workspace.blood", "experiments/toolchain/package.blood"]
+/// The modules, the probe and both templates must name it.
+const NAMED: [str; 4] = ["workspace.blood", "experiments/toolchain/package.blood", "skills/blood-boot/template/workspace.blood", "skills/blood-boot/template-postgres/workspace.blood"]
 /// Moskito's example keeps its own version.
 const OWN_VERSION: str = "experiments/addresses/moskito/"
 

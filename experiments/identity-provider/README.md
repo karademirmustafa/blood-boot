@@ -9,10 +9,10 @@ Services such as Auth0, Keycloak or Microsoft Entra sign in users and give them 
 From the repository root, with the [pinned toolchain](../toolchain/README.md) and OpenSSL:
 
 ```sh
-python3 experiments/identity-provider/verify.py .blood-toolchain/blood
+(cd tools/trials && PATH="$PWD/../../.blood-toolchain:$PATH" blood run -- identity-provider)
 ```
 
-The script plays the provider and signs tokens with OpenSSL.
+The trial plays the provider and signs tokens with OpenSSL.
 
 | Token | Answer |
 |---|---|
@@ -44,4 +44,4 @@ Checking a token takes processor time. On 2 threads with 16 connections, an oper
 - A token works until it expires, also after the user signed out at the provider. Keep their lifetime short.
 - The name of the user is `sub`. Roles are read from one place in the token, which `main` names. Other claims are not passed on.
 - A role that is taken away at the provider works until the token expires.
-- We tested no real provider. The script uses HTTP, a real service needs HTTPS.
+- We tested no real provider. The trial uses HTTP, a real service needs HTTPS.
