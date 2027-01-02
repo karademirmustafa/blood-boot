@@ -52,7 +52,7 @@ def build(compiler, work, measuring):
     seconds(blood_build, blood)  # Both also download what they need.
     seconds(spring_build, spring)
     if measuring:
-        builds("Blood Boot", blood_build, lambda: downloads_only(blood, work), blood, blood / "app/main.blood", XDG_CACHE_HOME=str(work / "cache"))
+        builds("Blood Boot", blood_build, lambda: downloads_only(blood, work), blood, blood / "app/notes.blood", XDG_CACHE_HOME=str(work / "cache"))
         builds("Spring Boot", spring_build, lambda: shutil.rmtree(spring / "target"), spring, spring / "src/main/java/app/Application.java")
     return blood / "server", spring
 
@@ -66,6 +66,7 @@ def seconds(command, project, **environment):
 def builds(name, command, clean, project, source, **environment):
     """Three first builds, and three after an edit that changes an answer."""
     first, edits, text = [], [], source.read_text()
+    assert "RETURNING id, text" in text, f"{source} has nothing to edit"
     for _ in range(3):
         clean()
         first.append(seconds(command, project, **environment))

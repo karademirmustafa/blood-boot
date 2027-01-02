@@ -1,4 +1,4 @@
-// The API of template-postgres with Fastify and pg: notes that belong to the caller.
+// Creates and reads notes like template-postgres, with Fastify and pg.
 import cluster from 'node:cluster'
 import { timingSafeEqual } from 'node:crypto'
 import Fastify from 'fastify'

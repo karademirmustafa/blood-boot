@@ -41,10 +41,33 @@ Both build their text when they run, and typed columns add more pieces. Use plai
 
 Blood prepares most queries once and keeps them. It prepares a query with `one_of` each time, because its length varies, and does the same with `sql.ident("owner")`.
 
+## Lists that a request can sort
+
+`boot.query.page` turns `?sort=-minutes&after=17` into an order and the rows that follow row 17. It refuses every column that the code does not list. The [resource generator](../../skills/blood-boot/SKILL.md#add-a-resource) writes such lists for fields marked with `:filter` or `:sort`, with an index for each.
+
+[lists.py](lists.py) generates one, fills it with 100,000 rows of one user and asks for 100 at a time. Median requests per second of three runs of 2 s with 8 connections, on 2027-01-02. The server, the load and PostgreSQL 16 share the 4 vCPU.
+
+| List | PostgreSQL | without the indexes | SQLite | without the indexes |
+|---|---|---|---|---|
+| By id | 17,729 | 19,385 | 6,137 | 6,214 |
+| Filtered by `minutes`, one value of 1,440 | 19,414 | 592 | 14,561 | 108 |
+| By `-minutes` | 16,218 | 189 | 8,067 | 117 |
+| By `minutes`, half way | 14,423 | 342 | 72 | 72 |
+| By `minutes`, filtered by `done` | 12,351 | 487 | 86 | 86 |
+
+One value of `minutes` has about 69 rows, the other lists return 100. On SQLite the last two read all rows of the user and then sort them, 11 to 14 ms of work for 100,000 rows. Blood's SQLite engine stops early only if the index covers every condition. With a few thousand rows per user that hardly matters. With many more, use PostgreSQL.
+
+```sh
+python3 experiments/queries/lists.py .blood-toolchain/blood
+```
+
+It needs Linux and `wrk`. With `--postgres` and an empty database in `DATABASE_URL` it also needs `psql`.
+
 ## Limits
 
+- `page` needs columns without NULL. If a row changes its place between two requests, the caller can miss it or see it twice.
 - Conditions name the table, so they do not work with an alias. Write a self-join with Blood's `Col.of`, or in plain SQL.
 - `same` refuses a link that can be missing, such as an `Option<i64>` to an `i64`. Write that join in plain SQL.
 - `.None` looks for NULL in `eq` and `ne` only. In `one_of` and `gt` it matches nothing, as in SQL.
 - `asc` and `desc` leave the place of NULL to the database: in `asc`, SQLite puts it first and PostgreSQL last. Use `sql.asc` or `sql.desc` where that matters. Blood's own `sql.desc` adds `NULLS LAST`, and then PostgreSQL 16 planned to sort a whole table of 100,000 rows in our trial instead of reading the last 100 from the index.
-- These queries are tested on SQLite. On PostgreSQL only the text of the conditions is tested.
+- The queries of this example run on SQLite. Lists from the generator are tested on PostgreSQL too.

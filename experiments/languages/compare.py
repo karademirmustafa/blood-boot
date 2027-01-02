@@ -57,7 +57,7 @@ def prepare(blood, work):
     publish = ["dotnet", "publish", "-c", "Release", "--nologo", "-v", "q"]
     native = [*publish, "-r", "linux-x64", "-p:PublishAot=true", "-o", "native"]
     builds = {
-        "Blood Boot": (compile_blood, boot, "app/main.blood", []),
+        "Blood Boot": (compile_blood, boot, "app/notes.blood", []),
         "plain Blood": (compile_blood, plain, "app/main.blood", []),
         "Go": (["go", "build", "-o", "notes", "."], work / "go", "main.go", [work / "go-cache"]),
         "Rust": (["cargo", "build", "--release", "--locked", "-q"], rust, "src/main.rs", [rust / "target"]),

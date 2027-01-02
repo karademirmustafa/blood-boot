@@ -1,4 +1,4 @@
-//! The API of template-postgres with axum and tokio-postgres: notes that belong to the caller.
+//! Creates and reads notes like template-postgres, with axum and tokio-postgres.
 use axum::{
     Extension, Json, Router,
     extract::{Path, Request, State, rejection::{JsonRejection, PathRejection}},

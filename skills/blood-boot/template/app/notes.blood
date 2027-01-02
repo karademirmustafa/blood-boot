@@ -1,0 +1,76 @@
+/// Notes that belong to the caller.
+namespace app
+
+@derive(sql.Row, std.Json)
+struct Note { id: i64, text: str }
+
+@derive(std.Json)
+struct Note.Input { text: str }
+
+@derive(http.Api)
+service Notes {
+    @http.get(path: "/")
+    @http.headers(auth: "Authorization")
+    @http.query_params(after)
+    fn list(auth: Option<str>, after: Option<i64>) -> Vec<Note> fails { boot.auth.Denied, boot.data.Database }
+
+    @http.post(path: "/", status: 201)
+    @http.headers(auth: "Authorization")
+    @http.body(input)
+    fn create(auth: Option<str>, input: Note.Input) -> Note fails { boot.auth.Denied, http.Answered, boot.data.Database }
+
+    @http.get(path: "/{id}")
+    @http.headers(auth: "Authorization")
+    fn get(auth: Option<str>, id: i64) -> Note fails { boot.auth.Denied, std.NotFound, boot.data.Database }
+
+    @http.put(path: "/{id}")
+    @http.headers(auth: "Authorization")
+    @http.body(input)
+    fn update(auth: Option<str>, id: i64, input: Note.Input) -> Note fails { boot.auth.Denied, std.NotFound, http.Answered, boot.data.Database }
+
+    @http.delete(path: "/{id}", status: 204)
+    @http.headers(auth: "Authorization")
+    fn delete(auth: Option<str>, id: i64) fails { boot.auth.Denied, std.NotFound, boot.data.Database }
+}
+
+layer Notes.Live: Notes needs { boot.auth.Auth, sql.Db, std.Log } {
+    /// At most 100 rows. Pass the last id as `after` to get the next ones.
+    fn list(auth: Option<str>, after: Option<i64>) -> Vec<Note> fails { boot.auth.Denied, boot.data.Database } {
+        let owner = boot.auth.user(auth)?
+        boot.data.stored(try sql"SELECT id, text FROM notes WHERE owner = $owner AND id > ${after ?? 0} ORDER BY id LIMIT 100".query_as<Note>())?
+    }
+
+    fn create(auth: Option<str>, input: Note.Input) -> Note fails { boot.auth.Denied, http.Answered, boot.data.Database } {
+        let owner = boot.auth.user(auth)?
+        let problems = boot.data.Problems.new()
+        let text = problems.text("text", input.text, 200)
+        problems.done()?
+        boot.data.stored(try sql"INSERT INTO notes(owner, text) VALUES($owner, $text) RETURNING id, text".returning_one<Note>())?
+    }
+
+    fn get(auth: Option<str>, id: i64) -> Note fails { boot.auth.Denied, std.NotFound, boot.data.Database } {
+        let owner = boot.auth.user(auth)?
+        boot.data.found(try sql"SELECT id, text FROM notes WHERE id = $id AND owner = $owner".query_opt<Note>())?
+    }
+
+    fn update(auth: Option<str>, id: i64, input: Note.Input) -> Note fails { boot.auth.Denied, std.NotFound, http.Answered, boot.data.Database } {
+        let owner = boot.auth.user(auth)?
+        let problems = boot.data.Problems.new()
+        let text = problems.text("text", input.text, 200)
+        problems.done()?
+        boot.data.found(try sql"UPDATE notes SET text = $text WHERE id = $id AND owner = $owner RETURNING id, text".returning_opt<Note>())?
+    }
+
+    fn delete(auth: Option<str>, id: i64) fails { boot.auth.Denied, std.NotFound, boot.data.Database } {
+        let owner = boot.auth.user(auth)?
+        if boot.data.stored(try sql"DELETE FROM notes WHERE id = $id AND owner = $owner".exec())? == 0 { fail std.NotFound {} }
+    }
+}
+
+fn Notes.migration(version: i64) -> sql.Migration {
+    sql.Migration {
+        version,
+        name: "create_notes",
+        up: "CREATE TABLE notes(id INTEGER PRIMARY KEY, owner TEXT NOT NULL, text TEXT NOT NULL); CREATE INDEX notes_owner ON notes(owner, id)",
+    }
+}

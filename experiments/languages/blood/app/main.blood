@@ -1,4 +1,4 @@
-/// The API of template-postgres with Blood's own packages and none of Blood Boot's.
+/// Creates and reads notes like template-postgres, with Blood's own packages and none of Blood Boot's.
 namespace app
 
 @derive(config.Config)

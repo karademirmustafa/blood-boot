@@ -29,6 +29,16 @@ blood build app.main -o server
 ./server migrate
 ```
 
+Each part has a file of its own in `app/`:
+
+| File | Contents |
+|---|---|
+| `main.blood` | Settings from environment variables, and how the app starts |
+| `api.blood` | The list of resources, and the history of the tables |
+| `notes.blood` | One resource: its JSON, its routes, its rules with the SQL, and its table |
+| `notes_tests.blood` | Requests that prove the above |
+| `package.blood` | The modules that the app uses |
+
 `blood pkg lock` downloads the modules and pins their exact versions. `./server migrate` creates the database file `app.db`. Start the server with one user, `ada`, and a token of your choice:
 
 ```sh
@@ -58,11 +68,12 @@ Give a type, a table and its fields:
 $ blood run ../blood-boot/skills/blood-boot/add_resource.blood -- Task tasks title:text minutes:int
 wrote app/tasks.blood
 wrote app/tasks_tests.blood
+wrote app/api.blood
 wrote app/main.blood
-wrote app/main_tests.blood
+wrote app/notes_tests.blood
 ```
 
-`app/tasks.blood` now lists, creates, reads, updates and deletes tasks. Each user sees only their own. The [skill](../../skills/blood-boot/SKILL.md#add-a-resource) explains links between resources and what the command refuses.
+`app/tasks.blood` has the same layout as `app/notes.blood`. It lists, creates, reads, updates and deletes tasks. Each user sees only their own. The [skill](../../skills/blood-boot/SKILL.md#add-a-resource) explains links between resources, lists that a request can filter and sort, and what the command refuses.
 
 ## 4. Change a rule
 

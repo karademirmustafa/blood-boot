@@ -33,3 +33,25 @@ test "a struct that does not fit the migrations is noticed" {
         }
     }
 }
+
+fn page(sort: str, after: Option<i64>) -> Vec<i64> needs { sql.Db } fails { sql.Error } {
+    let task = Task.c()
+    let part = boot.query.page(Task.table(), boot.query.ge(task.minutes, 0), sort, after, task.id, [boot.query.sortable(task.minutes), boot.query.sortable(task.title)]) ?? return [0]
+    [t.id for t in sql"SELECT ${Task.cols()} FROM tasks WHERE ${part.rows} ORDER BY ${part.order} LIMIT 2".query_as<Task>()?]
+}
+
+test "pages follow each other in every order" {
+    provide { std.sys.Host } {
+        provide { sql.sqlite.Memory } {
+            fill()?
+            assert page("id", .None)? == [1, 2]
+            assert page("id", .Some(2))? == [3]
+            assert page("-id", .Some(2))? == [1]
+            assert page("title", .None)? == [2, 1]
+            assert page("title", .Some(1))? == [3]
+            assert page("-title", .Some(3))? == [1, 2]
+            assert page("-minutes", .Some(3))? == [2, 1]
+            assert page("note", .None)? == [0]
+        }
+    }
+}

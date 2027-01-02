@@ -1,0 +1,19 @@
+/// The resources of the app, each in a file of its own, and the history of their tables.
+namespace app
+
+@derive(http.Api)
+service Api {
+    @http.mount(path: "/notes")
+    fn notes(mut r: http.At<Notes.Http.Routes>) -> http.Response
+}
+
+layer Api.Live: Api needs { Notes } {
+    fn notes(mut r: http.At<Notes.Http.Routes>) -> http.Response { Notes.Http.handle(mut r) }
+}
+
+/// Only add to this list. A database that already ran a version does not run it again.
+fn migrations() -> Vec<sql.Migration> {
+    [
+        Notes.migration(1),
+    ]
+}

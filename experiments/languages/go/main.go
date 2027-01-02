@@ -1,4 +1,4 @@
-// The API of template-postgres with Gin and pgx: notes that belong to the caller.
+// Creates and reads notes like template-postgres, with Gin and pgx.
 package main
 
 import (

@@ -1,4 +1,4 @@
-"""The API of template-postgres with FastAPI and asyncpg: notes that belong to the caller."""
+"""Creates and reads notes like template-postgres, with FastAPI and asyncpg."""
 import hmac
 import math
 import os

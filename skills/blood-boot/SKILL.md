@@ -12,7 +12,7 @@ Blood Boot is a set of small, independent modules on top of Blood's own `http` a
 | `boot.web` | `serve` with a clean stop, `serve_threads` for several requests at once, `Cors` for web pages on other origins, `Logged` for a log of each request, `Traced` for calls to other services, and `Health`, which answers `/healthz` |
 | `boot.auth` | `Tokens` and `Guard`: bearer tokens, checked before a handler runs. `Provider`: tokens of an [identity provider](#accept-tokens-of-an-identity-provider). `Limited`: a limit of requests per user, see [Deploy](#deploy) |
 | `boot.describe` | The API as an [OpenAPI document](#describe-the-api-as-openapi) for other languages and tools, or as short JSON |
-| `boot.query` | SQL conditions whose column and value must fit together, for filters that vary. Not part of the templates: add it to `app/package.blood` like `boot.data`, with the path `packages/query` and `caps: [.Clock]`. See this [example](https://github.com/karademirmustafa/blood-boot/tree/main/experiments/queries) |
+| `boot.query` | SQL conditions whose column and value must fit together, for filters that vary, and lists that a request can sort. See this [example](https://github.com/karademirmustafa/blood-boot/tree/main/experiments/queries) |
 | `boot.jobs` | [Scheduled work](#run-work-at-fixed-times) that runs once across instances, on PostgreSQL |
 | `boot.metrics` | Requests, errors and times by route for Prometheus. See [Deploy](#deploy) |
 | `boot.data` | `stored`, `found` and `text`: database results and input as 404, 409, 422, 500 or 503. `Problems`: every wrong field in one 422. `Logged`: failed SQL in the log |
@@ -25,7 +25,7 @@ Blood Boot is a set of small, independent modules on top of Blood's own `http` a
 
 ## Start a project
 
-Copy the [template](template) next to this file. It has one resource with an owner, a migration and a test.
+Copy the [template](template) next to this file. `app/main.blood` starts the app, `app/api.blood` lists its resources and migrations, and each resource has a file with its routes, rules, SQL and table, and one with its tests. `app/notes.blood` is an example, written by the script below.
 
 ```sh
 cp -r <this skill>/template my-api
@@ -45,7 +45,7 @@ curl http://127.0.0.1:8080/healthz
 curl -H 'Authorization: Bearer secret' -H 'Content-Type: application/json' -d '{"text":"milk"}' http://127.0.0.1:8080/notes
 ```
 
-For several instances, or a database on another machine, copy [template-postgres](template-postgres) instead. It is the same API on PostgreSQL and serves on `THREADS` threads, 4 by default. Set `DATABASE_URL` in place of `DATABASE_PATH`, and `TEST_DATABASE_URL` for `blood test`. Both need an `sslmode`, see [Deploy](#deploy). Each test replaces a schema named `test_<name>` in that database, so never point it at real data and run only one `blood test` on it at a time.
+For several instances, or a database on another machine, copy [template-postgres](template-postgres) instead. It is the same API on PostgreSQL, with the connection in `app/database.blood`, and serves on `THREADS` threads, 4 by default. Set `DATABASE_URL` in place of `DATABASE_PATH`, and `TEST_DATABASE_URL` for `blood test`. Both need an `sslmode`, see [Deploy](#deploy). Each test replaces a schema named `test_<name>` in that database, so never point it at real data and run only one `blood test` on it at a time.
 
 Keep the `blood check`, even if you only want the tests: in a project that was never checked, each test after an edit is [several times slower](https://github.com/karademirmustafa/blood-boot/tree/main/experiments/build-latency).
 
@@ -63,18 +63,26 @@ blood run <this skill>/add_resource.blood -- Step steps task:tasks title:text
 blood check && blood lint && blood test
 ```
 
-It writes `app/tasks.blood` with list, create, read, update and delete for the caller's own rows, a migration, and `app/tasks_tests.blood`. It also connects them in `app/main.blood` and the other files in `app/`. A link such as `task:tasks` becomes `task_id`. It must name a row of the same caller, otherwise the answer is 404. The first link also filters the list, as in `/steps?task_id=1`. A row that others link to cannot be deleted and answers 409.
+It writes `app/tasks.blood` with list, create, read, update and delete for the caller's own rows, a migration, and `app/tasks_tests.blood`. It also connects them in `app/api.blood`, `app/main.blood` and the other tests. A link such as `task:tasks` becomes `task_id`. It must name a row of the same caller, otherwise the answer is 404. The first link also filters the list, as in `/steps?task_id=1`. A row that others link to cannot be deleted and answers 409.
 
-It refuses names and projects that it can see do not fit, and then changes nothing. If `blood check` then does not know `boot.data.Problems`, your modules are older than this skill: run `blood pkg update`. Commit first, so that you can undo the rest. Text is trimmed and holds 1 to 200 characters. The result is ordinary code: read it, then change the rules to what the user asked for. The migration and the test fit the database of the template you started from. If `Api.Live` needs a service of yours whose layer is not called `<service>.Live`, correct that name in the new test. If a linked table has rules of its own, such as a `CHECK`, correct its rows there too.
+Mark a field to let requests filter or sort the list by it, or both:
+
+```sh
+blood run <this skill>/add_resource.blood -- Task tasks title:text:sort done:bool:filter minutes:int:filter:sort
+```
+
+`GET /tasks?done=true&sort=-minutes` then lists the longest finished ones first, 100 at a time. Pass the last `id` as `after` with the same filters to get the next ones. Another name in `sort` answers 422, and 404 means that the row `after` is gone, so start again. Each mark except a `bool` filter adds an index, which every write has to update, so mark only what the app needs. Lists on SQLite become [slow](https://github.com/karademirmustafa/blood-boot/tree/main/experiments/queries#lists-that-a-request-can-sort) with many thousand rows per user if they sort and filter at once.
+
+It refuses names and projects that it can see do not fit, and then changes nothing. If `blood check` then does not know a part of `boot.data` or `boot.query`, your modules are older than this skill: run `blood pkg update`. Commit first, so that you can undo the rest. Text is trimmed and holds 1 to 200 characters. The result is ordinary code: read it, then change the rules to what the user asked for. The migration and the test fit the database of the template you started from. If `Api.Live` needs a service of yours whose layer is not called `<service>.Live`, correct that name in the new test. If a linked table has rules of its own, such as a `CHECK`, correct its rows there too.
 
 ## Add an endpoint by hand
 
-Work in this order in `app/main.blood`. The compiler names each step you miss.
+Work in this order in the file of the resource, such as `app/notes.blood`. The compiler names each step you miss.
 
-1. Add a migration with the next version number. Never edit one that has been released.
+1. If the table changes, add a migration with the next version number to the list in `app/api.blood`. Never edit one that has been released.
 2. Describe the row with `@derive(sql.Row, std.Json)` and the request body with `@derive(std.Json)`.
-3. Declare the operation in `service Api` with its method, path and status. List every failure after `fails`.
-4. Implement it in `layer Api.Live`. Get the caller with `boot.auth.user(auth)?`, check the input with `boot.data.Problems`, and wrap a query in `boot.data.found(try ...)?` for one row or `boot.data.stored(try ...)?` for the rest. `exec()` returns the number of changed rows: after an `UPDATE` or `DELETE` of one row, `fail std.NotFound {}` when it is 0.
+3. Declare the operation in the service, such as `Notes`, with its method, path and status. List every failure after `fails`.
+4. Implement it in its layer, such as `Notes.Live`. Get the caller with `boot.auth.user(auth)?`, check the input with `boot.data.Problems`, and wrap a query in `boot.data.found(try ...)?` for one row or `boot.data.stored(try ...)?` for the rest. `exec()` returns the number of changed rows: after an `UPDATE` or `DELETE` of one row, `fail std.NotFound {}` when it is 0.
 
    `Problems` names every wrong field in one answer. Declare `http.Answered` in `fails`:
 
@@ -86,7 +94,7 @@ Work in this order in `app/main.blood`. The compiler names each step you miss.
    ```
 
    The answer is 422 with `"errors":[{"detail":"must be positive","pointer":"#/minutes"}]`. The compiler refuses code that forgets `done`, and a `?` between `new` and `done`. A missing field or a wrong type is refused by Blood before this code runs, one at a time, with its name in `field`. For a single value, `boot.data.text(value, max)?` answers a plain 422.
-5. Extend `app/main_tests.blood`: the normal case, no token (401), another user (404) and bad input (422).
+5. Extend `app/notes_tests.blood`: the normal case, no token (401), another user (404) and bad input (422).
 
 [This patch](https://github.com/karademirmustafa/blood-boot/blob/main/experiments/addresses/boot.patch) adds a nested resource with list, create, read and delete.
 
@@ -137,12 +145,12 @@ Pages must send the access token for your API, not the ID token. The name of the
 Other languages can generate a client from an OpenAPI document, and API tools can read it. `boot.describe` is not part of the templates:
 
 1. Add `boot.describe` to `app/package.blood` like `boot.data`, with the path `packages/describe`. Run `blood pkg lock`.
-2. Write `@derive(http.Api, boot.describe.Typed)` on `service Api`, and add `std.JsonSchema` next to `std.Json` on each type in it. The compiler names the types you miss. A query struct needs `std.Json` and `std.JsonSchema` too.
+2. Write `@derive(http.Api, boot.describe.Typed)` on `service Api` and on each resource, and add `std.JsonSchema` next to `std.Json` on each type in it. The compiler names the types you miss. A query struct needs `std.Json` and `std.JsonSchema` too.
 3. In `main`, put this before the check for unknown commands, and add `boot.describe.Unsupported` to what `main` fails with:
 
    ```blood
    if args == ["openapi"] {
-       let document = match try boot.describe.openapi(Api.Http.contract(), Api.types(), "1.0.0") {
+       let document = match try boot.describe.openapi(Api.Http.contract(), Api.types().mounted("/notes", Notes.types()), "1.0.0") {
            .Ok(json) => json,
            .Err(e) => { std.sys.Stdio.eprintln(e.reason); fail e },
        }
@@ -150,7 +158,7 @@ Other languages can generate a client from an OpenAPI document, and API tools ca
        return
    }
    ```
-4. Do step 2 for each service behind `@http.mount` as well, such as those that `add_resource.blood` wrote, and name it here: `Api.types().mounted("/tasks", Tasks.types())`.
+4. Do the same for each resource that you add: `.mounted("/tasks", Tasks.types())`.
 
 `server openapi` then prints the document and needs no settings and no database. Write it again after each change of the API. Read what it [leaves out](https://github.com/karademirmustafa/blood-boot/tree/main/experiments/openapi#limits), such as the body of a 422.
 
@@ -158,7 +166,7 @@ Other languages can generate a client from an OpenAPI document, and API tools ca
 
 - Put the caller in the `WHERE` clause. A row of another user must answer 404, like a row that does not exist.
 - Write values into SQL as `$name` or `${expression}` inside `sql"..."`. They become parameters. Never build the text yourself.
-- Keep the layer order `Tokens, Api.Live, Api.Http.App, Guard, Cors, Logged, Health`. `Guard` must wrap the app, `Cors` must wrap `Guard` because browsers ask for permission without a token, and `Health` must wrap `Guard` so that it stays open.
+- Keep the layer order `Tokens, Notes.Live, Api.Live, Api.Http.App, Guard, Cors, Logged, Health`. `Guard` must wrap the app, `Cors` must wrap `Guard` because browsers ask for permission without a token, and `Health` must wrap `Guard` so that it stays open.
 - After a 500 or 503, read the log on standard error. The `span` of a line is the `X-Request-Id` of the answer, so search for that. `boot.data.Logged` names the error and the SQL, without its parameters. It does write what stands in the SQL text itself, so keep secrets out of migrations. `stored` and `found` log a row that does not fit its struct, or is missing where the query needs one, without the SQL. Other errors of your own code are not logged, such as a wrong number of parameters.
 - Keep secrets in `std.Redacted<str>`, and never log them or write them into a file in the repository.
 

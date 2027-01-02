@@ -57,10 +57,10 @@ def main(compiler):
 
                 timed("clean", first)
                 timed("no change", first)
-                source = project / "app/main.blood"
+                source = project / "app/notes.blood"
                 text = source.read_text()
-                # The longest note changes from 200 to 300 characters, which the handler and its test both use.
-                assert text.count('problems.text("text", input.text, 200)') == 1
+                # The longest note changes from 200 to 300 characters, when it is created and when it changes.
+                assert text.count('problems.text("text", input.text, 200)') == 2
                 source.write_text(text.replace('problems.text("text", input.text, 200)', 'problems.text("text", input.text, 300)'))
                 timed("one line", after_edit)
                 shutil.rmtree(work)

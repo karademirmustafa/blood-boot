@@ -1,6 +1,6 @@
 # The same API in Go, Rust, .NET, Node.js and Python
 
-[template-postgres](../../skills/blood-boot/template-postgres) compared with a widely used framework of each language, and with [plain Blood](blood/app/main.blood) without our modules. Each app creates and reads notes, as the template did at commit 29884a4. [compare.py](compare.py) sends all of them the same 22 requests, and they must agree on every status and every successful answer. Only then does it measure. [Spring Boot](../spring-boot/README.md) has a page of its own.
+[template-postgres](../../skills/blood-boot/template-postgres) compared with a widely used framework of each language, and with [plain Blood](blood/app/main.blood) without our modules. Each app creates and reads notes. The template can also list, change and delete them, which it could not when these numbers were measured. [compare.py](compare.py) sends all of them the same 22 requests, and they must agree on every status and every successful answer. Only then does it measure. [Spring Boot](../spring-boot/README.md) has a page of its own.
 
 **Result** · Blood Boot answers the most reads per second of these frameworks, about 1.3 times as many as Node.js with 4 processes and 1.4 times as many as Rust, and uses the least CPU time. It needs 4 MB of memory, about as little as Rust. With its default of 4 threads, Rust writes faster and Go about as fast. With 10 threads, Blood Boot writes the fastest. After an edit, only Go builds clearly faster, and .NET has the fastest first build.
 

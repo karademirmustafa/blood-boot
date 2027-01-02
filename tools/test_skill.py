@@ -47,6 +47,24 @@ def status(request):
         return error.code
 
 
+def check_notes(compiler, template, folder, old):
+    """The resource of the template is what the script writes, also in an `old` project, which has its API in main.blood."""
+    shutil.copytree(template, folder)
+    for name in ("notes.blood", "notes_tests.blood"):
+        (folder / "app" / name).unlink()
+    for name in ("api.blood", "main.blood"):
+        file = folder / "app" / name
+        file.write_text(file.read_text().replace("Notes", "Others").replace("notes", "others"))
+    main, api = folder / "app/main.blood", folder / "app/api.blood"
+    if old:
+        main.write_text(main.read_text() + api.read_text().split("namespace app\n", 1)[1].replace("needs { Others }", "needs { boot.auth.Auth, sql.Db, std.Log, Others }"))
+        api.write_text("namespace app\n\nconst UNRELATED: u64 = 1\n")
+    run(compiler, "run", SKILL / "add_resource.blood", "--", "Note", "notes", "text:text", cwd=folder)
+    assert '@http.mount(path: "/notes")' in (main if old else api).read_text()
+    for name in ("notes.blood", "notes_tests.blood"):
+        assert (folder / "app" / name).read_text().replace("Others.Live, ", "") == (template / "app" / name).read_text(), name
+
+
 def add_resources(compiler, project):
     """Several resources, so that each one finds those before it. A refusal must leave every file as it was."""
     def add(*arguments):
@@ -55,19 +73,22 @@ def add_resources(compiler, project):
     def files():
         return {path.name: path.read_text() for path in (project / "app").iterdir()}
 
-    assert add("Task", "tasks", "title:text", "done:bool", "minutes:int") == 0
+    assert add("Task", "tasks", "title:text:sort", "done:bool:filter", "minutes:int:filter:sort") == 0
     assert add("Partner", "partner_api", "quantity:int") == 0
-    assert add("OrderLine", "order_lines", "quantity:int", "task:tasks", "note:notes") == 0
-    main = project / "app/main.blood"
-    main.write_text(main.read_text() + "\n@derive(Copy, Eq)\nenum Priority { Low, High }\n")
+    assert add("OrderLine", "order_lines", "quantity:int:sort", "task:tasks", "note:notes") == 0
+    api = project / "app/api.blood"
+    api.write_text(api.read_text() + "\n@derive(Copy, Eq)\nenum Priority { Low, High }\n")
     before = files()
-    assert "Tasks.migration(2),\n        PartnerApi.migration(3),\n        OrderLines.migration(4)," in before["main.blood"]
+    assert "Tasks.migration(2),\n        PartnerApi.migration(3),\n        OrderLines.migration(4)," in before["api.blood"]
     for refused in (
         ["Task", "tasks", "title:text"],
         ["Note", "other_notes", "title:text"],
         ["Order", "orders"],
         ["Order", "orders", "select:text"],
         ["Order", "orders", "total:float"],
+        ["Order", "orders", "total:int:sorted"],
+        ["Order", "orders", "sort:text"],
+        ["Order", "orders", "after:int:filter"],
         ["Order", "orders", "line:order_lines", "line_id:int"],
         ["Order", "orders", "total:int", "total:int"],
         ["Order", "../orders", "total:int"],
@@ -83,20 +104,22 @@ def add_resources(compiler, project):
     ):
         assert add(*refused) == 2, refused
         assert files() == before, refused
-    needs = "layer Api.Live: Api needs { boot.auth.Auth, sql.Db, std.Log, Tasks, PartnerApi, OrderLines }"
+    needs = "layer Api.Live: Api needs { Notes, Tasks, PartnerApi, OrderLines }"
     for old, new in (("fn migrations()", "fn changes()"), (needs, needs + " fails { X }")):
-        assert old in before["main.blood"]
-        main.write_text(before["main.blood"].replace(old, new))
+        assert old in before["api.blood"]
+        api.write_text(before["api.blood"].replace(old, new))
         changed = files()
         assert add("Order", "orders", "total:int") == 2
         assert files() == changed
-    main.write_text(before["main.blood"].replace("owner TEXT NOT NULL", "writer TEXT NOT NULL"))
+    api.write_text(before["api.blood"])
+    notes = project / "app/notes.blood"
+    notes.write_text(before["notes.blood"].replace("owner TEXT NOT NULL", "writer TEXT NOT NULL"))
     changed = files()
     assert add("Photo", "photos", "note:notes") == 2
     assert files() == changed
-    main.write_text(before["main.blood"])
-    tests = project / "app/main_tests.blood"
-    if "fn test_database(" in before[tests.name]:
+    notes.write_text(before["notes.blood"])
+    tests = project / "app/database_tests.blood"
+    if tests.exists():
         tests.write_text(before[tests.name].replace("fn test_database(", "fn database("))
         changed = files()
         assert add("Order", "orders", "total:int") == 2
@@ -240,10 +263,10 @@ def check_server(project):
 
 def rebuild_notes(project):
     """SQLite changes some tables only by building a new one while foreign keys are off."""
-    main, last = project / "app/main.blood", "OrderLines.migration(4),\n"
-    text = main.read_text()
+    api, last = project / "app/api.blood", "OrderLines.migration(4),\n"
+    text = api.read_text()
     assert text.count(last) == 1
-    main.write_text(text.replace(last, last + """        sql.Migration { version: 5, name: "rebuild_notes", up: "PRAGMA foreign_keys = OFF; CREATE TABLE new_notes(id INTEGER PRIMARY KEY, owner TEXT NOT NULL, text TEXT NOT NULL); INSERT INTO new_notes SELECT * FROM notes; DROP TABLE notes; ALTER TABLE new_notes RENAME TO notes" },
+    api.write_text(text.replace(last, last + """        sql.Migration { version: 5, name: "rebuild_notes", up: "PRAGMA foreign_keys = OFF; CREATE TABLE new_notes(id INTEGER PRIMARY KEY, owner TEXT NOT NULL, text TEXT NOT NULL); INSERT INTO new_notes SELECT * FROM notes; DROP TABLE notes; ALTER TABLE new_notes RENAME TO notes" },
 """))
 
 
@@ -273,10 +296,12 @@ def main(compiler, template):
     with tempfile.TemporaryDirectory() as temporary:
         source, project = Path(temporary, "source"), Path(temporary, "project")
         publish(source)
+        for old in (False, True):
+            check_notes(compiler, template, Path(temporary, f"notes-{old}"), old)
         shutil.copytree(template, project)
         manifest = project / "app/package.blood"
         text = manifest.read_text()
-        assert text.count(URL) == 3
+        assert text.count(URL) == 4
         manifest.write_text(text.replace(URL, source.as_uri()))
         add_resources(compiler, project)
         if "postgres" not in template.name:
