@@ -49,9 +49,9 @@ def start(server, running):
             time.sleep(0.01)
 
 
-def call(port, method, path, body=None):
+def call(port, method, path, body=None, headers={}):
     client = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
-    client.request(method, path, body and json.dumps(body), {"Content-Type": "application/json"})
+    client.request(method, path, body and json.dumps(body), {"Content-Type": "application/json", **headers})
     response = client.getresponse()
     data = response.read()
     client.close()
@@ -62,8 +62,9 @@ def healthy(port):
     return call(port, "GET", "/healthz")[0]
 
 
-def transfer(port, source, target, amount):
-    return call(port, "POST", "/transfers", {"from": source, "to": target, "amount": amount})[0]
+def transfer(port, source, target, amount, key=None):
+    return call(port, "POST", "/transfers", {"from": source, "to": target, "amount": amount},
+                {"Idempotency-Key": key} if key else {})[0]
 
 
 def balances(port):
@@ -132,7 +133,7 @@ def wait_for(statement, wanted):
 def break_migrations(server):
     """Kill a migration after it created its table, then start three at once. Leaves the database migrated."""
     schema = "SELECT to_regclass('accounts') IS NOT NULL, (SELECT count(*) FROM schema_migrations)"
-    undo = "DROP TABLE accounts; DELETE FROM schema_migrations"
+    undo = "DROP TABLE accounts, boot_repeats; DELETE FROM schema_migrations"
     query(undo)
     # The migration can read this table but waits before it records itself.
     lock = subprocess.Popen(["psql", os.environ["DATABASE_URL"], "-q"], stdin=subprocess.PIPE, text=True)
@@ -150,10 +151,10 @@ def break_migrations(server):
     subprocess.run([server, "migrate"], check=True, timeout=30)
 
     for _ in range(5):
-        query("DROP TABLE accounts, schema_migrations")
+        query("DROP TABLE accounts, boot_repeats, schema_migrations")
         rivals = [subprocess.Popen([server, "migrate"], stderr=subprocess.DEVNULL) for _ in range(3)]
         expect("exit codes", [rival.wait(timeout=30) for rival in rivals], [0, 0, 0])
-        expect("schema after three migrations at once", query(schema), "t|1")
+        expect("schema after three migrations at once", query(schema), "t|2")
 
 
 def expect(label, seen, wanted):
@@ -166,7 +167,7 @@ def main():
         api = subprocess.run([server, "describe"], env={}, check=True, capture_output=True, timeout=10).stdout
         expect("described routes", [(r["method"], r["path"], r["errors"]) for r in json.loads(api)["routes"]],
                [("GET", "/accounts/{id}", ["Database", "NotFound"]),
-                ("POST", "/transfers", ["Database", "InvalidTransfer", "NotFound"])])
+                ("POST", "/transfers", ["Database", "InvalidTransfer", "KeyReused", "NotFound"])])
         for _ in range(2):  # A repeated migration must change nothing.
             subprocess.run([server, "migrate"], check=True, timeout=30)
         break_migrations(server)
@@ -190,6 +191,24 @@ def main():
                         for i in range(400)]
             expect("concurrent transfers", {job.result() for job in jobs}, {204})
             expect("balances after them", balances(a), [900, 1100])
+
+            # The same request again, at both instances at once, moves the money once.
+            expect("failed transfer with a key", transfer(a, 2, 1, 5000, "k"), 409)
+            with ThreadPoolExecutor(16) as pool:
+                jobs = [pool.submit(transfer, (a, b)[i % 2], 2, 1, 1, f"k{i // 8}") for i in range(160)]
+            expect("repeated transfers", {job.result() for job in jobs}, {204})
+            expect("balances after 20 keys", balances(a), [920, 1080])
+            expect("other input under a used key", transfer(b, 2, 1, 2, "k0"), 422)
+            query("UPDATE boot_repeats SET ends = 0")
+            expect("the key a day later", transfer(b, 1, 2, 20, "k0"), 204)
+            expect("expired keys", query("SELECT count(*) FROM boot_repeats"), "1")
+
+            # The second waits for the first, which fails, and then tries itself.
+            lock = lock_account()
+            with ThreadPoolExecutor(2) as pool:
+                jobs = [pool.submit(transfer, port, 2, 1, 5000, "late") for port in (a, b)]
+                expect("the same overdraft twice", [job.result() for job in jobs], [409, 409])
+            lock.wait()
 
             # While transfers wait for a lock, every other request must still get its answer.
             for waiting, label, request, answer in ((1, "reads", balances, [900, 1100]), (20, "health checks", healthy, 200)):

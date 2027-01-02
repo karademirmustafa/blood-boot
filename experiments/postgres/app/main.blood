@@ -30,35 +30,42 @@ service Api {
     fn get_account(id: i64) -> Account fails { std.NotFound, boot.data.Database }
 
     @http.post(path: "/transfers", status: 204, body_plan: .Worker)
+    @http.headers(key: "Idempotency-Key")
     @http.body(input)
-    fn transfer(input: Transfer) fails { InvalidTransfer, std.NotFound, boot.data.Database }
+    fn transfer(key: Option<str>, input: Transfer) fails { InvalidTransfer, std.NotFound, boot.data.KeyReused, boot.data.Database }
 }
 
 const MAX_AMOUNT: i64 = 1_000_000_000
 
-layer Api.Live: Api needs { sql.Db, std.Log } {
+layer Api.Live: Api needs { sql.Db, std.Log, std.sys.Clock } {
     fn get_account(id: i64) -> Account fails { std.NotFound, boot.data.Database } {
         boot.data.found(try sql"SELECT id, balance FROM accounts WHERE id = $id".query_opt<Account>())?
     }
 
-    fn transfer(input: Transfer) fails { InvalidTransfer, std.NotFound, boot.data.Database } {
+    fn transfer(key: Option<str>, input: Transfer) fails { InvalidTransfer, std.NotFound, boot.data.KeyReused, boot.data.Database } {
         if input.amount <= 0 || input.amount > MAX_AMOUNT || input.from == input.to { fail InvalidTransfer {} }
-        if !boot.data.stored(try move_money(input))? { fail std.NotFound {} }
+        // This app has no login, so all callers share the keys.
+        let moved: Result<bool, sql.Error> = try { .Ok(move_money(boot.data.Once.new("transfer", "", key, input), input)?) } catch {
+            boot.data.KeyReused {} => fail boot.data.KeyReused {},
+            error => .Err(error),
+        }
+        if !boot.data.stored(move moved)? { fail std.NotFound {} }
     }
 }
 
-/// False when an account does not exist. Any failure undoes both updates.
-fn move_money(t: Transfer) -> bool needs { sql.Db } fails { sql.Error } {
+/// False when an account does not exist. Any failure undoes everything.
+fn move_money(once: boot.data.Once, t: Transfer) -> bool needs { sql.Db, std.sys.Clock } fails { sql.Error, boot.data.KeyReused } {
     // Every transfer locks the lower id first, so two opposite ones cannot block each other.
     let first = if t.from < t.to { (t.from, -t.amount) } else { (t.to, t.amount) }
     let second = if t.from < t.to { (t.to, t.amount) } else { (t.from, -t.amount) }
     try {
-        sql.tx(|mut tx| {
+        sql.tx_write(|mut tx: sql.Tx| -> bool {
+            if once.earlier<bool>(mut tx)? is .Some(moved) { return moved }
             for (id, change) in [first, second] {
                 if tx.exec(sql"UPDATE accounts SET balance = balance + $change WHERE id = $id")? == 0 { fail sql.Error.NotFound }
             }
+            once.done(mut tx, true)?
         })?
-        true
     } catch {
         sql.Error.NotFound => false,
         e => fail e,
@@ -76,6 +83,7 @@ fn migrations() -> Vec<sql.Migration> {
             name: "create_accounts",
             up: "CREATE TABLE accounts(id BIGINT PRIMARY KEY, balance BIGINT NOT NULL CHECK (balance >= 0)); INSERT INTO accounts VALUES (1, 1000), (2, 1000)",
         },
+        sql.Migration { version: 2, name: "repeats", up: boot.data.REPEATS },
     ]
 }
 

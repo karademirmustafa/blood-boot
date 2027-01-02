@@ -7,6 +7,7 @@ Several copies of one app serve the same data, and a failed transfer leaves no t
 - A transfer through one instance is visible at the other.
 - An overdraft (409) and a missing account (404) both fail after the first update. The balances stay as they were.
 - 400 transfers in both directions, sent by 16 clients, all succeed and add up.
+- A transfer with an `Idempotency-Key` moves the money once, even if it arrives eight times at both instances at the same moment. The same key with another amount answers 422.
 - While one transfer waits for a locked row, the same instance answers all other requests. While 20 wait, more than it has threads, it still answers every health check.
 - One instance keeps working after the other is killed.
 - An instance that receives SIGTERM finishes a transfer that waits for the database, then exits with code 0.
@@ -36,6 +37,16 @@ Each instance handles 10 requests at once by default, as many as the pool has co
 
 Median and range of three runs on a 4 vCPU Linux machine, which also ran PostgreSQL and the load. Each run was `wrk -t1 -c32 -d3s --latency http://127.0.0.1:8080/accounts/1`. One thread per core is fastest when every query is as short as this one, but then a few slow queries hold up all others that need the database. Measure your own.
 
+## Cost of a key
+
+| Transfer | Median | p99 |
+|---|---|---|
+| Without a key | 1.1 to 1.4 ms | 2.5 to 3.3 ms |
+| With a new key | 2.1 to 2.7 ms | 4.1 to 5.0 ms |
+| Repeated | 1.3 ms | 2.6 to 3.0 ms |
+
+Three runs of 3,000 requests each, one at a time over one connection, on the machine above. Each new key also removes up to 100 that are older than a day. With 200,000 of them to remove, the median was 4.9 ms until they were gone.
+
 ## For agents
 
 The app's `describe` command prints the API as JSON and needs no database:
@@ -63,7 +74,7 @@ python3 experiments/postgres/verify.py .blood-toolchain/blood
 - `sslmode=disable` is for a local database only. Use `sslmode=verify-full` elsewhere. [tools/trials](../../tools/trials/postgres.blood) tests TLS with the template of the [skill](../../skills/blood-boot/SKILL.md), not with this app.
 - A query may wait forever here. Add `&options=-c%20statement_timeout%3D5000` to the database address to end queries after 5 seconds with a 503. The template of the skill has a limit of 10 seconds. After SIGTERM, requests have 15 seconds to answer. The process then still waits for queries that run.
 - The driver keeps up to 10 connections per instance, so more than 10 threads wait for each other.
-- A connection lost during commit returns 503 although the transfer may be saved, so a retry can repeat it.
+- A connection lost during commit returns 503 although the transfer may be saved, so send an `Idempotency-Key` and repeat the request with the same one. This app has no login, so all callers share the keys: use random ones.
 - The app has no login. Keep it on a private address.
 - Run `migrate` once per release, before the new version starts. Each migration is saved completely or not at all, also if the process is killed. If several start at once, one works and the others wait for it. Blood's own `sql.migrate` only promises that for one process at a time, so use `boot.data.migrate`.
 - We did not test a database restart with this app, only with the [template](../kubernetes/README.md).
