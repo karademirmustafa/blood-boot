@@ -1,0 +1,15 @@
+/// An interceptor: code that runs around every request.
+namespace app
+
+/// Refuses a request that does not say which program sent it, and marks every answer with the version of the API.
+layer NeedsClient: http.App needs { http.App } fails { http.RouteConflict } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { http.App.routes(mut b)? }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        let answer = match req.header("X-Client") {
+            .Some(_) => http.App.handle(mut req),
+            .None => http.problem(400u16, "X-Client is missing"),
+        }
+        answer.with_header("X-Api-Version", "1")
+    }
+}

@@ -1,0 +1,67 @@
+namespace app
+
+test "a request passes every layer" {
+    provide { std.sys.Host } {
+        provide { sql.sqlite.MemoryWith(.{ migrations: migrations() }), std.Log.Null, boot.auth.Tokens(std.Redacted.new("ada=ada-token,bob=bob-token")), Store.Sql, Orders.Live, Api.Live, Api.Http.App, NeedsClient, boot.auth.Guard } {
+            let ada = "Authorization: Bearer ada-token\r\nContent-Type: application/json\r\nX-Client: test\r\n"
+            let bob = "Authorization: Bearer bob-token\r\nX-Client: test\r\n"
+            let order = r#"{"id":1,"product":"tea","count":2,"total":"5.00"}"#
+            let placed = http.call(.Post, "/orders", ada, r#"{"product":"tea","count":2}"#)
+            assert placed.status == 201
+            assert placed.headers.contains("Location: /orders/1\r\n") && placed.headers.contains("X-Api-Version: 1\r\n")
+            assert placed.body.as_bytes().to_str()? == order
+            assert http.call(.Get, "/orders/1", ada).body.as_bytes().to_str()? == order
+            assert http.call(.Get, "/orders/1", bob).status == 404
+
+            let refused = http.call(.Post, "/orders", ada, r#"{"product":"tea","count":2}"#)
+            assert refused.status == 409
+            assert refused.body.as_bytes().to_str()? == r#"{"title":"Conflict","status":409,"detail":"only 1 left"}"#
+            assert http.call(.Post, "/orders", ada, r#"{"product":"ink","count":2}"#).status == 404
+            assert http.call(.Post, "/orders", ada, r#"{"product":"tea","count":0}"#).status == 422
+
+            let anonymous = http.call(.Get, "/orders/1", "Authorization: Bearer ada-token\r\n")
+            assert anonymous.status == 400 && anonymous.headers.contains("X-Api-Version: 1\r\n")
+            assert http.call(.Get, "/orders/1", "X-Client: test\r\n").status == 401
+        }
+    }
+}
+
+test "a failed order leaves the stock as it was" {
+    provide { std.sys.Host } {
+        provide { sql.sqlite.MemoryWith(.{ migrations: migrations() }), std.Log.Null, Store.Sql } {
+            // The table refuses more than 100, after the stock was already reduced.
+            let _ = sql"UPDATE products SET stock = 500".exec()?
+            assert (try Store.take("ada", "tea", 101)) is .Err(_)
+            assert Store.left("tea")? == .Some(500)
+        }
+    }
+}
+
+/// Replaces the database in a test of the rules.
+layer Store.Empty: Store {
+    fn take(user: str, product: str, count: i64) -> Option<Order> fails { boot.data.Database } { .None }
+    fn left(product: str) -> Option<i64> fails { boot.data.Database } { if product == "tea" { .Some(0) } else { .None } }
+    fn get(user: str, id: i64) -> Option<Order> fails { boot.data.Database } { fail boot.data.Database.Unavailable }
+}
+
+test "the rules work without a database" {
+    provide { Store.Empty, Orders.Live } {
+        assert try { let _ = Orders.place("ada", "tea", 1)?; false } catch { OutOfStock { left } => left == 0, error => fail error }
+        assert try { let _ = Orders.place("ada", "ink", 1)?; false } catch { std.NotFound {} => true, error => fail error }
+    }
+}
+
+fn add_product(name: str) needs { sql.Db } fails { sql.Error } { let _ = sql"INSERT INTO products VALUES ($name, 1, 1)".exec()? }
+
+test "another function joins a transaction through InTx" {
+    provide { std.sys.Host } {
+        provide { sql.sqlite.MemoryWith(.{ migrations: migrations() }) } {
+            let failed: Option<()> = try sql.tx_write(|mut tx: sql.Tx| {
+                provide { sql.InTx(tx.id()) } { add_product("ink")? }
+                fail sql.Error.NotFound
+            })
+            assert failed is .None
+            assert sql"SELECT count(*) FROM products WHERE name = 'ink'".scalar<i64>()? == 0
+        }
+    }
+}

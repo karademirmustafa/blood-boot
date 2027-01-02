@@ -1,0 +1,22 @@
+/// The rules. Nothing here knows HTTP or SQL, so the tests can replace the store.
+namespace app
+
+struct Order { id: i64, product: str, count: i64, cents_each: i64 }
+
+@derive(Copy)
+struct OutOfStock { left: i64 }
+
+service Orders {
+    fn place(user: str, product: str, count: i64) -> Order fails { std.NotFound, OutOfStock, boot.data.Database }
+    fn get(user: str, id: i64) -> Order fails { std.NotFound, boot.data.Database }
+}
+
+layer Orders.Live: Orders needs { Store } {
+    fn place(user: str, product: str, count: i64) -> Order fails { std.NotFound, OutOfStock, boot.data.Database } {
+        if Store.take(user, product, count)? is .Some(order) { return order }
+        let left = Store.left(product)? ?? fail std.NotFound {}
+        fail OutOfStock { left }
+    }
+
+    fn get(user: str, id: i64) -> Order fails { std.NotFound, boot.data.Database } { Store.get(user, id)? ?? fail std.NotFound {} }
+}

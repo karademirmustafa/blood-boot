@@ -1,0 +1,47 @@
+/// Data access: the only file with SQL.
+namespace app
+
+service Store {
+    /// Takes the products and writes the order, both or neither. `None` when too few are left.
+    fn take(user: str, product: str, count: i64) -> Option<Order> fails { boot.data.Database }
+    fn left(product: str) -> Option<i64> fails { boot.data.Database }
+    fn get(user: str, id: i64) -> Option<Order> fails { boot.data.Database }
+}
+
+@derive(sql.Row)
+struct OrderRow { id: i64, product: str, count: i64, cents_each: i64 }
+
+fn OrderRow.order(move row: OrderRow) -> Order { Order { id: row.id, product: row.product, count: row.count, cents_each: row.cents_each } }
+
+layer Store.Sql: Store needs { sql.Db, std.Log } {
+    fn take(user: str, product: str, count: i64) -> Option<Order> fails { boot.data.Database } {
+        boot.data.stored(try take(user, product, count))?
+    }
+
+    fn left(product: str) -> Option<i64> fails { boot.data.Database } {
+        boot.data.stored(try sql"SELECT stock FROM products WHERE name = $product".scalar_opt<i64>())?
+    }
+
+    fn get(user: str, id: i64) -> Option<Order> fails { boot.data.Database } {
+        let row = boot.data.stored(try sql"SELECT id, product, count, cents_each FROM orders WHERE id = $id AND owner = $user".query_opt<OrderRow>())?
+        match row { .Some(found) => .Some(found.order()), .None => .None }
+    }
+}
+
+/// Any failure undoes both statements.
+fn take(user: str, product: str, count: i64) -> Option<Order> needs { sql.Db } fails { sql.Error } {
+    sql.tx_write(|mut tx: sql.Tx| -> Option<Order> {
+        if tx.exec(sql"UPDATE products SET stock = stock - $count WHERE name = $product AND stock >= $count")? == 0 { return .None }
+        .Some(tx.returning_one<OrderRow>(sql"INSERT INTO orders(owner, product, count, cents_each) SELECT $user, name, $count, cents FROM products WHERE name = $product RETURNING id, product, count, cents_each")?.order())
+    })?
+}
+
+fn migrations() -> Vec<sql.Migration> {
+    [
+        sql.Migration {
+            version: 1,
+            name: "create_shop",
+            up: "CREATE TABLE products(name TEXT PRIMARY KEY, cents INTEGER NOT NULL, stock INTEGER NOT NULL); INSERT INTO products VALUES ('tea', 250, 3); CREATE TABLE orders(id INTEGER PRIMARY KEY, owner TEXT NOT NULL, product TEXT NOT NULL, count INTEGER NOT NULL CHECK (count <= 100), cents_each INTEGER NOT NULL)",
+        },
+    ]
+}

@@ -2,7 +2,7 @@
 
 Blood Boot is at the feasibility stage. Its modules, a project template and a generator for new resources work today. Nothing is released yet, and names can change.
 
-Start with [Build your first API](first-api.md). It goes from a clean checkout to a tested API with a login and a database.
+Start with [Build your first API](first-api.md). It goes from a clean checkout to a tested API with a login and a database. If you know Spring Boot, [Find each layer](layers.md) lists the counterpart of each part.
 
 ## What each part is for
 
@@ -22,4 +22,4 @@ The web side is a project of its own, [Veinlet](https://github.com/karademirmust
 
 ## What these guides promise
 
-CI runs every command of [Build your first API](first-api.md) after the installation and compares the output with the page. Planned parts are marked as planned and have no instructions. Blood is pre-alpha, so expect a guide to change when the pinned version does.
+CI runs every command of [Build your first API](first-api.md) after the installation and compares the output with the page. It also tests the app that [Find each layer](layers.md) quotes. Planned parts are marked as planned and have no instructions. Blood is pre-alpha, so expect a guide to change when the pinned version does.
