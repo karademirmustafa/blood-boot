@@ -247,6 +247,26 @@ def rebuild_notes(project):
 """))
 
 
+def check_waiting(project, postgres):
+    """Migrations at the same time wait for each other, on SQLite also beyond its timeout of 5 seconds."""
+    def migrate():
+        return subprocess.Popen([project / "server", "migrate"], cwd=project)
+
+    if not postgres:
+        with contextlib.closing(sqlite3.connect(project / "app.db", isolation_level=None)) as other:
+            other.execute("BEGIN IMMEDIATE")
+            waiting = migrate()
+            time.sleep(7)
+            assert waiting.poll() is None, "migrate must wait"
+            other.execute("ROLLBACK")
+            assert waiting.wait(timeout=30) == 0
+        for _ in range(10):
+            for file in project.glob("app.db*"):
+                file.unlink()
+            assert [rival.wait(timeout=60) for rival in [migrate() for _ in range(4)]] == [0] * 4
+    assert [rival.wait(timeout=60) for rival in [migrate() for _ in range(4)]] == [0] * 4
+
+
 def main(compiler, template):
     version = json.loads((ROOT / "tools/toolchain.json").read_text())["version"]
     assert re.findall(r'toolchain: "(.+?)"', (template / "workspace.blood").read_text()) == [version]
@@ -261,6 +281,7 @@ def main(compiler, template):
         add_resources(compiler, project)
         if "postgres" not in template.name:
             rebuild_notes(project)
+            shutil.copy(ROOT / "tools/migrate_tests.blood", project / "app")
         for command in (["pkg", "lock"], ["check"], ["lint"], ["test"], ["build", "--dev", "app.main", "-o", "server"]):
             run(compiler, *command, cwd=project)
         if "postgres" in template.name:
@@ -271,8 +292,7 @@ def main(compiler, template):
                 refused = subprocess.run([compiler, "test"], cwd=project, env=changed, capture_output=True, text=True, timeout=300)
                 assert refused.returncode != 0 and error in refused.stdout + refused.stderr
         check_log(project)
-        rivals = [subprocess.Popen([project / "server", "migrate"], cwd=project) for _ in range(4)]
-        assert [rival.wait(timeout=60) for rival in rivals] == [0] * 4, "migrations at the same time must wait for each other"
+        check_waiting(project, "postgres" in template.name)
         check_server(project)
         check_limits(project)
         if "postgres" in template.name:

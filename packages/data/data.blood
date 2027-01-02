@@ -34,23 +34,48 @@ pub fn found<T>(move result: Result<Option<T>, sql.Error>) -> T needs { std.Log 
 /// Any number works, as long as everything that migrates one database uses the same.
 const MIGRATION_LOCK: i64 = 4776211806351
 
+/// SQLite gives up waiting after its busy timeout, 5 seconds by default. So this is 10 minutes.
+const SQLITE_WAITS: u64 = 120
+
 /// `sql.migrate` for several processes at once: one applies a migration while the others wait, and
 /// then they find nothing to do. Each migration keeps a transaction of its own.
 pub fn migrate(migrations: [sql.Migration]) -> u64 needs { sql.Db } fails { sql.Error } {
-    let sqlite = sql.Db.dialect() is .Sqlite
-    let count: u64 = 0
-    for i in 0..migrations.len() {
-        count += match try migrate_alone(migrations[0..i + 1]) {
-            .Ok(applied) => applied
-            .Err(.Transaction) if sqlite => migrate_unlocked(migrations[0..i + 1])?
-            .Err(e) => fail e
-        }
+    // Two branches can add the same version. Notice that before the first of them is saved.
+    for i in 1..migrations.len() {
+        if migrations[i].version <= migrations[i - 1].version { fail sql.Error.Usage }
     }
+    let count: u64 = 0
+    for i in 0..migrations.len() { count += migrate_last(migrations[0..i + 1])? }
     count
 }
 
+/// Applies the last one, because those before it are already saved.
+priv fn migrate_last(migrations: [sql.Migration]) -> u64 needs { sql.Db } fails { sql.Error } {
+    if !(sql.Db.dialect() is .Sqlite) { return migrate_locked(migrations)? }
+    for _ in 0..SQLITE_WAITS {
+        match try migrate_sqlite(migrations) {
+            .Ok(applied) => return applied
+            .Err(.Busy) => {}
+            .Err(e) => fail e
+        }
+    }
+    fail .Busy
+}
+
+/// SQLite cannot turn off foreign keys inside a transaction, so such a migration runs without the lock.
+/// If it fails, another process may have applied it, and then nothing is left to do.
+priv fn migrate_sqlite(migrations: [sql.Migration]) -> u64 needs { sql.Db } fails { sql.Error } {
+    match try migrate_locked(migrations) {
+        .Ok(applied) => return applied
+        .Err(.Transaction) => {}
+        .Err(e) => fail e
+    }
+    let error = match try sql.migrate(migrations) { .Ok(applied) => return applied, .Err(e) => e }
+    match try migrate_locked(migrations) { .Ok(applied) => applied, .Err(_) => fail error }
+}
+
 /// The lock ends with the transaction, also after a crash. SQLite locks the whole file by itself.
-priv fn migrate_alone(migrations: [sql.Migration]) -> u64 needs { sql.Db } fails { sql.Error } {
+priv fn migrate_locked(migrations: [sql.Migration]) -> u64 needs { sql.Db } fails { sql.Error } {
     sql.tx_write({ mut tx =>
         provide { sql.InTx(tx.id()) } {
             if sql.Db.dialect() is .Postgres {
@@ -59,13 +84,6 @@ priv fn migrate_alone(migrations: [sql.Migration]) -> u64 needs { sql.Db } fails
             sql.migrate(migrations)?
         }
     })?
-}
-
-/// SQLite cannot turn off foreign keys inside a transaction, so such a migration cannot wait for the
-/// lock. If it fails, another process may have applied it, and then nothing is left to do.
-priv fn migrate_unlocked(migrations: [sql.Migration]) -> u64 needs { sql.Db } fails { sql.Error } {
-    let error = match try sql.migrate(migrations) { .Ok(applied) => return applied, .Err(e) => e }
-    match try migrate_alone(migrations) { .Ok(applied) => applied, .Err(_) => fail error }
 }
 
 /// Writes failed statements to `std.Log`, because the caller learns only the status.
