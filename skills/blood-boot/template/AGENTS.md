@@ -16,6 +16,7 @@ boot add Shelf shelves name:text:unique                                  # new t
 boot add Book books title:text:max=80 shelf:shelves pages:int:optional   # with a link to a shelf
 boot extend books state:text:default=new                                 # new fields that clients may set
 blood check && blood lint && blood test                                  # after each change
+boot dev                                                                 # while you work: builds, migrates and restarts after each save, token `dev`
 blood build app.main -o server                                           # ./server migrate, then ./server
 ```
 

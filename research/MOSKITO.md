@@ -19,7 +19,7 @@ Reviewed on 2027-01-02. [Moskito](https://github.com/DarthBenro008/moskito/tree/
 | Find changes that break clients | No, BB-054 | Yes, and a review of a patch |
 | What a change of the code affects | With the compiler's `blood show --callers --all`, for [most definitions](../experiments/change-impact/README.md) | `impact` planned |
 | Try requests on an empty or copied database | No, BB-058 | Yes, with SQLite |
-| Build, migrate and restart on save | No, BB-057 | Yes |
+| Build, migrate and restart on save | Yes, `boot dev` | Yes |
 | Check the toolchain, settings, database and port, and suggest fixes | No, BB-065 | Yes, `doctor` |
 | JSON output of the tools | Of the compiler and `boot.describe` | Of every command except `dev` |
 | Try the generator without writing files | No | Yes, `--dry-run` |
