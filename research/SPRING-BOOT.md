@@ -20,6 +20,7 @@ Reviewed on 2027-01-02. The goal is to offer what comparable frameworks offer, e
 |---|---|
 | `webmvc`, `jackson` | Typed routes and JSON from Blood's `http` package, served by `boot.web` |
 | `cache` with Caffeine | `boot.cache`, one query for a missing value, a limit in bytes and seconds, hits and misses as metrics |
+| `cache` with Redis, near caches (Hazelcast, Infinispan) | `boot.redis`, an optional package: Redis alone or behind the memory of each instance, which drops a value about 20 ms after a write elsewhere |
 | `validation`, Bean Validation | `@rules.Rules` on the field, every wrong field in one answer, and the rules in OpenAPI |
 | `jdbc`, `flyway` | Blood's `sql` package with migrations, on SQLite and PostgreSQL, and `boot.data`, which shows pending ones and answers errors |
 | QueryDSL, jOOQ | `boot.query`: conditions, order and joins with typed columns beside plain SQL |
@@ -68,7 +69,7 @@ BB-115 then measures the complete core next to Spring Boot.
 | Feature | Found in | Blood has | Task |
 |---|---|---|---|
 | **Data** |  |  |  |
-| State shared by instances | `data-redis`, Laravel | `redis` | BB-079, BB-092 |
+| Request limits shared by instances | `data-redis`, Laravel | `redis` | BB-079 |
 | MySQL and MariaDB, SQL Server, Oracle | Spring Boot, Quarkus, Django in part | The SQL dialect of MySQL, no driver. Young clients by others exist, none for Oracle. | BB-093, BB-097, BB-098 |
 | Elasticsearch and OpenSearch, ClickHouse, MongoDB | Starters for the first and the last | Nothing. Young clients by others exist. | BB-094 to BB-096 |
 | Cassandra, Couchbase, Neo4j | Starters | Nothing | BB-123 |

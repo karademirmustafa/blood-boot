@@ -1,0 +1,274 @@
+/// Keeps results for all instances in Redis 6 or newer. A provider for `boot.cache`.
+namespace boot.redis
+
+/// How long a lookup goes straight to `load` after Redis failed.
+const PAUSE_NS: u64 = 1_000_000_000
+/// How often an instance asks for what others forgot.
+const LISTEN_EVERY_MS: i64 = 20
+/// How long it waits after that failed.
+const RETRY_EVERY_MS: i64 = 200
+/// Longer than any `load` takes.
+const MARK_MS: str = "600000"
+
+/// Keys to forget that are kept while Redis fails.
+const OWED_MAX: u64 = 10_000
+
+/// A mark that was not there before takes the place of the value, and the other instances hear of it. A full Redis takes no mark,
+/// but it can still delete.
+const FORGET: str = "local t = redis.call('time') local n = redis.pcall('incr', KEYS[2]) if type(n) ~= 'number' or redis.pcall('set', KEYS[1], '!' .. t[1] .. '.' .. t[2] .. '.' .. n, 'px', ARGV[1]).err then redis.call('del', KEYS[1]) end redis.call('publish', KEYS[3], ARGV[2])"
+/// Only if nobody wrote or forgot the value since the lookup. Otherwise a slow reader would bring back an old one.
+const KEEP: str = "if (redis.call('get', KEYS[1]) or '') == ARGV[1] then redis.call('set', KEYS[1], ARGV[2], 'px', ARGV[3]) end"
+
+pub struct Redis {
+    config: redis.Config,
+    name: str,
+    priv millis: str,
+    priv idle: std.sync.Mutex<Vec<redis.Client>>,
+    /// Since when Redis fails, or 0.
+    failed: std.sync.Atomic<u64>,
+    trying: std.sync.Atomic<bool>,
+    /// Whether `owed` was too small since Redis last worked.
+    priv lost: std.sync.Atomic<bool>,
+    priv owed: std.sync.Mutex<Vec<str>>,
+    /// Part of every key in the memory in front. It changes when messages may have been missed.
+    era: std.sync.Atomic<u64>,
+    priv stop: std.sync.Atomic<bool>,
+    /// Lookups that found a value in Redis.
+    pub hits: metrics.Counter,
+    /// Lookups that did not, so that the caller had to load.
+    pub misses: metrics.Counter,
+    /// Lookups, writes and attempts to listen that failed.
+    pub failures: metrics.Counter,
+}
+
+/// `url` is such as `rediss://user:password@host:6379/0`. `name` keeps apps apart that share one Redis. Each value is kept for `seconds`.
+/// Connects when it is first needed. Waits at most one second for a connection and 250 ms for an answer, unless `url` has other limits.
+pub fn Redis.open(url: str, name: str, seconds: u64) -> Redis fails { redis.Error } {
+    let config = redis.Config.from_url(url)?
+    config.protocol = .Resp3
+    if config.connect_timeout_ms == (redis.Config {}).connect_timeout_ms { config.connect_timeout_ms = 1000 }
+    if config.read_timeout_ms == 0 { config.read_timeout_ms = 250 }
+    if config.write_timeout_ms == 0 { config.write_timeout_ms = 250 }
+    Redis {
+        config,
+        name: name.clone(),
+        millis: "${seconds * 1000}",
+        idle: std.sync.Mutex.new<Vec<redis.Client>>([]),
+        failed: std.sync.Atomic.new<u64>(0),
+        trying: std.sync.Atomic.new<bool>(false),
+        lost: std.sync.Atomic.new<bool>(false),
+        owed: std.sync.Mutex.new<Vec<str>>([]),
+        era: std.sync.Atomic.new<u64>(0),
+        stop: std.sync.Atomic.new<bool>(false),
+        hits: metrics.Counter.new(),
+        misses: metrics.Counter.new(),
+        failures: metrics.Counter.new(),
+    }
+}
+
+pub fn Redis.close(move store: Redis) needs { std.sys.Net, std.sys.Poll, tls.Tls } {
+    let Redis { idle, owed, hits, misses, failures, .. } = move store
+    for client in move std.sync.Mutex.into_inner(move idle) { client.close() }
+    let _ = std.sync.Mutex.into_inner(move owed)
+    hits.close()
+    misses.close()
+    failures.close()
+}
+
+/// Shows `cache_redis_hits_total`, `cache_redis_misses_total` and `cache_redis_failures_total` in `registry`.
+pub fn Redis.measured(store: Redis, registry: metrics.Registry) fails { metrics.Error } {
+    registry.register("cache_redis_hits_total", "Lookups that found a value in Redis.", store.hits)?
+    registry.register("cache_redis_misses_total", "Lookups that had to load the value.", store.misses)?
+    registry.register("cache_redis_failures_total", "Lookups, writes and attempts to listen that failed.", store.failures)?
+}
+
+/// Every lookup asks Redis, so all instances see a write at once.
+pub layer Redis.Live(store: Redis): boot.cache.Store needs { std.Log, std.sys.Clock, std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, tls.Tls } {
+    fn through(key: str, load: || -> Option<str>) -> Option<str> { store.through(key, load) }
+    fn forget(key: str) { store.forget(key) }
+}
+
+/// Looks in the memory of this instance first, then in Redis. Serve inside `listening` of the same two, or a write in another
+/// instance shows here only when the time of `memory` is over.
+pub layer Redis.Near(store: Redis, memory: boot.cache.Memory): boot.cache.Store needs { std.Log, std.sys.Clock, std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, tls.Tls } {
+    fn through(key: str, load: || -> Option<str>) -> Option<str> { memory.through(store.near(key), || store.through(key, load)) }
+    fn forget(key: str) {
+        // Redis first, or a reader could bring the old value back from there.
+        store.forget(key)
+        memory.forget(store.near(key))
+    }
+}
+
+priv fn Redis.near(store: Redis, key: str) -> str { "${store.era.load(.Acquire)} $key" }
+
+priv fn Redis.through(store: Redis, key: str, load: || -> Option<str>) -> Option<str> needs { std.Log, std.sys.Clock, std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, tls.Tls } {
+    if !store.ready() { return load() }
+    let place = "${store.name}:$key"
+    let seen = match try store.answer(["GET", place.clone()]) {
+        .Ok(.Bulk(bytes)) => std.text.from_utf8(bytes) ?? "",
+        .Ok(_) => "",
+        .Err(error) => {
+            store.failure(error)
+            return load()
+        },
+    }
+    // JSON never starts like a mark.
+    if seen != "" && !seen.starts_with("!") {
+        store.hits.inc()
+        return .Some(seen)
+    }
+    store.misses.inc()
+    let value = load()
+    if value is .Some(json) {
+        match try store.answer(["EVAL", KEEP, "1", place, seen, json.clone(), store.millis.clone()]) {
+            .Ok(_) => {},
+            // Redis answers but does not take the value, such as when it is full.
+            .Err(.Server(_)) => store.failures.inc(),
+            .Err(error) => store.failure(error),
+        }
+    }
+    value
+}
+
+priv fn Redis.forget(store: Redis, key: str) needs { std.Log, std.sys.Clock, std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, tls.Tls } {
+    if store.ready() {
+        match try store.drop_value(key) {
+            .Ok(_) => return,
+            .Err(error) => store.failure(error),
+        }
+    }
+    let now = std.sys.Clock.now()
+    let first_lost = store.owed.with { mut owed =>
+        // Redis may work again since the check above. Then the next lookup must not pass this key by.
+        if store.failed.load(.Acquire) == 0 { store.failed.store(now, .Release) }
+        if owed.len() < OWED_MAX {
+            owed.push(key.clone())
+            false
+        } else {
+            !store.lost.swap(true, .Relaxed)
+        }
+    }
+    if first_lost { std.Log.error("too many writes without redis, old values can show until their time is over", []) }
+}
+
+priv fn Redis.drop_value(store: Redis, key: str) needs { std.sys.Clock, std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, tls.Tls } fails { redis.Error } {
+    let _ = store.answer(["EVAL", FORGET, "3", "${store.name}:$key", "${store.name}!marks", store.channel(), MARK_MS, key.clone()])?
+}
+
+priv fn Redis.channel(store: Redis) -> str { "${store.name}!forgotten" }
+
+priv fn Redis.failure(store: Redis, error: redis.Error) needs { std.Log, std.sys.Clock } {
+    store.failures.inc()
+    let reason = "$error"
+    if store.failed.swap(std.sys.Clock.now(), .AcqRel) == 0 { std.Log.error("redis failed, going on without it", [.Str("error", reason)]) }
+}
+
+/// Whether Redis can be asked. After a failure and a pause, one thread tries it again while the others go on without it.
+/// It first forgets what could not be forgotten meanwhile, because Redis may still have the old values.
+priv fn Redis.ready(store: Redis) -> bool needs { std.Log, std.sys.Clock, std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, tls.Tls } {
+    let failed = store.failed.load(.Acquire)
+    if failed == 0 { return true }
+    if std.sys.Clock.now() < failed + PAUSE_NS || store.trying.swap(true, .AcqRel) { return false }
+    defer store.trying.store(false, .Release)
+    // Another thread may have tried since the first look.
+    if store.failed.load(.Acquire) != failed { return false }
+    if (try store.answer(["PING"])) is .Err(error) {
+        store.failure(error)
+        return false
+    }
+    loop {
+        let keys = store.owed.with { mut owed => std.mem.take(mut owed) }
+        for i in 0..keys.len() {
+            if (try store.drop_value(keys[i])) is .Err(error) {
+                store.owed.with { mut owed => for key in keys[i..] { owed.push(key.clone()) } }
+                store.failure(error)
+                return false
+            }
+        }
+        let done = store.owed.with { mut owed =>
+            if owed.is_empty() { store.failed.store(0, .Release) }
+            owed.is_empty()
+        }
+        if done { break }
+    }
+    store.lost.store(false, .Relaxed)
+    std.Log.info("redis works again", [])
+    true
+}
+
+fn Redis.answer(store: Redis, command: [str]) -> redis.Value needs { std.sys.Clock, std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, tls.Tls } fails { redis.Error } {
+    let waiting = store.idle.with { mut idle => try idle.pop() }
+    if move waiting is .Ok(client) {
+        let answer = try client.cmd_strs(command)
+        if !client.is_closed() {
+            store.idle.with { mut idle => idle.push(move client) }
+            return answer?
+        }
+        client.close()
+        // A connection that Redis closed meanwhile, such as at a restart. The others are no better.
+        let others = store.idle.with { mut idle => std.mem.take(mut idle) }
+        for other in move others { other.close() }
+        if answer is .Err(.Timeout(_)) { return answer? }
+    }
+    let client = redis.Client.connect(store.config)?
+    let answer = try client.cmd_strs(command)
+    if client.is_closed() { client.close() } else { store.idle.with { mut idle => idle.push(move client) } }
+    answer?
+}
+
+/// Runs `body` and meanwhile drops from `memory` what other instances forget, on a thread of its own and with a connection of its own.
+/// After that connection was lost, `memory` starts empty.
+@inline
+pub fn listening<T>(store: Redis, memory: boot.cache.Memory, body: () -> T from { body } fails E) -> T
+    needs { std.Log, std.sys.Clock, std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Signals, std.sys.TlsRoots, std.tasks.Tasks, tls.Tls }
+    fails { std.sys.IoError, E }
+{
+    // So that no signal ends the process through the new thread, as in `boot.otel.sending`.
+    let held = std.sys.Signals.open([.Int, .Term])?
+    defer held.close() ?? ()
+    store.stop.store(false, .Release)
+    scope {
+        let listener = fork { listen(store, memory) }
+        defer {
+            store.stop.store(true, .Release)
+            listener.join_ok()
+        }
+        body()?
+    }
+}
+
+priv fn listen(store: Redis, memory: boot.cache.Memory) needs { std.Log, std.sys.Clock, std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.tasks.Tasks, tls.Tls } {
+    let config = store.config.clone()
+    // A short pause of Redis is no reason to empty the memory.
+    config.read_timeout_ms = std.num.max<u64>(config.read_timeout_ms, 2000)
+    let failing = false
+    while !store.stop.load(.Acquire) {
+        if (try follow(store, memory, config, mut failing)) is .Err(error) {
+            store.failures.inc()
+            let reason = "$error"
+            if !failing { std.Log.error("redis sends no messages, writes of other instances show later", [.Str("error", reason)]) }
+            failing = true
+            std.tasks.sleep(std.time.millis(RETRY_EVERY_MS)) ?? ()
+        }
+    }
+}
+
+/// Until the connection ends or messages were lost.
+priv fn follow(store: Redis, memory: boot.cache.Memory, config: redis.Config, mut failing: bool) needs { std.Log, std.sys.Clock, std.sys.Dns, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.tasks.Tasks, tls.Tls } fails { redis.Error } {
+    let client = redis.Client.connect(config)?
+    defer client.close()
+    let _ = client.subscribe([store.channel()])?
+    let _ = store.era.fetch_add(1, .AcqRel)
+    if failing { std.Log.info("redis sends messages again", []) }
+    failing = false
+    while !store.stop.load(.Acquire) && client.dropped_pushes() == 0 {
+        // Also without requests, so that other instances soon hear what this one could not say.
+        let _ = store.ready()
+        // The answer brings the waiting messages with it, and its absence shows a dead connection.
+        let _ = client.ping()?
+        while client.pop_push() is .Some(push) {
+            if push.len() == 3 && push[2] is .Bulk(key) { memory.forget(store.near(std.text.from_utf8(key) ?? "")) }
+        }
+        std.tasks.sleep(std.time.millis(LISTEN_EVERY_MS)) ?? ()
+    }
+}
