@@ -1,0 +1,5 @@
+Package {
+    name: "boot.query"
+    caps: [.Clock]
+    deps: [Dep { name: "sql", source: .Blood, caps: [.Clock] }]
+}

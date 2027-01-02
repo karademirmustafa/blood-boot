@@ -1,0 +1,27 @@
+namespace boot.query
+
+@derive(sql.Table)
+@sql.Table(name: "tasks")
+struct Task { id: i64, title: str, note: Option<str> }
+
+@derive(sql.Table, Copy)
+@sql.Table(name: "steps")
+struct Step { id: i64, task_id: i64 }
+
+fn written(query: sql.Query) -> str fails { sql.Error } { query.build(.Postgres)?.0 }
+
+test "conditions name the table" {
+    let task = Task.c()
+    assert written(eq(task.title, "a"))? == r#""tasks"."title" = $1"#
+    assert written(one_of(task.id, [1, 2]))? == r#""tasks"."id" IN ($1, $2)"#
+    assert written(same(Step.c().task_id, task.id))? == r#""steps"."task_id" = "tasks"."id""#
+    assert written(desc(task.id))? == r#""tasks"."id" DESC NULLS LAST"#
+    assert written(set(task.title, "a"))? == r#""title" = $1"#
+}
+
+test "a missing value looks for NULL" {
+    let task = Task.c()
+    assert written(eq(task.note, .None))? == r#""tasks"."note" IS NULL"#
+    assert written(ne(task.note, .None))? == r#""tasks"."note" IS NOT NULL"#
+    assert written(eq(task.note, .Some("a")))? == r#""tasks"."note" = $1"#
+}

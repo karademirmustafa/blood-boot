@@ -29,6 +29,7 @@ Add address management to an existing customer API. Check validation, permission
 - [Change a table while both versions serve](experiments/schema-change/README.md) adds a required column without a failed request.
 - [One job, several instances](experiments/scheduled-jobs/README.md) runs scheduled work once, also when the working instance dies.
 - [Tokens of an identity provider](experiments/identity-provider/README.md) lets users sign in with a service such as Auth0 or Keycloak.
+- [Queries that the compiler checks](experiments/queries/README.md) refuses a wrong column or type, and shows what that costs.
 - [One service calls another](experiments/service-call/README.md) shows time limits, retries and one trace across both.
 - [Kubernetes](experiments/kubernetes/README.md) runs the template and replaces its version under load.
 - [A client in another language](experiments/openapi/README.md) generates one from the service's OpenAPI document.

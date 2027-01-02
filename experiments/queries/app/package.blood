@@ -1,0 +1,9 @@
+Package {
+    name: "app"
+    entry: "app.main"
+    deps: [
+        Dep { name: "boot.query", caps: [.Clock] }
+        Dep { name: "sql", source: .Blood, caps: [.Clock] }
+        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }
+    ]
+}
