@@ -12,6 +12,7 @@ Blood Boot is a set of small, independent modules on top of Blood's own `http` a
 | `boot.web` | `serve` with a clean stop, `serve_threads` for several requests at once, `Cors` for web pages on other origins, `Logged` for a log of each request, `Traced` for calls to other services, and `Health`, which answers `/healthz` |
 | `boot.auth` | `Tokens` and `Guard`: bearer tokens, checked before a handler runs. `Provider`: tokens of an [identity provider](#accept-tokens-of-an-identity-provider). `Limited`: a limit of requests per user, see [Deploy](#deploy) |
 | `boot.describe` | The API as an [OpenAPI document](#describe-the-api-as-openapi) for other languages and tools, or as short JSON |
+| `boot.jobs` | [Scheduled work](#run-work-at-fixed-times) that runs once across instances, on PostgreSQL |
 | `boot.metrics` | Requests, errors and times by route for Prometheus. See [Deploy](#deploy) |
 | `boot.data` | `stored`, `found` and `text`: database results and input as 404, 409, 422, 500 or 503. `Problems`: every wrong field in one 422. `Logged`: failed SQL in the log |
 
@@ -96,6 +97,29 @@ Follow this [example](https://github.com/karademirmustafa/blood-boot/tree/main/e
 - Set `with_timeout` on each request and `deadline_ms` for all attempts. The defaults wait up to 60 seconds for each attempt, and the thread serves nobody else meanwhile, not even `/healthz`.
 - `Retry` repeats a GET, PUT or DELETE, but not a POST. Keep it so, unless the other service recognizes a repeated request.
 - Answer 503 when the other service does not answer, and do not pass its error text on.
+
+## Run work at fixed times
+
+`boot.jobs` runs scheduled work in one of several instances. It needs PostgreSQL 14 or newer, and is not part of `template-postgres`:
+
+1. Add `boot.jobs` to `app/package.blood` like `boot.data`, with the path `packages/jobs` and `caps: [.Clock, .Process]`, and `Dep { name: "schedule", source: .Blood, caps: [.Clock] }`. Remove the grant for `["http", "schedule"]` from `workspace.blood`. Run `blood pkg lock`.
+2. Add a migration with `up: boot.jobs.TABLE`.
+3. Write the work as `fn clean_up(tx: sql.Tx) needs { sql.Db } fails { sql.Error }`, and do everything through `tx`. That part is saved exactly once. Emails and calls to other services can happen twice, so give them an ID that the other side recognizes.
+4. In `main`, accept `jobs` as a command, and add `schedule.CronError` to what `main` fails with. Put this after `defer pool.close()`:
+
+   ```blood
+   if args == ["jobs"] {
+       let nightly = schedule.CronSchedule.parse("0 3 * * *")?
+       provide { sql.pg.Pooled(pool), boot.data.Logged } {
+           boot.jobs.until_stopped(|| {
+               boot.jobs.run_due("clean_up", |ran| nightly.next_after_utc(ran), |tx| try clean_up(tx))
+           })?
+       }
+       return
+   }
+   ```
+
+Times are in UTC. Run `server jobs` as processes of their own, two or more, next to those that serve. A job that fails is logged and tried again after 60 seconds. Read the [limits](https://github.com/karademirmustafa/blood-boot/tree/main/experiments/scheduled-jobs#limits) before a job runs for more than a few minutes.
 
 ## Accept tokens of an identity provider
 

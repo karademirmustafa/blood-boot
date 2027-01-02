@@ -1,0 +1,10 @@
+namespace boot.jobs
+
+test "a job is due from its next time on, and after a failure only when its wait is over" {
+    let time = Option<i64>.Some(7200 * SECOND)
+    assert !due(State { now: 7199, ran: 5400, retry_at: 0 }, time)
+    assert due(State { now: 7200, ran: 5400, retry_at: 0 }, time)
+    assert !due(State { now: 7230, ran: 5400, retry_at: 7260 }, time)
+    assert due(State { now: 7260, ran: 5400, retry_at: 7260 }, time)
+    assert !due(State { now: 7260, ran: 5400, retry_at: 0 }, .None)
+}

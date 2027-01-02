@@ -1,0 +1,95 @@
+/// Scheduled work that runs in one of several instances. Needs PostgreSQL 14 or newer.
+namespace boot.jobs
+
+/// Add this to your migrations. One row per job.
+pub const TABLE: str = "CREATE TABLE boot_jobs(name TEXT PRIMARY KEY, ran BIGINT NOT NULL, retry_at BIGINT NOT NULL DEFAULT 0)"
+
+/// Seconds until a job that failed is tried again.
+const RETRY: i64 = 60
+
+@derive(Copy, sql.Row)
+struct State { now: i64, ran: i64, retry_at: i64 }
+
+/// Runs `work` if its time has come and no other instance has it. Call it about once a second, as `until_stopped` does.
+/// `next` gives the first time after a run, both in nanoseconds since 1970, like `schedule.CronSchedule.next_after_utc`.
+/// A new `name` is a new job, and starts with its next time. Times missed while nothing was running are made up for once.
+///
+/// What `work` writes through `tx` is saved together with the note that it ran, or not at all.
+/// Anything else, such as an email, can happen twice: when an instance dies before the end, another one starts over.
+pub fn run_due<E: std.Show>(name: str, next: |i64| -> Option<i64>, work: |sql.Tx| -> Result<(), E>) needs { sql.Db, std.Log } {
+    let problem: Option<str> = try {
+        let .Some(seen) = state(name).query_opt<State>()? else {
+            let _ = sql"INSERT INTO boot_jobs(name, ran) VALUES($name, ${clock()}) ON CONFLICT DO NOTHING".exec()?
+            return
+        }
+        // So that waiting instances open no transaction.
+        if !due(seen, next(seen.ran * SECOND)) { return }
+        let outcome = sql.tx(|mut tx| -> Option<Option<str>> {
+            // The instance that works holds the row. The database frees it when that instance dies.
+            let .Some(locked) = tx.query_opt<State>(sql"${state(name)} FOR UPDATE SKIP LOCKED")? else { return .None }
+            if !due(locked, next(locked.ran * SECOND)) { return .None }
+            // Otherwise a long statement keeps the row although its instance is dead.
+            let _ = tx.exec(sql"SET LOCAL client_connection_check_interval = '1s'")?
+            let _ = tx.exec(sql"SAVEPOINT boot_jobs_work")?
+            let failure: Option<str> = match work(tx) {
+                .Err(error) => .Some("$error"),
+                // Finds what would only fail at the commit, when the wait can no longer be written down.
+                .Ok(_) => match try tx.exec(sql"SET CONSTRAINTS ALL IMMEDIATE") {
+                    .Err(error) => .Some("$error"),
+                    .Ok(_) => .None,
+                },
+            }
+            if failure is .Some(_) {
+                // Undo the work but keep the row, or another instance would try before the wait is written down.
+                let _ = tx.exec(sql"ROLLBACK TO SAVEPOINT boot_jobs_work")?
+                let _ = tx.exec(sql"UPDATE boot_jobs SET retry_at = ${clock()} + $RETRY WHERE name = $name")?
+                return .Some(failure)
+            }
+            let now = locked.now
+            let _ = tx.exec(sql"UPDATE boot_jobs SET ran = $now, retry_at = 0 WHERE name = $name")?
+            .Some(.None)
+        })?
+        let .Some(problem) = outcome else { return }
+        problem
+    } catch {
+        // The database itself failed, perhaps without a job to run. The next call tries again.
+        error => {
+            let reason = "$error"
+            std.Log.error("database failed for job", [.Str("job", name), .Str("error", reason)])
+            return
+        },
+    }
+    match problem {
+        .None => std.Log.info("job ran", [.Str("job", name)]),
+        .Some(reason) => std.Log.error("job failed", [.Str("job", name), .Str("error", reason)]),
+    }
+}
+
+const SECOND: i64 = 1_000_000_000
+
+/// Whole seconds, cut off: a cast alone rounds, and would start a job before its time.
+fn clock() -> sql.Query {
+    sql"CAST(FLOOR(EXTRACT(EPOCH FROM clock_timestamp())) AS BIGINT)"
+}
+
+fn state(name: str) -> sql.Query {
+    sql"SELECT ${clock()} AS now, ran, retry_at FROM boot_jobs WHERE name = $name"
+}
+
+fn due(state: State, next: Option<i64>) -> bool {
+    next is .Some(time) && time <= state.now * SECOND && state.retry_at <= state.now
+}
+
+/// Calls `pass` every second until SIGINT or SIGTERM. A job that runs then is finished first.
+pub fn until_stopped(pass: || -> ()) needs { std.sys.Signals, std.sys.Clock } fails { std.sys.IoError } {
+    let signals = std.sys.Signals.open([.Int, .Term])?
+    defer signals.close() ?? ()
+    loop {
+        pass()
+        for _ in 0..10 {
+            // Also stop when signals cannot be read: nothing else would end the process.
+            if !((try std.sys.Signals.try_recv(signals)) is .Ok(.None)) { return }
+            std.time.sleep(std.time.millis(100))
+        }
+    }
+}

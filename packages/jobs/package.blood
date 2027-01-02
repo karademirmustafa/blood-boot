@@ -1,0 +1,7 @@
+Package {
+    name: "boot.jobs"
+    caps: [.Clock, .Process]
+    deps: [
+        Dep { name: "sql", source: .Blood, caps: [.Clock] }
+    ]
+}

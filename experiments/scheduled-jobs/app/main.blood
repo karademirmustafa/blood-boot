@@ -1,0 +1,48 @@
+/// Counts the orders once an hour, in one of several instances.
+namespace app
+
+@derive(config.Config)
+struct Settings {
+    @config.Config(env: "DATABASE_URL") url: std.Redacted<str>,
+    /// Only for the test: how long the count takes, and who did it.
+    @config.Config(env: "COUNT_SECONDS") seconds: u64 = 0,
+    @config.Config(env: "INSTANCE") instance: str = "",
+}
+
+fn migrations() -> Vec<sql.Migration> {
+    [
+        sql.Migration { version: 1, name: "create_orders", up: "CREATE TABLE orders(id BIGINT PRIMARY KEY); CREATE TABLE counts(instance TEXT NOT NULL, orders BIGINT NOT NULL CHECK (orders >= 0))" },
+        sql.Migration { version: 2, name: "create_jobs", up: boot.jobs.TABLE },
+    ]
+}
+
+fn count_orders(tx: sql.Tx, settings: Settings) needs { sql.Db } fails { sql.Error } {
+    let instance = settings.instance
+    let seconds = settings.seconds.to_i64()
+    let _ = tx.exec(sql"INSERT INTO counts(instance, orders) SELECT $instance, COALESCE(SUM(id), 0) FROM orders")?
+    let _ = tx.exec(sql"SELECT pg_sleep(CAST($seconds AS BIGINT))")?
+}
+
+@derive(Copy)
+struct UnknownCommand {}
+
+/// `app migrate` updates the database once per release. `app jobs` runs the jobs. Start as many of these as you like.
+pub fn main() fails { UnknownCommand, config.Error, schedule.CronError, std.sys.IoError, sql.Error } {
+    provide { std.sys.Host, std.Log.Null, log.Stderr(.{}), crypto.awslc.Sys, crypto.awslc.Live, tls.awslc.Sys, tls.awslc.Live } {
+        let args = std.os.args()
+        if args != ["migrate"] && args != ["jobs"] { fail UnknownCommand {} }
+        let settings = config.Loader.new().with_env_keys(["DATABASE_URL", "COUNT_SECONDS", "INSTANCE"]).decode<Settings>()?
+        let hourly = schedule.CronSchedule.parse("0 * * * *")?
+        let pool = sql.pg.Pool.open_url(settings.url.expose())?
+        defer pool.close()
+        provide { sql.pg.Pooled(pool), boot.data.Logged } {
+            if args == ["migrate"] {
+                let _ = sql.migrate(migrations())?
+                return
+            }
+            boot.jobs.until_stopped(|| {
+                boot.jobs.run_due("count_orders", |ran| hourly.next_after_utc(ran), |tx| try count_orders(tx, settings))
+            })?
+        }
+    }
+}
