@@ -22,6 +22,8 @@ enum Command {
         table: str,
         @cli.Command(positional: true, value_name: "FIELD", help: "title:text, done:bool, minutes:int, or task:tasks for a link to a table. Add :filter or :sort for the list")
         fields: Vec<str>,
+        @cli.Command(value_name: "ROLE", help: "Let all users read the table, and only this role change it")
+        writers: Option<str>,
     },
     @cli.Command(help: "Remove a resource, such as the notes of a new project")
     Remove {
@@ -43,7 +45,7 @@ fn pascal(name: str) -> str {
 fn run(command: Command) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Refused, std.sys.IoError, std.Malformed } {
     match command {
         .New { directory, postgres, modules } => start(directory, postgres, modules)?,
-        .Add { kind, table, fields } => add(kind, table, fields)?,
+        .Add { kind, table, fields, writers } => add(kind, table, fields, writers)?,
         .Remove { table } => remove(table)?,
     }
 }

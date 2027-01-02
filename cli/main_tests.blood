@@ -71,6 +71,7 @@ test "add refuses what does not fit" {
         assert boot("add Task tasks title:text:sort done:bool:filter minutes:int:filter:sort")? == ""
         assert boot("add Partner partner_api quantity:int")? == ""
         assert boot("add OrderLine order_lines quantity:int:sort task:tasks note:notes")? == ""
+        assert boot("add Category categories name:text:sort --writers admin")? == ""
         let api = std.sys.Fs.read_text("app/api.blood")?
         assert api.contains("Tasks.migration(2),\n        PartnerApi.migration(3),\n        OrderLines.migration(4),")
         std.sys.write_text("app/other.blood", "namespace app\n\n@derive(Copy, Eq)\nenum Priority { Low, High }\n")?
@@ -97,16 +98,24 @@ test "add refuses what does not fit" {
             ("Order schema_migrations total:int", "`schema_migrations` is reserved"),
             ("Order sqlite_stats total:int", "SQLite keeps names"),
             ("Owner tasks_owner total:int", "already has `INDEX tasks_owner`"),
+            ("Order orders task:tasks --writers admin", "cannot link to `tasks`"),
+            ("Order orders total:int --writers ", "must be a role"),
+            ("Order orders total:int --writers a\"b", "must be a role"),
         ] { refuses("add $words", reason)? }
         for (path, old, new, reason) in [
             ("app/api.blood", "fn migrations()", "fn changes()", "has no `fn migrations()"),
-            ("app/api.blood", "OrderLines } {", "OrderLines } fails { X } {", "more than `needs`"),
+            ("app/api.blood", "Categories } {", "Categories } fails { X } {", "more than `needs`"),
             ("app/database_tests.blood", "fn test_database(", "fn database(", "no `fn test_database`"),
         ] {
             edit(path, old, new)?
             refuses("add Order orders total:int", reason)?
             edit(path, new, old)?
         }
+        let roles = ", boot.auth.Roles(boot.auth.roles(settings.roles)?)"
+        edit("app/main.blood", roles, "")?
+        refuses("add Order orders total:int --writers admin", "gives nobody a role")?
+        edit("app/main.blood", "boot.auth.Tokens(", "boot.auth.Provider(")?
+        assert boot("add Order orders total:int --writers admin")? == ""
         edit("app/notes.blood", "owner TEXT NOT NULL", "writer TEXT NOT NULL")?
         refuses("add Photo photos note:notes", "has no `owner` column")?
     }
