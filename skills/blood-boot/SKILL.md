@@ -369,4 +369,4 @@ The result is one binary. Run `server migrate` once per release, before the new 
 
 ## Finish
 
-Run `blood check`, `blood lint` and `blood test`, then build, start the server and request what you changed. `blood pkg update` moves to the newest modules, or to the release that you name as `tag` in `app/package.blood`: read what changed first.
+Run `blood check`, `blood lint` and `blood test`, then build, start the server and request what you changed. `blood pkg update` moves to the newest modules, or to the release that you name as `tag` in `app/package.blood`. Follow the steps for it in the [changelog](https://github.com/karademirmustafa/blood-boot/blob/main/CHANGELOG.md) first, and start the server afterwards: some changes show neither in `check` nor in `test`.
