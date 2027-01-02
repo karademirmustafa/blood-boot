@@ -86,4 +86,4 @@ The result is one binary. Run `server migrate` once per release, before the new 
 
 ## Finish
 
-Run `blood check`, `blood lint` and `blood test`, then build, start the server and request what you changed. `blood pkg update` moves to the newest modules: read what changed first.
+Run `blood check`, `blood lint` and `blood test` in this order, because the first test after an edit is [several times slower](https://github.com/karademirmustafa/blood-boot/tree/main/experiments/build-latency) in a project that was never checked. Then build, start the server and request what you changed. `blood pkg update` moves to the newest modules: read what changed first.
