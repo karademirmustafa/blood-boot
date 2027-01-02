@@ -64,5 +64,5 @@ python3 experiments/postgres/verify.py .blood-toolchain/blood
 - The driver keeps up to 10 connections per instance, so more than 10 threads wait for each other.
 - A connection lost during commit returns 503 although the transfer may be saved, so a retry can repeat it.
 - The app has no login. Keep it on a private address.
-- Upstream expects one migration at a time, so run `migrate` once per release and not from every instance.
+- Run `migrate` once per release and not from every instance. Each migration is saved completely or not at all, also if the process is killed. If several start at once, one succeeds and the others can stop with exit code 1. Running `migrate` again is then safe.
 - We did not test a database restart.
