@@ -17,7 +17,7 @@ struct Settings {
 
 /// Each thread runs this, and all of them share the pool.
 fn worker(pool: sql.pg.Pool, origins: Vec<str>, run: boot.web.Run) needs { boot.auth.Auth, std.Log, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, crypto.Crypto, tls.Tls } {
-    provide { sql.pg.Pooled(pool), boot.data.Logged, Notes.Live, Api.Live, Api.Http.App, boot.auth.GuardUnlessPublic(Api.Http.contract()), boot.web.Cors(origins), boot.web.Secured, boot.web.Logged, boot.web.Ready(run), boot.web.Health } { boot.web.serve_thread(run) }
+    provide { sql.pg.Pooled(pool), Said, boot.data.Explained, Notes.Live, Api.Live, Api.Http.App, boot.auth.GuardUnlessPublic(Api.Http.contract()), boot.web.Cors(origins), boot.web.Secured, boot.web.Logged, boot.web.Ready(run), boot.web.Health } { boot.web.serve_thread(run) }
 }
 
 @derive(Copy)
@@ -31,7 +31,7 @@ pub fn main() fails { UnknownCommand, boot.data.Pending, SslModeIsNotSet, tls.Er
         let storage = config.Loader.new().with_env_keys(["DATABASE_URL", "DATABASE_CA_FILE", "THREADS"]).decode<Storage>()?
         let pool = open_database(storage, args.is_empty())?
         defer pool.close()
-        provide { sql.pg.Pooled(pool), boot.data.Logged } {
+        provide { sql.pg.Pooled(pool), Said, boot.data.Explained } {
             if args == ["pending"] {
                 std.sys.Stdio.write_out(boot.data.plan(boot.data.pending(migrations())?))?
                 return

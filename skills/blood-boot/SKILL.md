@@ -9,11 +9,12 @@ Blood Boot is a set of small, independent modules on top of Blood's own `http` a
 
 | Module | Use it for |
 |---|---|
-| `boot.web` | `serve` with a clean stop, `serve_threads` for several requests at once, `serve_checked` and `Ready` for `/readyz`, which says whether the instance [should get requests](#deploy), `Cors` for web pages on other origins, `Secured` for security headers, `Logged` for a log of each request, `Traced` for calls to other services, and `Health`, which answers `/healthz` |
+| `boot.web` | `serve` with a clean stop, `serve_threads` for several requests at once, `serve_checked` and `Ready` for `/readyz`, which says whether the instance [should get requests](#deploy), `Tagged` and `unchanged` for [answers and updates with an `ETag`](#notice-changes-of-others), `Cors` for web pages on other origins, `Secured` for security headers, `Logged` for a log of each request, `Traced` for calls to other services, and `Health`, which answers `/healthz` |
 | `boot.auth` | `Tokens` and `GuardUnlessPublic`: bearer tokens, checked before a handler runs, except for operations that are [open to everyone](#open-an-operation-to-everyone). `Provider`: tokens of an [identity provider](#accept-tokens-of-an-identity-provider). `user_with_role` and `Roles`: what only some users [may do](#allow-something-only-to-some-users). `Limited`: a limit of requests per user, see [Deploy](#deploy) |
 | `boot.describe` | The API as an [OpenAPI document](#describe-the-api-as-openapi) for other languages and tools, or as short JSON |
 | `boot.query` | SQL conditions whose column and value must fit together, for filters that vary, and lists that a request can sort. See this [example](https://github.com/karademirmustafa/blood-boot/tree/main/experiments/queries) |
 | `boot.cache` | [Keep results](#keep-results-in-memory) of queries or calls that are read often and change seldom |
+| `boot.settings` | [Settings from files](#settings-from-files) beside environment variables, and messages that name a wrong one |
 | `boot.jobs` | [Scheduled work](#run-work-at-fixed-times) that runs once across instances, on PostgreSQL |
 | `boot.otel` | Traces, logs and metrics for OpenTelemetry. See [Send traces](#send-traces-logs-and-metrics) |
 | `boot.metrics` | Requests, errors and times by route for Prometheus. See [Deploy](#deploy) |
@@ -59,7 +60,7 @@ curl http://127.0.0.1:8080/healthz
 curl -H 'Authorization: Bearer secret' -H 'Content-Type: application/json' -d '{"text":"milk"}' http://127.0.0.1:8080/notes
 ```
 
-For several instances, or a database on another machine, add `--postgres`. It is the same API on PostgreSQL, with the connection in `app/database.blood`, and handles `THREADS` requests at once, 10 by default. The pool has one connection more, for `/readyz`. Each route there needs `body_plan: .Worker`, or the server does not start and names the route. Set `DATABASE_URL` in place of `DATABASE_PATH`, and `TEST_DATABASE_URL` for `blood test`. Both need an `sslmode`, see [Deploy](#deploy). Each test replaces a schema named `test_<name>` in that database, so never point it at real data and run only one `blood test` on it at a time.
+For several instances, or a database on another machine, add `--postgres`. It is the same API on PostgreSQL, with the connection in `app/database.blood`, and handles `THREADS` requests at once, 10 by default. The pool has one connection more, for `/readyz`. Each route there needs `body_plan: .Worker`, or the server does not start and names the route. Set `DATABASE_URL` in place of `DATABASE_PATH`, and `TEST_DATABASE_URL` for `blood test`. Both need an `sslmode`, see [Deploy](#deploy). Each test replaces a schema named `test_<name>` in that database, so never point it at real data and run only one `blood test` on it at a time. An extension belongs to the whole database and not to one schema, so write `CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA public` in a migration, and `public.gin_trgm_ops` where you use it.
 
 In a fresh clone, run `blood check` once even if you only want the tests. Until then, each test after an edit is [several times slower](https://github.com/karademirmustafa/blood-boot/tree/main/experiments/build-latency).
 
@@ -68,6 +69,25 @@ Commit `package.lock`. Settings are environment variables: `HOST`, `PORT`, `DATA
 A web page can call the API only if its origin is in `WEB_ORIGINS`, such as `https://app.example.com,http://localhost:3000`. A request with any other `Origin` answers 403 and does not run, except for `/healthz`. That includes pages served from the address of the API itself, so list that too if you have any. `Cors` does not replace a login: browsers send no `Origin` with links and images, so never change data in a GET. Cookies are not supported, so send the token in the `Authorization` header.
 
 Every answer carries `Cache-Control: no-store`, `X-Content-Type-Options: nosniff` and a `Content-Security-Policy` that allows nothing, except `/healthz`, `/readyz` and what the server itself refuses, such as a 413. A handler that sets one of them itself wins. Do that for an answer that a cache may keep, and for an HTML page, which the policy would leave without styles and scripts. Let the proxy that ends TLS send `Strict-Transport-Security`. In a project from before, add `boot.web.Secured` between `Cors` and `Logged`.
+
+### Settings from files
+
+Not part of the templates. With `boot.settings`, a setting can also stand in `settings.toml`, under the same name as the environment variable, such as `PORT = 8080`. `APP_ENV=production` adds `settings.production.toml`, which wins over the first file. An environment variable wins over both, also an empty one. Keep tokens and passwords in environment variables, because the files belong into Git.
+
+1. In `app/package.blood`, copy the line of `boot.data`, name it `boot.settings` with `path: "packages/settings"` and `caps: [.Env, .Fs, .Stdio]`. Run `blood pkg lock`.
+2. In `app/main.blood`, list every name from the calls of `with_env_keys` once. On SQLite that is `const NAMES: [str; 6] = ["DATABASE_PATH", "HOST", "PORT", "API_TOKENS", "API_ROLES", "WEB_ORIGINS"]`. On PostgreSQL, `"DATABASE_URL", "DATABASE_CA_FILE", "THREADS", "STOP_DELAY"` take the place of `"DATABASE_PATH"`, which makes 9. A variable that is not in the list is ignored without a message, so add each new setting here too.
+3. Change `env:` to `key:` in front of each field, so that messages have the right name. On PostgreSQL, some of the fields are in `app/database.blood`.
+4. Start `main` with `let found = boot.settings.read(NAMES)?`. Replace each `config.Loader.new().with_env_keys([...]).decode<T>()?` with `boot.settings.decode<T>(found)?`.
+5. For a list of where each setting comes from, accept `settings` like `pending` and answer it before the database opens:
+
+```blood
+if args == ["settings"] {
+    std.sys.Stdio.write_out(boot.settings.sources(found, NAMES))?
+    return
+}
+```
+
+`./server settings` then prints lines such as `PORT: settings.toml, line 1` and never a value. The app reads the files in the folder where it starts, so copy them into a container too. A name that the app does not know stops the start, because it is usually a typing mistake. So does a missing `settings.production.toml` when `APP_ENV` asks for it.
 
 ## Add a resource
 
@@ -168,6 +188,36 @@ Every operation needs a token unless its declaration says `public: true`:
 3. Do not open an operation whose SQL filters by `owner`, since nobody is the owner then. `boot.auth.Limited` does not count requests without a token, but `boot.auth.LimitedByAddress` does.
 
 This works with `boot.auth.GuardUnlessPublic(Api.Http.contract())` in `main` and in the tests, as in the templates. With `boot.auth.Guard`, every operation stays closed. `boot.describe` shows which ones are public.
+
+## Notice changes of others
+
+Two people open the same note, and the second one to save overwrites the first without knowing. Two parts prevent that, and neither is in the templates.
+
+`boot.web.Tagged`, directly after `GuardUnlessPublic`, gives each successful answer to a GET an `ETag`. Whoever sends it back as `If-None-Match` gets 304 without a body while nothing has changed. That saves transfer, not work: the query runs all the same. A browser may then keep these answers, but asks each time. `Cache-Control` changes from `no-store` to `private, no-cache`, so leave `Tagged` out if nothing may stay on the device.
+
+For an update, take the header with `@http.headers(auth: "Authorization", if_match: "If-Match")` and add `if_match: Option<str>` and the failure `boot.web.Changed` to `update`, in the service and in the layer. Compare in the transaction that writes, and lock the row:
+
+```blood
+fn replace(owner: str, if_match: Option<str>, id: i64, text: str) -> Option<Note> needs { sql.Db } fails { sql.Error, boot.web.Changed } {
+    sql.tx_write(|mut tx: sql.Tx| -> Option<Note> {
+        let .Some(old) = tx.query_opt<Note>(sql"SELECT id, text FROM notes WHERE id = $id AND owner = $owner FOR UPDATE")? else { return .None }
+        boot.web.unchanged(if_match, old)?
+        .Some(tx.returning_one<Note>(sql"UPDATE notes SET text = $text WHERE id = $id RETURNING id, text")?)
+    })?
+}
+```
+
+Leave out `FOR UPDATE` on SQLite, where `tx_write` lets only one in at a time. `old` must be exactly what GET answers, with all its fields. `update` then calls it:
+
+```blood
+let saved: Result<Option<Note>, sql.Error> = try { .Ok(replace(owner, if_match, id, text)?) } catch {
+    boot.web.Changed {} => fail boot.web.Changed {},
+    error => .Err(error),
+}
+boot.data.found(move saved)?
+```
+
+The caller reads the note, sends its `ETag` as `If-Match`, and gets 412 if someone was faster. They read it again and decide. A list has an `ETag` too, but only the one of a single resource fits `If-Match`. Without the header, every caller passes. Do the same in `delete` if nobody may delete what they have not seen.
 
 ## Call another service
 
@@ -280,7 +330,7 @@ Other languages can generate a client from an OpenAPI document, and API tools ca
 - Put the caller in the `WHERE` clause. A row of another user must answer 404, like a row that does not exist.
 - Write values into SQL as `$name` or `${expression}` inside `sql"..."`. They become parameters. Never build the text yourself, and never write a value inside quotes: Blood 0.0.30 sends `interval '$days days'` as the text `$1 days`, and PostgreSQL returns wrong rows without an error. Write `$days * interval '1 day'`.
 - Keep the layer order `Tokens, Notes.Live, Api.Live, Api.Http.App, GuardUnlessPublic, Cors, Secured, Logged, Health`. The guard must wrap the app, `Cors` must wrap the guard because browsers ask for permission without a token, `Secured` must wrap `Cors` so that a refused origin gets the headers too, and `Health` must wrap the guard so that it stays open.
-- After a 500 or 503, read the log on standard error. The `span` of a line is the `X-Request-Id` of the answer, so search for that. `boot.data.Logged` names the error and the SQL, without its parameters. It does write what stands in the SQL text itself, so keep secrets out of migrations. `stored` and `found` log a row that does not fit its struct, or is missing where the query needs one, without the SQL. Other errors of your own code are not logged, such as a wrong number of parameters.
+- After a 500 or 503, read the log on standard error. The `span` of a line is the `X-Request-Id` of the answer, so search for that. `boot.data.Logged` names the error and the SQL, without its parameters. On PostgreSQL, `boot.data.Explained` also writes what the database says about SQL that it does not understand, such as `column "txet" does not exist`, and the tests show that line too. A project from before gets it with `layer Said` from `app/database.blood` of the template, and `Said, boot.data.Explained` in place of `boot.data.Logged`. Both layers write what stands in the SQL text itself, so keep secrets out of migrations. `stored` and `found` log a row that does not fit its struct, or is missing where the query needs one, without the SQL. Other errors of your own code are not logged, such as a wrong number of parameters.
 - Keep secrets in `std.Redacted<str>`, and never log them or write them into a file in the repository.
 
 ## Deploy

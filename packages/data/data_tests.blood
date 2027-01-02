@@ -122,6 +122,26 @@ test "the log layer passes every call on and writes faults without parameters" {
     }
 }
 
+layer Says(message: str): Reason { fn last() -> Option<str> { .Some(message.clone()) } }
+
+test "the log says what the database does not understand, and nothing old about other failures" {
+    for (error, message, shown) in [
+        (sql.Error.Usage, "column \"txet\" does not exist", "error=Error.Usage sql=SELECT Txet reason=column \"txet\" does not exist"),
+        (.Usage, "syntax error at or near \"Txet\"", "error=Error.Usage sql=SELECT Txet reason=syntax error at or near \"Txet\""),
+        (.Usage, "unterminated quoted identifier at or near \"\"secret words\"", "error=Error.Usage sql=SELECT Txet"),
+        (.Usage, "syntax error in tsquery: \"secret words\"", "error=Error.Usage sql=SELECT Txet"),
+        (.Connection, "column \"txet\" does not exist", "error=Error.Connection sql=SELECT Txet"),
+    ] {
+        let (calls, lines) = (std.sync.Shared.new_mutex<Vec<str>>([]), std.sync.Shared.new_mutex<Vec<str>>([]))
+        defer { std.sync.Shared.release_mutex(move calls); std.sync.Shared.release_mutex(move lines) }
+        provide { Recorder(lines), Fake(calls, .Some(error)), Says(message), Explained } {
+            assert (try sql.exec("SELECT Txet", [])) is .Err(_) && use_all().len() == 8
+        }
+        assert lines.with_mutex { mut all => all[0].clone() } == "error database failure $shown"
+        assert calls.with_mutex { mut all => all.len() } == 9
+    }
+}
+
 test "a value that the database refuses is logged once" {
     let (calls, lines) = (std.sync.Shared.new_mutex<Vec<str>>([]), std.sync.Shared.new_mutex<Vec<str>>([]))
     defer { std.sync.Shared.release_mutex(move calls); std.sync.Shared.release_mutex(move lines) }

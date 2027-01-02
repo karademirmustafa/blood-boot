@@ -232,3 +232,51 @@ test "a call to another service passes the trace on and is logged without the ad
     let all = lines.with_mutex { mut all => all.clone() }
     assert all == ["$trace SpanStatus.Error method=GET http_status=503", "$trace SpanStatus.Error method=POST error=RequestError.Transport"]
 }
+
+@derive(std.Json)
+struct Note { id: i64, text: str }
+
+layer Notes(text: str): http.App {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { b.add(.Get, "/", 0)? }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        let note = Note { id: 1, text: text.clone() }
+        if req.path() == b"/missing" { return http.problem(404u16, "missing") }
+        if req.head.method == .Put {
+            return match try unchanged(req.header("If-Match"), note) { .Ok(_) => http.Response.text(200, "saved"), .Err(e) => http.Response.status_problem_of(e) }
+        }
+        http.Response.json(200, note).with_added_header("Access-Control-Expose-Headers", "X-Total")
+    }
+}
+
+test "an unchanged answer is not sent again" {
+    let tag = provide { Notes("milk"), Tagged, Secured } {
+        let first = http.call(.Get, "/")
+        let tag = first.header("ETag") ?? ""
+        assert first.status == 200 && tag.len() == 34 && first.header("Cache-Control") == .Some("private, no-cache")
+        assert http.call(.Head, "/").header("ETag") == .Some(tag.clone())
+        for known in [tag.clone(), "W/$tag", "\"other\", $tag", "*"] {
+            let same = http.call(.Get, "/", "If-None-Match: $known\r\n", "")
+            assert same.status == 304 && same.body is .Empty && same.header("ETag") == .Some(tag.clone())
+        }
+        assert http.call(.Get, "/", "If-None-Match: \"other\"\r\n", "").status == 200
+        let missing = http.call(.Get, "/missing", "If-None-Match: *\r\n", "")
+        assert missing.status == 404 && missing.header("ETag") is .None && missing.header("Cache-Control") == .Some("no-store")
+        tag
+    }
+    provide { Notes("eggs"), Tagged } { assert http.call(.Get, "/", "If-None-Match: $tag\r\n", "").status == 200 }
+    // A web page on another origin can read the tag beside the app's own headers.
+    provide { Notes("eggs"), Tagged, Cors(["https://app.example"]) } {
+        assert http.call(.Get, "/", "Origin: https://app.example\r\n", "").header("Access-Control-Expose-Headers") == .Some("X-Total, ETag, X-Request-Id")
+    }
+}
+
+test "a caller cannot overwrite a change that they have not seen" {
+    let tag = provide { Notes("milk"), Tagged } { http.call(.Get, "/").header("ETag") ?? "" }
+    provide { Notes("milk"), Tagged } {
+        for known in ["If-Match: $tag\r\n", "If-Match: W/$tag\r\n", "If-Match: *\r\n", ""] { assert http.call(.Put, "/", known, "").status == 200 }
+    }
+    provide { Notes("eggs"), Tagged } {
+        for known in [tag, "", "\"", "${tag}x"] { assert http.call(.Put, "/", "If-Match: $known\r\n", "").status == 412 }
+    }
+}

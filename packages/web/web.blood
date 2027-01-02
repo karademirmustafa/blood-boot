@@ -85,6 +85,59 @@ pub layer Secured: http.App needs { http.App } fails { http.RouteConflict } {
     }
 }
 
+/// Gives each successful answer to a GET an `ETag`, made from its bytes. Whoever sends it back as `If-None-Match` gets 304 without the body
+/// while the answer is still the same. The app runs all the same, so this saves transfer and not work.
+/// A browser may keep these answers, but has to ask each time, unless the app sets `Cache-Control` itself.
+pub layer Tagged: http.App needs { http.App } fails { http.RouteConflict } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { http.App.routes(mut b)? }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        let answer = http.App.handle(mut req)
+        if (req.head.method != .Get && req.head.method != .Head) || answer.status != 200 || answer.body.as_bytes().len() == 0 { return answer }
+        let current = match answer.header("ETag") { .Some(own) => own, .None => tag(answer.body.as_bytes()) }
+        if answer.header("ETag") is .None { answer = answer.with_added_header("ETag", current) }
+        if answer.header("Cache-Control") is .None { answer = answer.with_added_header("Cache-Control", "private, no-cache") }
+        // Without it, a web page on another origin cannot read the tag.
+        let own = match answer.header("Access-Control-Expose-Headers") { .Some(names) => "$names, ", .None => "" }
+        answer = answer.with_header("Access-Control-Expose-Headers", "${own}ETag")
+        if req.header("If-None-Match") is .Some(list) && lists(list, current) {
+            answer.status = 304
+            answer.content_type = ""
+            answer.body = .Empty
+        }
+        answer
+    }
+}
+
+/// Someone else changed the resource since the caller read it.
+@derive(Copy, Eq, Show)
+pub struct Changed {}
+
+impl http.Status for Changed {
+    fn status(_: Self) -> u16 { 412 }
+}
+
+/// Keeps a caller from overwriting a change that they have not seen. Pass the header `If-Match`, which holds the `ETag` that `Tagged`
+/// gave them, and the resource exactly as GET answers it. Read it in the transaction that writes it and lock the row, or two callers
+/// can pass at the same time. Without the header, every caller passes.
+pub fn unchanged<T: std.Json>(if_match: Option<str>, current: T) fails { Changed } {
+    let .Some(list) = if_match else { return }
+    if !lists(list, tag(std.json.encode(current))) { fail Changed {} }
+}
+
+priv fn tag(content: [u8]) -> str {
+    let digest = std.crypto.sha256(content)
+    "\"${std.enc.hex_str(digest[0..16])}\""
+}
+
+/// A proxy that compresses an answer marks its tag with `W/`. The tag still names the same content, so it counts for `If-Match` too.
+priv fn lists(list: str, current: str) -> bool {
+    list.split(",").any(|entry| {
+        let entry = entry.trim()
+        entry == "*" || entry == current || entry == "W/$current"
+    })
+}
+
 /// Opens a span in `std.Log` for each request, so that everything it logs on its own thread carries the same ID.
 /// The caller gets that ID as `X-Request-Id`, and a `traceparent` of the caller is continued.
 /// Writes the route and not the path, which can hold personal data. The route is empty if none matches.

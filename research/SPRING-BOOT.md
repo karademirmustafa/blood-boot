@@ -34,8 +34,10 @@ Reviewed on 2027-01-02. The goal is to offer what comparable frameworks offer, e
 | Public routes beside protected ones (Spring Security, ASP.NET Core) | `public: true` in the declaration, with `boot.auth.GuardUnlessPublic` |
 | Readiness that checks the database (`health`, ASP.NET Core), and a stop that waits for the load balancer | `boot.web.serve_checked` and `Ready`, in the PostgreSQL template |
 | Caller's address behind a proxy (ASP.NET Core), and a limit without a login | `boot.auth.address` and `LimitedByAddress`, by the number of proxies. Blood 0.0.30 does not show who opened the connection. |
+| Settings from a file per environment (Spring profiles, ASP.NET Core) | `boot.settings`, below environment variables, with a list of where each one comes from |
 | CORS, security headers, request log | `boot.web.Cors`, `boot.web.Secured` and `boot.web.Logged` |
 | Roles (Spring Security, Django) | `boot.auth.user_with_role`, from a setting or the token of an identity provider. The generator writes tables that all read and one role changes. |
+| Unchanged answers and lost updates, with `ETag` ([Spring MVC](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-caching.html), Django) | `boot.web.Tagged` answers 304, and `boot.web.unchanged` refuses with 412 inside the transaction that writes |
 | Limit of requests per user (Quarkus, Laravel, ASP.NET Core) | `boot.auth.Limited`, per instance |
 | `test` | Blood's tests call the app without a socket, each on an empty database |
 | Executable jar, AOT cache, native image | One native binary. There is no JVM to start or warm up. |
@@ -54,12 +56,11 @@ Reviewed on 2027-01-02. The goal is to offer what comparable frameworks offer, e
 | Refuse work when overloaded | Quarkus, [Spring](https://docs.spring.io/spring-framework/reference/core/resilience.html) | `http.OffloadGate`, which limits work in flight, and an overload answer | BB-073 |
 | Time limit per request | [ASP.NET Core](https://learn.microsoft.com/en-us/aspnet/core/fundamentals/middleware/?view=aspnetcore-11.0) | Limits for reading and writing. `with_timeout` in the standard library for the work between. | BB-111 |
 | Stop calling a failing service | Quarkus, NestJS, Spring Cloud | Parts only, no circuit breaker | BB-074 |
-| Unchanged answers and lost updates (`ETag`) | [Spring MVC](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-caching.html), Django | `http.check_conditions`. Its use from an `http.App` is unproven. | BB-076 |
 | Safe repeats of a request | [NestJS](https://docs.nestjs.com/reliability/idempotency) | Nothing for a server | BB-114 |
 | Compressed answers | Spring Boot, ASP.NET Core | The algorithms, not for answers | BB-077 |
 | File uploads | Spring Boot, Laravel, Django | No multipart parser found | BB-078 |
 | Sign-in for browsers | Spring Security, Django, Laravel | Cookies and password hashing | BB-081 |
-| Settings from files, log levels at runtime | Spring Boot | `config`, `log` | BB-088, BB-091 |
+| Log levels at runtime | Spring Boot | `log` | BB-091 |
 | Faster clean builds, rebuild on save, checks of the setup | Developer tools, Quarkus dev mode | `watch` | BB-064, BB-057, BB-065 |
 
 BB-115 then measures the complete core next to Spring Boot.
