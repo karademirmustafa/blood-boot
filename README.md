@@ -37,6 +37,7 @@ Add address management to an existing customer API. Check validation, permission
 - [Raw Blood HTTP reference](experiments/http/README.md) is the working baseline.
 - [Veinlet](https://github.com/karademirmustafa/veinlet) is a separate project for web pages that call a backend like this one.
 - [Decision 1](docs/decisions/0001-independent-framework.md) explains why Blood Boot is independent and what the first milestone contains.
+- [Proposal 2](docs/decisions/0002-providers.md) describes optional parts as packages of their own.
 - [Engineering workflow](docs/OPERATIONS.md) explains how to pick, measure and review a change.
 - [Contribution guide](CONTRIBUTING.md) covers reporting a problem, setting up a checkout and opening a pull request.
 
