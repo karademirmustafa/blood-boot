@@ -2,23 +2,27 @@
 
 An agent or a person waits for the compiler after every edit. This trial times that wait with the [SQLite template](../../skills/blood-boot/template) of the skill, a small API with one resource and one test.
 
-**Result** · Run `blood check` before `blood test`. After a one-line edit both together take 3.3 s, and `blood test` in a project that was never checked takes 14.1 s.
+**Result** · Run `blood check` once before you start editing. In a project that was only ever tested, `blood test` takes 14.1 s after a one-line edit. In a project that was checked first, it takes 3.8 s, or 2.9 s with a check before the test. The first check adds 4 to 6 s to the first run.
 
-| Command | Clean | No change | One line changed |
-|---|---|---|---|
-| `blood check` | 11.44 s (11.22 to 11.80) | 0.05 s (0.05 to 0.05) | 0.99 s (0.89 to 1.00) |
-| `blood test` | 21.71 s (20.27 to 22.31) | 0.74 s (0.72 to 0.81) | 14.11 s (13.83 to 14.20) |
-| `blood check && blood test` | 26.92 s (26.19 to 28.10) | 0.92 s (0.85 to 0.99) | 3.34 s (3.09 to 3.45) |
-| `blood build --dev` | 22.49 s (22.48 to 22.95) | 0.09 s (0.09 to 0.11) | 2.10 s (1.73 to 2.13) |
-| `blood build` | 49.07 s (46.69 to 51.69) | 0.09 s (0.08 to 0.18) | 4.25 s (3.43 to 4.64) |
+| First | Clean | No change | After the edit | One line changed |
+|---|---|---|---|---|
+| `blood check` | 11.95 s (11.70 to 13.00) | 0.06 s (0.05 to 0.06) | `blood check` | 0.98 s (0.89 to 1.04) |
+| `blood test` | 20.44 s (20.18 to 22.27) | 0.72 s (0.71 to 0.78) | `blood test` | 14.12 s (13.42 to 14.58) |
+| `blood test` | 19.16 s (19.10 to 20.40) | 0.70 s (0.69 to 0.75) | `blood check && blood test` | 12.36 s (12.32 to 12.47) |
+| `blood check && blood test` | 24.74 s (24.67 to 25.11) | 0.80 s (0.79 to 0.81) | `blood test` | 3.75 s (3.63 to 3.85) |
+| `blood check && blood test` | 24.75 s (24.44 to 24.97) | 0.77 s (0.76 to 0.79) | `blood check && blood test` | 2.91 s (2.78 to 2.93) |
+| `blood build --dev` | 20.03 s (20.01 to 21.12) | 0.08 s (0.08 to 0.09) | `blood build --dev` | 1.74 s (1.64 to 1.83) |
+| `blood build` | 48.47 s (46.91 to 49.82) | 0.09 s (0.08 to 0.09) | `blood build` | 3.76 s (3.63 to 3.87) |
 
-Median and range of three runs with Blood 0.0.30 on a shared 4 vCPU Linux machine (Intel Xeon, 2.1 GHz, 15 GB). Each run has its own project folder and cache. "Clean" has the downloaded packages and nothing else. The edit changes the longest note from 200 to 300 characters.
+Median and range of three runs with Blood 0.0.30 on a shared 4 vCPU Linux machine (Intel Xeon, 2.1 GHz, 15 GB). Each run has its own project folder and cache. "Clean" has the downloaded packages and nothing else. "No change" repeats the first commands. The edit changes the longest note from 200 to 300 characters.
 
-The compiler's own profile of a slow `blood test` shows about 11.5 of 17.6 s in its check stage, which went through the code of the packages again. The test itself ran for 8 ms. Why `blood test` alone does not reuse that work is a question for the compiler. We did not look into it.
+The wait does not go away by itself. In a single run by hand, a second edit without a check took 14.3 s again, and the edits after one `blood check` took 4.6 s and 3.7 s.
+
+Why `blood test` alone does not save the work that `blood check` saves is a question for the compiler. We did not look into it. `blood test --self-profile` shows the time of each stage.
 
 ## Run it
 
-It takes about 8 minutes and needs the [pinned toolchain](../toolchain/README.md):
+It takes about 11 minutes and needs the [pinned toolchain](../toolchain/README.md):
 
 ```sh
 python3 experiments/build-latency/measure.py .blood-toolchain/blood
@@ -28,4 +32,6 @@ python3 experiments/build-latency/measure.py .blood-toolchain/blood
 
 - One small project on one machine. Larger projects and macOS are not measured.
 - The linked C libraries of the PostgreSQL template are not part of it.
+- One edit inside a handler. Edits to a type, a signature or a migration may take longer. `blood lint` is not timed.
+- The commands ran in the same order each time, and the file cache of the system was not cleared.
 - It compares Blood commands with each other, not with other languages or frameworks.

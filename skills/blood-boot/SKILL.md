@@ -27,6 +27,7 @@ Copy the [template](template) next to this file. It has one resource with an own
 cp -r <this skill>/template my-api
 cd my-api
 blood pkg lock
+blood check
 blood test
 blood build app.main -o server
 ./server migrate
@@ -41,6 +42,8 @@ curl -H 'Authorization: Bearer secret' -H 'Content-Type: application/json' -d '{
 ```
 
 For several instances, or a database on another machine, copy [template-postgres](template-postgres) instead. It is the same API on PostgreSQL and serves on `THREADS` threads, 4 by default. Set `DATABASE_URL` in place of `DATABASE_PATH`, and `TEST_DATABASE_URL` for `blood test`. Both need an `sslmode`, see [Deploy](#deploy). Each test replaces a schema named `test_<name>` in that database, so never point it at real data and run only one `blood test` on it at a time.
+
+Keep the `blood check`, even if you only want the tests: in a project that was never checked, each test after an edit is [several times slower](https://github.com/karademirmustafa/blood-boot/tree/main/experiments/build-latency).
 
 Commit `package.lock`. Settings are environment variables: `HOST`, `PORT`, `DATABASE_PATH` and `API_TOKENS` (`user=token,user=token`).
 
@@ -86,4 +89,4 @@ The result is one binary. Run `server migrate` once per release, before the new 
 
 ## Finish
 
-Run `blood check`, `blood lint` and `blood test` in this order, because the first test after an edit is [several times slower](https://github.com/karademirmustafa/blood-boot/tree/main/experiments/build-latency) in a project that was never checked. Then build, start the server and request what you changed. `blood pkg update` moves to the newest modules: read what changed first.
+Run `blood check`, `blood lint` and `blood test`, then build, start the server and request what you changed. `blood pkg update` moves to the newest modules: read what changed first.
