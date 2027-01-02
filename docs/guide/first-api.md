@@ -2,7 +2,7 @@
 
 You will start a small API with token login, a database and a health check. Then you add a resource with one command, change a rule by hand and test it.
 
-You need Git, Python 3.9 or newer, curl, and Clang 16 or newer (18 or newer on Linux arm64, Apple Clang 17 or newer on a Mac). CI runs every step on Linux x86-64 and on Macs with Apple silicon. A Linux arm64 compiler is pinned but untested.
+You need Git, Python 3.9 or newer, curl, and Clang 16 or newer (18 or newer on Linux arm64, Apple Clang 17 or newer on a Mac). CI installs the compiler the same way and then runs every step below on Linux x86-64 and on Macs with Apple silicon. A Linux arm64 compiler is pinned but untested.
 
 ## 1. Install the compiler
 
@@ -68,6 +68,7 @@ The result is ordinary code. Say a task must take between 1 minute and a day. Wr
 
 ```blood
             assert http.call(.Post, "/tasks", ada, r#"{"title":"x","minutes":0}"#).status == 422
+            assert http.call(.Put, "/tasks/1", ada, r#"{"title":"x","minutes":0}"#).status == 422
 ```
 
 `blood test` now fails, because the API still accepts 0. Add this line to both `create` and `update` in `app/tasks.blood`, below `let title`:

@@ -22,4 +22,4 @@ The web side is a project of its own, [Veinlet](https://github.com/karademirmust
 
 ## What these guides promise
 
-CI runs every command of [Build your first API](first-api.md) and compares the output with the page. Planned parts are marked as planned and have no instructions. Blood is pre-alpha, so expect a guide to change when the pinned version does.
+CI runs every command of [Build your first API](first-api.md) after the installation and compares the output with the page. Planned parts are marked as planned and have no instructions. Blood is pre-alpha, so expect a guide to change when the pinned version does.

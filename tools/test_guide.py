@@ -14,6 +14,21 @@ import test_skill
 ROOT = Path(__file__).resolve().parents[1]
 GUIDE = ROOT / "docs/guide/first-api.md"
 SERVE = "API_TOKENS=ada=secret ./server"
+# CI has installed the compiler before this test, so the first block is compared instead of run.
+INSTALL = """git clone https://github.com/karademirmustafa/blood-boot.git
+cd blood-boot
+python3 tools/toolchain.py install .blood-toolchain
+export PATH="$PWD/.blood-toolchain:$PATH"
+"""
+# What each command in the table of short loops must print.
+SHORT_LOOPS = {
+    "blood check": r"ok: check",
+    'blood test -k "work with tasks"': r"picked=1 .*passed=1 ",
+    "blood map app/tasks.blood --sig": r"service app\.Tasks\n",
+    "blood show --callers app.Tasks.migration": r"app\.migrations +app/main\.blood:\d+",
+    "blood show --sig --docs boot.data.found": r"pub fn boot\.data\.found",
+    "blood guide http": r"# HTTP",
+}
 
 
 class Reader:
@@ -44,7 +59,7 @@ class Reader:
                 manifest.write_text(manifest.read_text().replace(test_skill.URL, self.source.as_uri()))
             elif command == SERVE:
                 self.serve()
-            elif not command.startswith("cd "):
+            elif command != "cd ../my-api":
                 self.run(command)
 
     def serve(self):
@@ -66,7 +81,9 @@ class Reader:
             self.server = None
 
     def console(self, block):
-        for part in re.split(r"^\$ ", block, flags=re.M)[1:]:
+        before, *parts = re.split(r"^\$ ", block, flags=re.M)
+        assert parts and not before, f"a console block must start with a command:\n{block}"
+        for part in parts:
             command, _, output = part.partition("\n")
             refused = "error:" in output
             if command.startswith("curl "):
@@ -85,10 +102,12 @@ class Reader:
 def main(compiler):
     text = GUIDE.read_text()
     blocks = re.findall(r"^```(\w+)\n(.*?)^```$", text, re.M | re.S)
-    assert blocks[0][1].startswith("git clone"), "the first block installs the compiler, which CI has done already"
+    assert text.count("```") == 2 * len(blocks), "a code block has no language"
+    assert blocks[0] == ("sh", INSTALL), "the installation changed: update INSTALL and the workflow"
     with tempfile.TemporaryDirectory() as temporary:
         reader = Reader(Path(temporary).resolve(), compiler)
 
+        # The places are described in prose on the page, so keep both in step.
         def add_test(line):
             reader.insert("app/tasks_tests.blood", r'^.*ada, "\{\}"\).*\n', line, 1)
             assert "failed=1" in reader.run("blood test", None), "the new test should fail before the rule exists"
@@ -114,10 +133,10 @@ def main(compiler):
             if reader.server:
                 reader.server.kill()
         commands = re.findall(r"^\|[^|]*\| `(blood [^`]+)` \|", text, re.M)
-        assert len(commands) == 6, commands
-        for command in commands:
+        assert commands == list(SHORT_LOOPS), commands
+        for command, expected in SHORT_LOOPS.items():
             output = reader.run(command)
-            assert output.strip() and "picked=0" not in output, f"{command} found nothing"
+            assert re.search(expected, output), f"{command}\n{output}"
     print("The guide works as written")
 
 
