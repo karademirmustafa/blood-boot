@@ -22,9 +22,10 @@ test "database failures become plain statuses" {
         assert status(.Err(.Busy)) == 503
         assert status(.Err(.Internal)) == 500
         assert status(.Err(.Decode)) == 500
+        assert status(.Err(.NotFound)) == 500
     }
     // `Logged` has already written the others.
-    assert lines.with_mutex { mut all => all.clone() } == ["error unexpected database result error=Error.Decode"]
+    assert lines.with_mutex { mut all => all.clone() } == ["error unexpected database result error=Error.Decode", "error unexpected database result error=Error.NotFound"]
 }
 
 fn note(seen: std.sync.Shared<std.sync.Mutex<Vec<str>>>, move line: str) { seen.with_mutex { mut lines => lines.push(line) } }
@@ -119,6 +120,13 @@ test "the log layer passes every call on and writes faults without parameters" {
         assert log.len() == written
         if written > 0 { assert log[0] == "error database failure error=Error.Busy sql=UPDATE t SET a = ?" }
     }
+}
+
+test "a value that the database refuses is logged once" {
+    let (calls, lines) = (std.sync.Shared.new_mutex<Vec<str>>([]), std.sync.Shared.new_mutex<Vec<str>>([]))
+    defer { std.sync.Shared.release_mutex(move calls); std.sync.Shared.release_mutex(move lines) }
+    provide { Recorder(lines), Fake(calls, .Some(.Decode)), Logged } { assert status(try sql.exec("SELECT 1/0", [])) == 500 }
+    assert lines.with_mutex { mut all => all.clone() } == ["error database failure error=Error.Decode sql=SELECT 1/0"]
 }
 
 fn checked(title: str, minutes: i64) -> str fails { http.Answered } {
