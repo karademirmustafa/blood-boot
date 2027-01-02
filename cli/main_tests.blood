@@ -41,7 +41,8 @@ test "add writes the resource of the template" {
             provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.SystemProcess } {
                 write_project(postgres)?
                 let notes = std.sys.Fs.read_text("app/notes.blood")?
-                let tests = std.sys.Fs.read_text("app/notes_tests.blood")?
+                let logs = if postgres { ", Said, boot.data.Explained" } else { ", boot.data.Logged" }
+                let tests = std.sys.Fs.read_text("app/notes_tests.blood")?.replace(if old { ", log.Stderr(.{})$logs" } else { "" }, "")
                 for name in ["app/notes.blood", "app/notes_tests.blood"] { std.sys.Fs.remove(name)? }
                 for name in ["app/api.blood", "app/main.blood"] {
                     edit(name, "Notes", "Others")?
@@ -53,6 +54,8 @@ test "add writes the resource of the template" {
                     let api = std.sys.Fs.read_text("app/api.blood")?
                     std.sys.write_text("app/main.blood", "${std.sys.Fs.read_text("app/main.blood")?}${api.split("namespace app\n")[1]}")?
                     std.sys.write_text("app/api.blood", "namespace app\n\nconst UNRELATED: u64 = 1\n")?
+                    // They did not log what fails in the database either.
+                    std.sys.write_text("app/main.blood", std.sys.Fs.read_text("app/main.blood")?.replace(logs, ""))?
                 }
                 assert boot("add Note notes text:text")? == ""
                 assert std.sys.Fs.read_text("app/notes.blood")? == notes

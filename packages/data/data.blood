@@ -187,31 +187,76 @@ pub layer Logged: sql.Db needs { sql.Db, std.Log } {
     fn dialect() -> sql.Dialect { sql.Db.dialect() }
 
     fn run(tx: sql.TxScope, kind: sql.BatchKind, s: str, params: [sql.Val], stmt_id: u64) -> sql.BatchOut fails { sql.Error } {
-        logged(try sql.Db.run(tx, kind, s, params, stmt_id), s)?
+        logged(try sql.Db.run(tx, kind, s, params, stmt_id), s, || .None)?
     }
 
     fn run_batch(tx: sql.TxScope, ops: [sql.BatchOp]) -> Vec<sql.BatchOut> fails { sql.Error } {
-        logged(try sql.Db.run_batch(tx, ops), "BATCH")?
+        logged(try sql.Db.run_batch(tx, ops), "BATCH", || .None)?
     }
 
-    fn exec_script(s: str) fails { sql.Error } { logged(try sql.Db.exec_script(s), s)? }
-    fn begin(mode: sql.TxMode) -> u64 fails { sql.Error } { logged(try sql.Db.begin(mode), "BEGIN")? }
-    fn commit(tx_id: u64) fails { sql.Error } { logged(try sql.Db.commit(tx_id), "COMMIT")? }
-    fn rollback(tx_id: u64) fails { sql.Error } { logged(try sql.Db.rollback(tx_id), "ROLLBACK")? }
+    fn exec_script(s: str) fails { sql.Error } { logged(try sql.Db.exec_script(s), s, || .None)? }
+    fn begin(mode: sql.TxMode) -> u64 fails { sql.Error } { logged(try sql.Db.begin(mode), "BEGIN", || .None)? }
+    fn commit(tx_id: u64) fails { sql.Error } { logged(try sql.Db.commit(tx_id), "COMMIT", || .None)? }
+    fn rollback(tx_id: u64) fails { sql.Error } { logged(try sql.Db.rollback(tx_id), "ROLLBACK", || .None)? }
 
     fn run_savepoint(tx_id: u64, op: sql.SavepointOp, seq: u64) fails { sql.Error } {
-        logged(try sql.Db.run_savepoint(tx_id, op, seq), "SAVEPOINT")?
+        logged(try sql.Db.run_savepoint(tx_id, op, seq), "SAVEPOINT", || .None)?
     }
 
     fn begin_with_foreign_keys(mode: sql.ForeignKeysMode) -> (u64, sql.ForeignKeysMode) fails { sql.Error } {
-        logged(try sql.Db.begin_with_foreign_keys(mode), "BEGIN")?
+        logged(try sql.Db.begin_with_foreign_keys(mode), "BEGIN", || .None)?
     }
 }
 
-priv fn logged<T>(move result: Result<T, sql.Error>, statement: str) -> T needs { std.Log } fails { sql.Error } {
+/// What the database itself says about the last statement that it did not understand, such as `column "txet" does not exist`.
+pub service Reason {
+    /// Leave out messages that can hold input of a user. The message may be that of an earlier statement, or of one on another thread.
+    fn last() -> Option<str>
+}
+
+/// Like `Logged`, and also writes the `Reason`, except for a batch, whose SQL is not in the log.
+pub layer Explained: sql.Db needs { sql.Db, Reason, std.Log } {
+    fn dialect() -> sql.Dialect { sql.Db.dialect() }
+
+    fn run(tx: sql.TxScope, kind: sql.BatchKind, s: str, params: [sql.Val], stmt_id: u64) -> sql.BatchOut fails { sql.Error } {
+        logged(try sql.Db.run(tx, kind, s, params, stmt_id), s, || Reason.last())?
+    }
+
+    fn run_batch(tx: sql.TxScope, ops: [sql.BatchOp]) -> Vec<sql.BatchOut> fails { sql.Error } {
+        logged(try sql.Db.run_batch(tx, ops), "BATCH", || Reason.last())?
+    }
+
+    fn exec_script(s: str) fails { sql.Error } { logged(try sql.Db.exec_script(s), s, || Reason.last())? }
+    fn begin(mode: sql.TxMode) -> u64 fails { sql.Error } { logged(try sql.Db.begin(mode), "BEGIN", || Reason.last())? }
+    fn commit(tx_id: u64) fails { sql.Error } { logged(try sql.Db.commit(tx_id), "COMMIT", || Reason.last())? }
+    fn rollback(tx_id: u64) fails { sql.Error } { logged(try sql.Db.rollback(tx_id), "ROLLBACK", || Reason.last())? }
+
+    fn run_savepoint(tx_id: u64, op: sql.SavepointOp, seq: u64) fails { sql.Error } {
+        logged(try sql.Db.run_savepoint(tx_id, op, seq), "SAVEPOINT", || Reason.last())?
+    }
+
+    fn begin_with_foreign_keys(mode: sql.ForeignKeysMode) -> (u64, sql.ForeignKeysMode) fails { sql.Error } {
+        logged(try sql.Db.begin_with_foreign_keys(mode), "BEGIN", || Reason.last())?
+    }
+}
+
+/// Whether everything that `message` quotes stands in the statement too. If not, it can come from a parameter.
+priv fn quotes_only(message: str, statement: str) -> bool {
+    let (parts, known) = (message.split("\""), statement.lower())
+    // What follows is a piece of the input as it is, which can hold quotes of its own.
+    if message.contains("at or near \"") { return parts.len() == 3 && known.contains(parts[1].lower()) }
+    for i in 0..parts.len() { if i % 2 == 1 && !known.contains(parts[i].lower()) { return false } }
+    true
+}
+
+priv fn logged<T>(move result: Result<T, sql.Error>, statement: str, reason: || -> Option<str>) -> T needs { std.Log } fails { sql.Error } {
     if result is .Err(error) && !(error is .UniqueViolation | .ForeignKeyViolation | .Constraint) {
         let name = "$error"
-        std.Log.error("database failure", [.Str("error", name), .Str("sql", statement)])
+        // For any other error, the last message surely belongs to an earlier failure.
+        let why = if error is .Usage | .Syntax { .. } { reason() ?? "" } else { "" }
+        if !quotes_only(why, statement) { why = "" }
+        let fields: [std.log.Field] = [.Str("error", name), .Str("sql", statement), .Str("reason", why)]
+        std.Log.error("database failure", if why == "" { fields[..2] } else { fields })
         // PostgreSQL's driver also calls a refused value `Decode`. `stored` would take it for a row that does not fit, and log it again.
         if error is .Decode { fail .Internal }
     }
