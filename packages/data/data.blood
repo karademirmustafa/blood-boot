@@ -333,30 +333,37 @@ pub layer BadJson: http.App needs { http.App } fails { http.RouteConflict } {
     fn handle(mut req: http.Request) -> http.Response {
         let answer = http.App.handle(mut req)
         if answer.status != 422 { return answer }
-        // An answer of `checked` has no `at`, and JSON that cannot be read at all has no `field`.
+        // An answer of `checked` has no `at`.
         let bad = match try std.json.decode_bytes<Unfit>(answer.body.as_bytes()) { .Ok(bad) => bad, .Err(_) => { return answer } }
+        // Anything else is broken JSON, which is not the fault of one field.
+        let values: Vec<str> = ["missing value", "null", "true", "false", "number", "string", "[", "{"]
+        if !values.contains(bad.found) || bad.expected.contains("`") { return answer }
         let detail = match bad.expected {
             _ if bad.found == "missing value" => "must be given",
             "str" => "must be a text",
             "bool" => "must be true or false",
             "f64" | "f32" => "must be a number",
-            "i64" | "i32" | "i16" | "i8" | "u64" | "u32" | "u16" | "u8" => "must be a whole number",
-            other => "must be $other",
+            "a list" => "must be a list",
+            "i64" => "must be a whole number",
+            "i32" | "i16" | "i8" | "u64" | "u32" | "u16" | "u8" => "must be a whole number in the range of ${bad.expected}",
+            other => "must be a valid $other",
         }
         // `at` is where a wrong value starts, or the object that lacks the field.
         let place = place(req.body_bytes(), bad.at)
-        let pointer = if bad.found == "missing value" { "$place/${bad.field}" } else { place }
+        let pointer = if bad.found == "missing value" { "$place/${escaped(bad.field)}" } else { place }
         let body = answer.body.as_bytes().to_str() ?? ""
         answer.body = .Text("${body[0..body.len() - 1]},\"errors\":[${std.json.encode(Problem { detail: detail.clone(), pointer })}]}")
         answer
     }
 }
 
+fn escaped(name: str) -> str { name.replace("~", "~0").replace("/", "~1") }
+
 /// The JSON pointer of the value that starts at `at`, such as `#/lines/1/name`.
 fn place(json: [u8], at: u64) -> str {
     // One step for each object or list that is open. Only a list counts.
     let steps: Vec<(str, Option<u64>)> = []
-    let text = ""
+    let key: (u64, u64) = (0, 0)
     let i = 0
     while i < at && i < json.len() {
         match json[i] {
@@ -365,7 +372,7 @@ fn place(json: [u8], at: u64) -> str {
             '}' | ']' => { let _ = steps.pop() ?? ("", .None) },
             ':' => {
                 let _ = steps.pop() ?? ("", .None)
-                steps.push((text.clone(), .None))
+                steps.push((escaped(std.json.key_str(json[key.0..key.1]) ?? ""), .None))
             },
             ',' => {
                 let (name, count) = steps.pop() ?? ("", .None)
@@ -375,7 +382,7 @@ fn place(json: [u8], at: u64) -> str {
                 let start = i + 1
                 i = start
                 while i < json.len() && json[i] != '"' { i += if json[i] == '\\' { 2 } else { 1 } }
-                text = (json[start..std.num.min(i, json.len())].to_str() ?? "").replace("~", "~0").replace("/", "~1")
+                key = (start, std.num.min(i, json.len()))
             },
             _ => {},
         }

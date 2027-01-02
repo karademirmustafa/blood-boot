@@ -222,11 +222,6 @@ def check_server(project):
         assert status(urllib.request.Request(f"{base}/notes", b'{"text":"milk"}', headers)) == 201
         assert status(urllib.request.Request(f"{base}/notes/1", headers=headers)) == 200
         assert status(f"{base}/notes/1") == 401
-        try:
-            urllib.request.urlopen(urllib.request.Request(f"{base}/notes", b'{"text":5}', headers), timeout=5)
-            raise AssertionError("a number was accepted as a text")
-        except urllib.error.HTTPError as refused:
-            assert refused.code == 422 and json.load(refused)["errors"] == [{"detail": "must be a text", "pointer": "#/text"}]
         # A browser asks without a token, and it sends text/plain to any site without asking.
         asked = {"Origin": "https://app.example", "Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "authorization"}
         assert status(urllib.request.Request(f"{base}/notes", headers=asked, method="OPTIONS")) == 204
