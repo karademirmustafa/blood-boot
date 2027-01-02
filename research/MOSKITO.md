@@ -34,7 +34,7 @@ Reviewed on 2027-01-02. [Moskito](https://github.com/DarthBenro008/moskito/tree/
 | [Required column without downtime](../experiments/schema-change/README.md) | Tested | Not found |
 | Encrypted PostgreSQL connections, connection pooler | Tested | Not found |
 | **Secure** | | |
-| Every route needs a token | Yes, in every new project. Single routes cannot be public. | Once `Guard` is added. Single routes can be public. |
+| Every route needs a token | Yes, in every new project. Single routes cannot be public, BB-070. | Once `Guard` is added. Single routes can be public. |
 | Tokens of an identity provider (OIDC, RS256) | Yes | Planned (OAuth) |
 | Limit of requests per user | Yes, per instance | Planned |
 | Roles | No, BB-060 | Planned. An example checks an admin flag by hand. |
@@ -42,7 +42,7 @@ Reviewed on 2027-01-02. [Moskito](https://github.com/DarthBenro008/moskito/tree/
 | Security headers | No, BB-061 | Yes |
 | **Run it** | | |
 | Several threads, clean stop | Yes | Yes |
-| Refuse requests with 503 when too many wait | No | Yes |
+| Refuse requests with 503 when too many wait | No, BB-073 | Yes |
 | Several instances, [releases under load](../experiments/kubernetes/README.md), Kubernetes | Tested | Not found |
 | Metrics for Prometheus | Yes | Not found |
 | Calls to other services with time limits, retries and one trace | Yes, [tested](../experiments/service-call/README.md) | Not found |
