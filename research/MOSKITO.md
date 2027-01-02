@@ -25,8 +25,8 @@ Reviewed on 2027-01-02. [Moskito](https://github.com/DarthBenro008/moskito/tree/
 | Try the generator without writing files | No | Yes, `--dry-run` |
 | **Data** | | |
 | SQLite and PostgreSQL | Yes | Yes |
-| Show pending migrations and their risk first | No, BB-059 | Yes, and destructive ones need approval |
-| Stop the start while migrations are pending | No, BB-059 | Yes |
+| Show pending migrations and their risk first | Yes, with a warning. Nobody has to approve it. | Yes, and destructive ones need approval |
+| Stop the start while migrations are pending | Yes | Yes |
 | Several instances migrate at once | Tested, the others [wait](../packages/README.md) | Yes, the others wait |
 | A failed migration leaves nothing behind | Tested, also with a [killed process](../experiments/postgres/README.md) | Yes |
 | Find manual changes to the schema | No | Yes, `db diff` |

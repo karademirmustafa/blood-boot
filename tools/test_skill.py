@@ -121,8 +121,18 @@ def refused_id(request):
     raise AssertionError("expected 500")
 
 
-def check_log(project):
-    """Without tables requests fail. The log must name the route and the statement under the ID of each, but not what the user sent."""
+def statement(project, postgres, text):
+    """Changes the database behind the back of the server."""
+    if postgres:
+        subprocess.run(["psql", "-qX", "-v", "ON_ERROR_STOP=1", os.environ["DATABASE_URL"], "-c", text], check=True, timeout=30)
+    else:
+        with contextlib.closing(sqlite3.connect(project / "app.db")) as database, database:
+            database.execute(text)
+
+
+def check_log(project, postgres):
+    """Without its table, requests fail. The log must name the route and the statement under the ID of each, but not what the user sent."""
+    statement(project, postgres, "ALTER TABLE notes RENAME TO gone")
     with serving(project, stderr=subprocess.PIPE, text=True) as (server, base):
         headers = {"Authorization": "Bearer secret", "Content-Type": "application/json"}
         ids = []
@@ -139,6 +149,7 @@ def check_log(project):
             _, failure, end = (line for line in log.splitlines() if f"span={request_id}" in line)
             assert "database failure" in failure and "INSERT INTO notes" in failure, log
             assert "method=POST route=/notes http_status=500" in end, log
+    statement(project, postgres, "ALTER TABLE gone RENAME TO notes")
 
 
 def check_unreadable(project):
@@ -183,11 +194,15 @@ def check_limits(project):
         # More connections than the limit for open files block everyone, until they end. Linux lets new ones wait, macOS resets them.
         for _ in range(60):
             slow.append(socket.create_connection(("127.0.0.1", port), timeout=5))
-        try:
-            status(f"{base}/healthz")
+        # A busy machine may not have taken them all yet.
+        for _ in range(10):
+            try:
+                status(f"{base}/healthz")
+            except OSError:
+                break
+            time.sleep(0.2)
+        else:
             raise AssertionError("expected no answer")
-        except OSError:
-            pass
         for client in slow:
             client.close()
         for _ in range(50):
@@ -336,6 +351,9 @@ def check_waiting(project, postgres):
     def migrate():
         return subprocess.Popen([project / "server", "migrate"], cwd=project)
 
+    shown, refused = (subprocess.run([project / "server", *wanted], cwd=project, env={**os.environ, "API_TOKENS": "ada=secret"}, capture_output=True, text=True, timeout=60) for wanted in (["pending"], []))
+    assert shown.returncode == 0 and "-- 1 create_notes\nCREATE TABLE notes(" in shown.stdout, shown
+    assert refused.returncode != 0 and "run migrate first" in refused.stderr and "versions=1," in refused.stderr, refused
     if not postgres:
         with contextlib.closing(sqlite3.connect(project / "app.db", isolation_level=None)) as other:
             other.execute("BEGIN IMMEDIATE")
@@ -349,6 +367,7 @@ def check_waiting(project, postgres):
                 file.unlink()
             assert [rival.wait(timeout=60) for rival in [migrate() for _ in range(4)]] == [0] * 4
     assert [rival.wait(timeout=60) for rival in [migrate() for _ in range(4)]] == [0] * 4
+    assert subprocess.run([project / "server", "pending"], cwd=project, capture_output=True, text=True, timeout=60).stdout == "Nothing to migrate\n"
 
 
 def main(compiler, template):
@@ -376,8 +395,8 @@ def main(compiler, template):
                 changed = {**os.environ, "BLOOD_PKG_ALLOW_LOCAL": "1", "TEST_DATABASE_URL": wrong}
                 refused = subprocess.run([compiler, "test"], cwd=project, env=changed, capture_output=True, text=True, timeout=300)
                 assert refused.returncode != 0 and error in refused.stdout + refused.stderr
-        check_log(project)
         check_waiting(project, "postgres" in template.name)
+        check_log(project, "postgres" in template.name)
         check_server(project)
         check_limits(project)
         if "postgres" in template.name:

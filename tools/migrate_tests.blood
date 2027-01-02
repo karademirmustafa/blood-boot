@@ -34,3 +34,23 @@ test "a repeated version is refused before anything is saved" {
         }
     }
 }
+
+test "what is pending is known without a change to the database" {
+    provide { std.sys.Host } {
+        provide { sql.sqlite.Memory, std.Log.Null } {
+            let all = [step(1, "CREATE TABLE a(id INTEGER)"), step(2, "DROP TABLE a")]
+            assert boot.data.pending(all)? == all
+            assert sql"SELECT count(*) FROM sqlite_master".scalar<i64>()? == 0
+            let _ = boot.data.migrate(all[0..1])?
+            assert boot.data.pending(all)? == [all[1].clone()]
+            let started: Option<()> = try { boot.data.migrated(all)? }
+            assert started is .None
+            let _ = boot.data.migrate(all)?
+            boot.data.migrated(all)?
+            // An instance of the version before goes on starting after the next one migrated.
+            boot.data.migrated(all[0..1])?
+            let changed = try boot.data.pending([step(1, "CREATE TABLE b(id INTEGER)")])
+            assert changed.err() == .Some(sql.Error.MigrationMismatch { version: 1 })
+        }
+    }
+}
