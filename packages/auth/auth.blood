@@ -54,3 +54,42 @@ pub layer Guard: http.App needs { http.App, Auth } fails { http.RouteConflict } 
         http.App.handle(mut req)
     }
 }
+
+/// How many requests each user has left. Create one for all threads. Another process counts on its own.
+pub struct Limits { priv users: std.sync.Shared<std.sync.Mutex<ratelimit.KeyedLimiter<str>>> }
+
+/// A limit of zero would refuse every request.
+@derive(Copy, Eq, Show)
+pub struct InvalidLimit {}
+
+/// Each user can send `burst` requests at once and gets `per_minute` back every minute, evenly spread.
+pub fn Limits.new(per_minute: u64, burst: u64) -> Limits fails { InvalidLimit } {
+    if per_minute == 0 || burst == 0 { fail InvalidLimit {} }
+    let users = ratelimit.KeyedLimiter.new<str>(ratelimit.KeyedConfig { rate: ratelimit.Rate.per_minute(per_minute), burst }) ?? fail InvalidLimit {}
+    Limits { users: std.sync.Shared.new_mutex<ratelimit.KeyedLimiter<str>>(move users) }
+}
+
+pub fn Limits.close(move limits: Limits) {
+    let Limits { users } = move limits
+    users.release_mutex()
+}
+
+/// Answers 429 with `Retry-After` when a user sends too much. `Guard` must wrap it, because a request without a known token passes uncounted.
+pub layer Limited(limits: Limits): http.App needs { http.App, Auth, std.sys.Clock } fails { http.RouteConflict } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { http.App.routes(mut b)? }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        let caller: Option<str> = try Auth.user(req.header("Authorization"))
+        if caller is .Some(name) {
+            let now = std.sys.Clock.now()
+            // Fails only with a limit on the number of users, which is not set.
+            let decision = limits.users.with_mutex { mut users => users.check(name, now) ?? .Allowed }
+            if decision is .Denied { retry_after_ns } {
+                let seconds = (retry_after_ns - 1) / ratelimit.NS_PER_SEC + 1
+                // Without the second header, a web page on another origin cannot read the first.
+                return http.problem(429u16, "too many requests").with_header("Retry-After", "$seconds").with_header("Access-Control-Expose-Headers", "Retry-After")
+            }
+        }
+        http.App.handle(mut req)
+    }
+}
