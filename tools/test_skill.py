@@ -57,7 +57,7 @@ def check_notes(compiler, template, folder, old):
         file.write_text(file.read_text().replace("Notes", "Others").replace("notes", "others"))
     main, api = folder / "app/main.blood", folder / "app/api.blood"
     if old:
-        main.write_text(main.read_text() + api.read_text().split("namespace app\n", 1)[1])
+        main.write_text(main.read_text() + api.read_text().split("namespace app\n", 1)[1].replace("needs { Others }", "needs { boot.auth.Auth, sql.Db, std.Log, Others }"))
         api.write_text("namespace app\n\nconst UNRELATED: u64 = 1\n")
     run(compiler, "run", SKILL / "add_resource.blood", "--", "Note", "notes", "text:text", cwd=folder)
     assert '@http.mount(path: "/notes")' in (main if old else api).read_text()
