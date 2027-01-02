@@ -188,7 +188,8 @@ pub layer LimitedByAddress(limits: Limits, proxies: u64): http.App needs { http.
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { http.App.routes(mut b)? }
 
     fn handle(mut req: http.Request) -> http.Response {
-        let caller: Option<str> = try Auth.user(req.header("Authorization"))
+        // Without a route, this runs on the thread that holds all connections, where the login must not wait.
+        let caller: Option<str> = if req.route_id == http.NO_ROUTE { .None } else { try Auth.user(req.header("Authorization")) }
         // Those without an address share one limit.
         if caller is .None && limits.exceeded(match address(req, proxies) { .Some(ip) => network(ip), .None => "" }) is .Some(answer) { return answer }
         http.App.handle(mut req)
