@@ -50,10 +50,8 @@ def build(compiler, work):
         file = project / name
         file.write_text(re.sub(old, new, file.read_text()))
     run(compiler, "pkg", "lock", cwd=project)
-    subprocess.run([compiler, "build", "app.main", "-o", work / "server"], cwd=project, check=True, timeout=300,
-                   env={**os.environ, "BLOOD_CPU": "generic"})
     for version in (1, 2):
-        run("docker", "build", "-q", "-f", HERE / "Dockerfile", "--label", f"version={version}", "-t", f"{NAME}:{version}", work)
+        run("docker", "build", "-q", "--label", f"version={version}", "-t", f"{NAME}:{version}", project, timeout=600)
     # Built, not tagged: kind cannot load an image for several platforms of which only one is here.
     run("docker", "build", "-q", "-t", f"{NAME}:postgres", "-", text=f"FROM {POSTGRES}")
 
@@ -183,6 +181,9 @@ def check(port):
     kubectl("scale", "deployment/postgres", "--replicas=1")
     wait_until("the first read after the database is back", lambda: answers(port) == 200)
     expect("restarts of the app", set(pods(".status.containerStatuses[0].restartCount")), {"0"})
+
+    run("docker", "exec", f"{NAME}-control-plane", "pkill", "-KILL", "-x", "server")
+    wait_until("the restart of both pods", lambda: pods(".status.containerStatuses[0].restartCount") == ["1", "1"] and answers(port) == 200)
 
 
 def main(compiler):

@@ -160,3 +160,28 @@ test "a release becomes a pin only when it is complete" {
     assert (try read_release("1.2.3", lines[2], sums)) is .Err(_)
     assert (try read_release("1.2.3", lines[0], sums.replace(std.text.repeat("0", 64), "0"))) is .Err(_)
 }
+
+test "the templates download the pinned compiler, also after a move" {
+    let pin: fn(str, str) -> str = |version, digit| "{\"version\": \"$version\", \"sha256\": {\"linux-x86_64\": \"${digit}x\", \"linux-arm64\": \"${digit}a\"}}"
+    let sums = "cpu=x86_64 sum=1x ;; cpu=arm64 sum=1a ;; echo \"1x $$RUNNER_TEMP/blood.tar.gz\" | sha256sum -c\n"
+    let text = "curl $UPSTREAM/releases/download/v1.2.3/blood-1.2.3-linux-x86_64.tar.gz\n$sums$sums"
+    provide { std.sys.MemFs } {
+        for file in DOWNLOADS { put("r/$file", text)? }
+        put("r/tools/toolchain.json", pin("1.2.3", "1"))?
+        assert download_problems("r")?.is_empty()
+        // One stale copy of two, digests of the other processor, and no digest at all.
+        for wrong in [text.replace("$sums$sums", "$sums${sums.replace("1a", "0a")}"), text.replace("sum=1x", "sum=1a"), text.replace("\"1x ", "\"1a "), text.replace(sums, "")] {
+            put("r/${DOWNLOADS[0]}", wrong)?
+            assert download_problems("r")?.len() == 1
+        }
+        put("r/${DOWNLOADS[0]}", text)?
+        put("r/tools/toolchain.json", pin("1.2.4", "1"))?
+        assert download_problems("r")?.len() == DOWNLOADS.len()
+        put("r/tools/toolchain.json", pin("1.2.4", "2"))?
+        for file in DOWNLOADS {
+            let path = "r/$file"
+            put(path, redirected(std.sys.Fs.read_text(path)?, std.json.Value.parse(pin("1.2.3", "1"))?, std.json.Value.parse(pin("1.2.4", "2"))?))?
+        }
+        assert download_problems("r")?.is_empty()
+    }
+}

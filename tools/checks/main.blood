@@ -42,6 +42,7 @@ fn run(command: Command) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.s
         .Files => {
             let problems = agent_files(ROOT)?
             problems.append_move(pin_problems(ROOT, tracked(ROOT, "*.blood")?)?)
+            problems.append_move(download_problems(ROOT)?)
             problems.append_move(task_problems(read_tasks(ROOT)?))
             let files = tracked(ROOT, "*.md")?
             problems.append_move(broken(ROOT, files)?)
