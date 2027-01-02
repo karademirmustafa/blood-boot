@@ -1,7 +1,7 @@
 namespace boot.cli
 
 fn write_project(postgres: bool) needs { std.sys.Fs } fails { std.sys.IoError } {
-    std.sys.Fs.make_dir_all("app")?
+    for folder in ["app", ".github/workflows", "licenses"] { std.sys.Fs.make_dir_all(folder)? }
     for (path, text) in if postgres { template_postgres() } else { template() } { std.sys.write_text(path, text)? }
 }
 

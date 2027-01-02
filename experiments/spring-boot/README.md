@@ -30,7 +30,7 @@ Median of three rounds. [results.txt](results.txt) has the ranges and the machin
 - Memory is the resident size from Linux.
 - The start of Blood Boot was measured before the app checked its migrations at the start. On another machine that added about 6 ms with PostgreSQL.
 - Each first build started with the downloaded packages and an empty compiler cache. The [SQLite template](../build-latency/README.md) takes about 48 seconds instead of 15, because the compiler then also builds SQLite's driver and engine from their Blood source.
-- The images come from these Dockerfiles for [Blood Boot](../kubernetes/Dockerfile) and [Spring Boot](Dockerfile), compressed with gzip. They were built by hand, not by the script. A Java runtime with only the needed modules (`jlink`) would make the second one smaller.
+- The images come from these Dockerfiles for [Blood Boot](../../skills/blood-boot/template-postgres/Dockerfile) and [Spring Boot](Dockerfile), compressed with gzip. They were built by hand, not by the script. A Java runtime with only the needed modules (`jlink`) would make the second one smaller.
 
 ## What this does not show
 

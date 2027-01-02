@@ -1,7 +1,7 @@
 /// Starts a project from a template.
 namespace boot.cli
 
-const IGNORED: str = "/server\n/app.db*\n"
+const IGNORED: str = ".env*\n/server\n/app.db*\n"
 
 const MODULES: str = "https://github.com/karademirmustafa/blood-boot.git"
 

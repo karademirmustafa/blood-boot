@@ -9,6 +9,47 @@ const NAMED: [str; 4] = ["workspace.blood", "experiments/toolchain/package.blood
 /// Moskito's example keeps its own version.
 const OWN_VERSION: str = "experiments/addresses/moskito/"
 
+/// These download the compiler for the people who use them, so they name its version and digests themselves.
+const DOWNLOADS: [str; 5] = [
+    "skills/blood-boot/template/Dockerfile",
+    "skills/blood-boot/template/.github/workflows/check.yml",
+    "skills/blood-boot/template-postgres/Dockerfile",
+    "skills/blood-boot/template-postgres/.github/workflows/check.yml",
+    "cli/templates.blood",
+]
+
+fn count(text: str, part: str) -> u64 { text.split(part).len() - 1 }
+
+fn download_problems(root: str) -> Vec<str> needs { std.sys.Fs } fails { Refused, std.sys.IoError, std.Malformed } {
+    let pin = read_json(std.path.join(root, PIN))?
+    let version = text_at(pin, "version") ?? ""
+    let (intel, arm) = (text_at(member(pin, ["sha256"]), "linux-x86_64") ?? "", text_at(member(pin, ["sha256"]), "linux-arm64") ?? "")
+    let archive = "$UPSTREAM/releases/download/"
+    // How each place begins or ends, and how it has to look with the pin.
+    let digests = [
+        ("cpu=x86_64 sum=", "cpu=x86_64 sum=$intel "),
+        ("cpu=arm64 sum=", "cpu=arm64 sum=$arm "),
+        (" $$RUNNER_TEMP/blood.tar.gz\" | sha256sum", "\"$intel $$RUNNER_TEMP/blood.tar.gz\" | sha256sum"),
+    ]
+    let problems: Vec<str> = []
+    for file in DOWNLOADS {
+        let text = std.sys.Fs.read_text(std.path.join(root, file))?
+        let right = count(text, archive) > 0 && count(text, archive) == count(text, "${archive}v$version/blood-$version-linux-")
+        if !right || !digests.any({ place => count(text, place.1) > 0 }) || digests.any({ place => count(text, place.0) != count(text, place.1) }) { problems.push("$file downloads another compiler than $PIN") }
+    }
+    problems
+}
+
+/// The text with the version and the digests of the other pin.
+fn redirected(text: str, before: std.json.Value, after: std.json.Value) -> str {
+    let (old, new) = (text_at(before, "version") ?? "", text_at(after, "version") ?? "")
+    let moved = text.replace("/v$old/blood-$old-", "/v$new/blood-$new-")
+    for host in HOSTS {
+        if text_at(member(before, ["sha256"]), host) is .Some(digest) { moved = moved.replace(digest, text_at(member(after, ["sha256"]), host) ?? "") }
+    }
+    moved
+}
+
 fn pin_problems(root: str, files: Vec<str>) -> Vec<str> needs { std.sys.Fs } fails { Refused, std.sys.IoError, std.Malformed } {
     let pin = read_json(std.path.join(root, PIN))?
     let version = text_at(pin, "version") ?? ""
@@ -93,8 +134,12 @@ fn move_to(root: str, version: str, folder: str) needs { std.sys.Env, std.sys.Fs
     if !output(root, "git", ["status", "--porcelain"])?.is_empty() { fail Refused { reason: "Commit or stash your changes first, so that you can undo this." } }
     let pin = std.path.join(root, PIN)
     let before = std.sys.Fs.read_text(pin)?
-    let old = text_at(read_json(pin)?, "version") ?? ""
+    let former = read_json(pin)?
+    let old = text_at(former, "version") ?? ""
     if old == version { fail Refused { reason: "Blood $version is pinned already" } }
+    // What differs from the old pin would stay as it is.
+    let drifted = download_problems(root)?
+    if !drifted.is_empty() { fail Refused { reason: std.text.join(drifted, "\n") } }
     let tags = output(root, "git", ["ls-remote", UPSTREAM, "refs/tags/v$version*"])?
     let sums = output(root, "curl", ["-fsSL", "$UPSTREAM/releases/download/v$version/SHA256SUMS.txt"])?
     std.sys.write_text(pin, read_release(version, tags, sums)?)?
@@ -103,6 +148,10 @@ fn move_to(root: str, version: str, folder: str) needs { std.sys.Env, std.sys.Fs
             std.sys.write_text(pin, before)?
             fail e
         }
+    }
+    for file in DOWNLOADS {
+        let path = std.path.join(root, file)
+        std.sys.write_text(path, redirected(std.sys.Fs.read_text(path)?, former, read_json(pin)?))?
     }
     let blood = std.path.resolve(std.path.join(target, "blood"))?
     let projects: Vec<str> = []
