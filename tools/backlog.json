@@ -53,7 +53,6 @@
 ["BB-052","Verify Linux arm64","Run the pinned compiler, the modules and both templates on Linux arm64 and record the result."],
 ["BB-053","Compare memory and image size with Spring Boot","After BB-018, measure the template and that reference on the same machine, idle and under the same load."],
 ["BB-054","Find API changes that break clients","Compare the OpenAPI document of two versions, name each breaking change with its route, and fail a CI run on it. Measure how long the check takes."],
-["BB-055","Generate optional, unique and limited fields","Extend the resource generator, answer 409 and 422 for them, and run its output on SQLite and PostgreSQL. Measure the cost per write."],
 ["BB-056","Add a field to an existing resource","Generate the migration and the changes to types, queries and tests of a resource that was edited by hand, or refuse without a change. Measure how long the command takes."],
 ["BB-057","Rebuild and restart on save","Keep the last working version serving while a build fails, and measure the time from saving to the first new answer."],
 ["BB-058","Try requests without a running server","Send several requests to the app on an empty or a copied database in one command, with JSON output for agents. Measure the time until the first answer."],

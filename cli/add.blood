@@ -101,7 +101,7 @@ test "@title@" {
             assert http.call(.Get, "/@table@/1", bob).status == @read@
             assert http.call(.Put, "/@table@/1", bob, input).status == @refused@
             assert http.call(.Delete, "/@table@/1", bob).status == @refused@
-@choice_tests@@link_tests@@blank_test@            assert http.call(.Post, "/@table@", ada, "{}").status == 422
+@choice_tests@@link_tests@@blank_test@@rule_tests@            assert http.call(.Post, "/@table@", ada, "{}").status == 422
             assert http.call(.Get, "/@table@").status == 401
             assert http.call(.Delete, "/@table@/1", ada).status == 204
             assert http.call(.Get, "/@table@/1", ada).status == 404
@@ -111,7 +111,8 @@ test "@title@" {
 "##
 
 /// `table` is where a link points, and empty for the other kinds. `shared` says that its rows have no owner.
-struct Field { name: str, kind: Kind, table: str, filter: bool, sort: bool, shared: bool }
+/// `low` and `high` limit a number. For text, `high` is the most characters.
+struct Field { name: str, kind: Kind, table: str, filter: bool, sort: bool, shared: bool, optional: bool, unique: bool, low: Option<i64>, high: Option<i64> }
 
 @derive(Copy, Eq)
 enum Kind { Text, Int, Bool, Link }
@@ -164,8 +165,7 @@ const CREATE_LINKED: str = r#"boot.data.found(try sql"INSERT INTO @table@(owner,
 const LINK_TESTS: str = r##"            assert http.call(.Get, "/@table@?@link@=1", ada).body.as_bytes().to_str()? == "[$row]"
             assert http.call(.Get, "/@table@?@link@=2", ada).body.as_bytes().to_str()? == "[]"
             assert http.call(.Post, "/@table@", bob, input).status == @linked_by_bob@
-            assert http.call(.Put, "/@table@/1", ada, r#"{@wrong@}"#).status == 404
-"##
+@wrong@"##
 
 /// `boot add` recognizes a table that all users share by this text in its first line.
 const ALL_READ: str = "that everyone who is signed in reads"
@@ -189,13 +189,37 @@ fn parse_field(arg: str) -> Field fails { Refused } {
     if parts.len() < 2 { fail Refused { reason: "`$arg` is not a field. Write it like title:text" } }
     let name = snake(parts[0])?
     let kind = match parts[1] { "text" => Kind.Text, "int" => Kind.Int, "bool" => Kind.Bool, _ => Kind.Link }
-    let (filter, sort) = (false, false)
+    let table = if kind == .Link { snake(parts[1])? } else { "" }
+    let f = Field { name: if kind == .Link && !name.ends_with("_id") { "${name}_id" } else { name.clone() }, kind, table, filter: false, sort: false, shared: false, optional: false, unique: false, low: .None, high: .None }
     for i in 2..parts.len() {
-        match parts[i] { "filter" => { filter = true }, "sort" => { sort = true }, _ => fail Refused { reason: "`${parts[i]}` in `$arg` must be filter or sort" } }
+        let mark = parts[i].clone()
+        let rule = mark.split("=")[0].clone()
+        for j in 2..i { if parts[j].split("=")[0] == rule { fail Refused { reason: "`$arg` has $rule twice" } } }
+        match mark {
+            "filter" => { f.filter = true }
+            "sort" => { f.sort = true }
+            "optional" => { f.optional = true }
+            "unique" => { f.unique = true }
+            _ => {
+                let (number, low) = if mark.starts_with("min=") { (mark[4..mark.len()].clone(), true) } else if mark.starts_with("max=") { (mark[4..mark.len()].clone(), false) } else {
+                    fail Refused { reason: "`$mark` in `$arg` must be filter, sort, optional, unique, min=1 or max=100" }
+                }
+                let limit = std.text.parse_i64(number) catch { std.Malformed { .. } | std.Overflow { .. } => fail Refused { reason: "`$mark` in `$arg` needs a whole number" }, }
+                // The generated test also sends the number next to the limit.
+                if limit == -9223372036854775807 - 1 || limit == 9223372036854775807 { fail Refused { reason: "`$mark` is as far as a number goes. Leave it out" } }
+                if low { f.low = .Some(limit) } else { f.high = .Some(limit) }
+            }
+        }
     }
-    if filter && IN_LIST.split(" ").any(|word| word == name) { fail Refused { reason: "The list uses `$name` itself. Choose another name, or leave out filter" } }
-    if kind != .Link { return Field { name, kind, table: "", filter, sort, shared: false } }
-    Field { name: if name.ends_with("_id") { name } else { "${name}_id" }, kind, table: snake(parts[1])?, filter, sort, shared: false }
+    if kind == .Text && (f.low is .Some(_) || (f.high ?? 1) < 1 || (f.high ?? 1) > 100000) { fail Refused { reason: "Text such as `$name` takes only max, from 1 to 100000" } }
+    if (kind == .Bool || kind == .Link) && (f.low is .Some(_) || f.high is .Some(_)) { fail Refused { reason: "`$name` cannot have min or max" } }
+    if f.low is .Some(least) && f.high is .Some(most) && least >= most { fail Refused { reason: "`$name` needs a min below its max" } }
+    if f.unique && kind == .Bool { fail Refused { reason: "Only two rows could have a unique `$name`" } }
+    // PostgreSQL refuses more than about 2700 bytes in an index, and a character can have 4.
+    if kind == .Text && (f.unique || f.sort || f.filter) && (f.high ?? 1) > 500 { fail Refused { reason: "`$name` can have at most 500 characters with unique, sort or filter" } }
+    if f.sort && f.optional { fail Refused { reason: "The list cannot sort by `$name`, because rows without one have no place in the order" } }
+    if f.filter && IN_LIST.split(" ").any(|word| word == name) { fail Refused { reason: "The list uses `$name` itself. Choose another name, or leave out filter" } }
+    f
 }
 
 fn snake(name: str) -> str fails { Refused } {
@@ -332,26 +356,45 @@ fn rows(files: Vec<File>, table: str, mut done: Vec<str>) -> str fails { Refused
 fn column(f: Field) -> str {
     let kind = match f.kind { .Text => "TEXT", .Bool => "BOOLEAN", _ => "BIGINT" }
     let link = if f.kind == .Link { " REFERENCES ${f.table}(id)" } else { "" }
-    "${f.name} $kind NOT NULL$link"
+    "${f.name} $kind${if f.optional { "" } else { " NOT NULL" }}$link"
 }
 
-fn condition(f: Field) -> str { "            sql.opt(${f.name}, |value| boot.query.eq(table.${f.name}, value)),\n" }
+fn condition(f: Field) -> str { "            sql.opt(${f.name}, |value| boot.query.eq(table.${f.name}, ${if f.optional { ".Some(value)" } else { "value" }})),\n" }
 
 fn filter_test(table: str, f: Field) -> str {
-    let (same, other) = match f.kind { .Text => ("x", "y"), .Int => ("7", "8"), .Bool => ("true", "false"), .Link => ("1", "2") }
+    let (same, other) = match f.kind { .Text => ("x", "y"), .Int => ("${number(f)}", "${number(f) + 1}"), .Bool => ("true", "false"), .Link => ("1", "2") }
     "            assert http.call(.Get, \"/$table?${f.name}=$same\", ada).body.as_bytes().to_str()? == \"[$$row]\"\n            assert http.call(.Get, \"/$table?${f.name}=$other\", ada).body.as_bytes().to_str()? == \"[]\"\n"
 }
 
-fn exists(f: Field) -> str { "EXISTS(SELECT 1 FROM ${f.table} WHERE id = ${value(f)}${if f.shared { "" } else { " AND owner = $$owner" }})" }
+/// PostgreSQL needs the cast to know the type of a parameter that is only compared with NULL.
+fn exists(f: Field) -> str {
+    let found = "EXISTS(SELECT 1 FROM ${f.table} WHERE id = ${value(f)}${if f.shared { "" } else { " AND owner = $$owner" }})"
+    if f.optional { "(CAST(${value(f)} AS BIGINT) IS NULL OR $found)" } else { found }
+}
 
 fn type_of(f: Field) -> str { match f.kind { .Text => "str", .Bool => "bool", _ => "i64" } }
 
-fn param(f: Field) -> str { "${f.name}: ${type_of(f)}" }
+fn param(f: Field) -> str { "${f.name}: ${if f.optional { "Option<${type_of(f)}>" } else { type_of(f) }}" }
 
 /// Text is cleaned into a variable first, the rest goes straight into the statement.
 fn value(f: Field) -> str { if f.kind == .Text { "$$${f.name}" } else { "$${input.${f.name}}" } }
 
-fn clean(f: Field) -> str { if f.kind == .Text { "        let ${f.name} = problems.text(\"${f.name}\", input.${f.name}, 200)\n" } else { "" } }
+fn clean(f: Field) -> str {
+    let (name, most) = (f.name.clone(), "${f.high ?? 200}")
+    if f.kind == .Text {
+        if !f.optional { return "        let $name = problems.text(\"$name\", input.$name, $most)\n" }
+        return "        let $name: Option<str> = match input.$name { .Some(given) => .Some(problems.text(\"$name\", given, $most)), .None => .None }\n"
+    }
+    if f.low is .None && f.high is .None { return "" }
+    let given = if f.optional { "given" } else { "input.$name" }
+    let (fine, rule) = match (f.low, f.high) {
+        (.Some(low), .Some(high)) => ("$given >= $low && $given <= $high", "must be from $low to $high")
+        (.Some(low), .None) => ("$given >= $low", "must be at least $low")
+        (_, high) => ("$given <= ${high ?? 0}", "must be at most ${high ?? 0}")
+    }
+    let check = "problems.check(\"$name\", $fine, \"$rule\")"
+    if f.optional { "        if input.$name is .Some(given) { $check }\n" } else { "        $check\n" }
+}
 
 fn cleaned(fields: Vec<Field>) -> str {
     let lines = list(fields, "", clean)
@@ -366,8 +409,41 @@ fn blank_test(table: str, fields: Vec<Field>) -> str {
     "            let blank = http.call(.Put, \"/$table/1\", ada, r#\"{$input}\"#).body.as_bytes().to_str()?\n$named"
 }
 
+/// A number that the field accepts, 7 if it can.
+fn number(f: Field) -> i64 {
+    let (low, high) = (f.low ?? 7, f.high ?? 7)
+    if low > 7 { low } else if high < 7 { high } else { 7 }
+}
+
+/// What the rules of the fields refuse, and that an optional one can be left out.
+fn rule_tests(table: str, fields: Vec<Field>) -> str {
+    let text = ""
+    let send = "            assert http.call(.Put, \"/$table/1\", ada, "
+    for f in fields {
+        let wrong: Vec<str> = []
+        if f.kind == .Int { if f.low is .Some(low) { wrong.push("${low - 1}") } }
+        if f.kind == .Int { if f.high is .Some(high) { wrong.push("${high + 1}") } }
+        for number in wrong {
+            let input = list(fields, ",", |g| if g.name == f.name { "\"${f.name}\":$number" } else { sample(g, "x", "1") })
+            text.push("${send}r#\"{$input}\"#).status == 422\n")
+        }
+        if f.kind == .Text && f.high is .Some(high) {
+            // In capitals, because no name of a field has any.
+            let input = list(fields, ",", |g| sample(g, if g.name == f.name { "LONG" } else { "x" }, "1"))
+            text.push("${send}r#\"{$input}\"#.replace(\"LONG\", std.text.repeat(\"x\", ${high + 1}))).status == 422\n")
+        }
+    }
+    if fields.any(|f| f.unique) { text.push("            assert http.call(.Post, \"/$table\", ada, input).status == 409\n") }
+    if fields.any(|f| f.optional) {
+        let needed = [f.clone() for f in fields if !f.optional]
+        let output = list(fields, ",", |f| if f.optional { "\"${f.name}\":null" } else { sample(f, "x", "1") })
+        text.push("${send}r#\"{${list(needed, ",", |f| sample(f, "x", "1"))}}\"#).body.as_bytes().to_str()? == r#\"{\"id\":1,$output}\"#\n")
+    }
+    text
+}
+
 fn sample(f: Field, text: str, link: str) -> str {
-    let value = match f.kind { .Text => "\"$text\"", .Int => "7", .Bool => "true", .Link => link }
+    let value = match f.kind { .Text => "\"$text\"", .Int => "${number(f)}", .Bool => "true", .Link => link }
     "\"${f.name}\":$value"
 }
 
@@ -401,6 +477,7 @@ fn add(kind: str, table_name: str, field_args: Vec<str>, writers: Option<str>) n
         for f in fields { if f.name == field.name { fail Refused { reason: "`${f.name}` appears twice" } } }
         fields.push(field)
     }
+    if !fields.any(|f| !f.optional) { fail Refused { reason: "Leave at least one field without optional" } }
 
     if !std.sys.Fs.exists("app/main.blood")? { fail Refused { reason: "There is no app/main.blood here. Run this in the project folder" } }
     let files: Vec<File> = []
@@ -469,7 +546,7 @@ fn add(kind: str, table_name: str, field_args: Vec<str>, writers: Option<str>) n
         ("missing", if linked { "std.NotFound, " } else { "" }),
         ("exists", list(links, " AND ", exists)),
         ("linked", list(links, "", |f| " AND ${exists(f)}")),
-        ("indexes", "${list(links, "", |f| "; CREATE INDEX ${table}_${f.name} ON $table(${f.name}, id)")}${list([f.clone() for f in fields if f.sort || f.filter && f.kind != .Bool && f.kind != .Link], "", |f| "; CREATE INDEX ${table}_by_${f.name} ON $table(owner, ${f.name}, id)")}"),
+        ("indexes", "${list(links, "", |f| "; CREATE INDEX ${table}_${f.name} ON $table(${f.name}, id)")}${list([f.clone() for f in fields if !f.unique && (f.sort || f.filter && f.kind != .Bool && f.kind != .Link)], "", |f| "; CREATE INDEX ${table}_by_${f.name} ON $table(owner, ${f.name}, id)")}${list([f.clone() for f in fields if f.unique], "", |f| "; CREATE UNIQUE INDEX ${table}_one_${f.name} ON $table(owner, ${f.name})")}"),
         ("parents", parents),
         ("key", if postgres { "BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY" } else { "INTEGER PRIMARY KEY" }),
         ("host", if postgres { "std.sys.Host, std.tasks.PoolTasks, crypto.awslc.Sys, crypto.awslc.Live, tls.awslc.Sys, tls.awslc.Live" } else { "std.sys.Host" }),
@@ -500,7 +577,9 @@ fn add(kind: str, table_name: str, field_args: Vec<str>, writers: Option<str>) n
         ("input", list(fields, ",", |f| sample(f, " x ", "1"))),
         ("output", list(fields, ",", |f| sample(f, "x", "1"))),
         ("blank_test", blank_test(table, fields)),
-        ("wrong", list(fields, ",", |f| sample(f, "x", if f.shared { "3" } else { "2" }))),
+        ("rule_tests", rule_tests(table, fields)),
+        // One wrong link at a time, so that each one is checked by itself.
+        ("wrong", list(links, "", |wrong| "            assert http.call(.Put, \"/$table/1\", ada, r#\"{${list(fields, ",", |f| sample(f, "x", if f.name != wrong.name { "1" } else if f.shared { "3" } else { "2" }))}}\"#).status == 404\n")),
         ("layers", others),
     ]
     let source = fill(SOURCE, values)

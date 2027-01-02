@@ -72,13 +72,13 @@ def check_failures(tool, folder):
 
 def add_resources(tool, project):
     """Several resources, so that each one finds those before it. cli/main_tests.blood covers what the tool refuses."""
-    run(tool, "add", "Task", "tasks", "title:text:sort", "done:bool:filter", "minutes:int:filter:sort", cwd=project)
+    run(tool, "add", "Task", "tasks", "title:text:sort:max=80", "done:bool:filter", "minutes:int:filter:sort:min=1:max=5", cwd=project)
     run(tool, "add", "Partner", "partner_api", "quantity:int", cwd=project)
-    run(tool, "add", "OrderLine", "order_lines", "quantity:int:sort", "task:tasks", "note:notes", cwd=project)
-    run(tool, "add", "Category", "categories", "name:text:sort", "--writers", "admin", cwd=project)
+    run(tool, "add", "OrderLine", "order_lines", "quantity:int:sort:min=10", "task:tasks", "note:notes:optional", "code:text:unique:filter", "belongs_to:text:optional:max=80", cwd=project)
+    run(tool, "add", "Category", "categories", "name:text:sort:unique", "--writers", "admin", cwd=project)
     run(tool, "add", "Shelf", "shelves", "category:categories", "co_owner:text", "size:int", "--writers", "shelf-keeper", cwd=project)
     run(tool, "add", "Plan", "plans", "shelf:shelves", "title:text", cwd=project)
-    run(tool, "add", "Step", "steps", "plan:plans", "category:categories:filter", "title:text:sort", cwd=project)
+    run(tool, "add", "Step", "steps", "plan:plans", "category:categories:filter:optional", "due:int:optional:filter:min=0", "urgent:bool:optional", "title:text:sort", cwd=project)
 
 
 def check_removal(tool, compiler, project, source, options):
@@ -214,9 +214,13 @@ def check_server(project):
         assert status(urllib.request.Request(f"{base}/tasks", task, headers)) == 201
         assert status(urllib.request.Request(f"{base}/tasks/1", task, headers, method="PUT")) == 200
         assert json.load(urllib.request.urlopen(urllib.request.Request(f"{base}/tasks", headers=headers), timeout=5)) == [{"id": 1, **json.loads(task)}]
-        line = b'{"quantity":2,"task_id":1,"note_id":1}'
+        line = b'{"quantity":12,"task_id":1,"note_id":1,"code":"a"}'
         assert status(urllib.request.Request(f"{base}/order_lines", line, headers)) == 201
-        assert status(urllib.request.Request(f"{base}/order_lines", line.replace(b"1", b"2"), headers)) == 404
+        assert status(urllib.request.Request(f"{base}/order_lines", line.replace(b":1,", b":2,").replace(b'"a"', b'"b"'), headers)) == 404
+        assert status(urllib.request.Request(f"{base}/order_lines", line, headers)) == 409
+        plain = urllib.request.Request(f"{base}/order_lines", b'{"quantity":12,"task_id":1,"code":"c"}', headers)
+        made = json.load(urllib.request.urlopen(plain, timeout=5))["id"]
+        assert status(urllib.request.Request(f"{base}/order_lines/{made}", headers=headers, method="DELETE")) == 204
         assert status(urllib.request.Request(f"{base}/tasks/1", headers=headers, method="DELETE")) == 409
         assert status(urllib.request.Request(f"{base}/order_lines/1", headers=headers, method="DELETE")) == 204
         assert status(urllib.request.Request(f"{base}/tasks/1", headers=headers, method="DELETE")) == 204
