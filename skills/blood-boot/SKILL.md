@@ -86,7 +86,7 @@ The result is one binary. Run `server migrate` once per release, before the new 
 
 - Container: adapt this [Dockerfile](https://github.com/karademirmustafa/blood-boot/blob/main/experiments/addresses/Dockerfile).
 - Several instances: start from `template-postgres`. It uses `boot.web.serve_threads`, because `serve` handles one request at a time and would wait for the database. Read the [limits](https://github.com/karademirmustafa/blood-boot/tree/main/experiments/postgres#limits) first. End `DATABASE_URL` with `?sslmode=verify-full`, which encrypts the connection and checks the certificate and the host name. The address needs a host name instead of an IP address, and the server TLS 1.3. If the provider signs with an authority of its own, save its certificate as a PEM file and name it in `DATABASE_CA_FILE` (`TEST_DATABASE_CA_FILE` for the tests). Use `?sslmode=disable` only for a database on the same machine. The app does not start without a choice.
-- New version without lost requests: start the new instance, send new requests to it, then stop the old one with SIGTERM. Running requests finish, but connections that arrive during the stop are reset. In Kubernetes, add a `preStop` sleep of a few seconds.
+- New version without lost requests: start the new instance, send new requests to it, wait longer than the slowest request takes, then stop the old one with SIGTERM. It finishes what it is working on, but resets connections it has not read yet. In Kubernetes, a `preStop` sleep can provide the wait and counts towards the termination grace period.
 
 ## Finish
 
