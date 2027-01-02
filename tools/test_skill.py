@@ -169,6 +169,10 @@ def check_limits(project):
         chunk = b"10000\r\n" + b"a" * 65536 + b"\r\n"
         assert b" 413 " in exchange(port, post + b"Transfer-Encoding: chunked\r\n\r\n" + chunk * 17)
         assert b" 431 " in exchange(port, post + b"X-Long: " + b"a" * 20000 + b"\r\n\r\n")
+        assert b" 431 " in exchange(port, post + b"X-A: b\r\n" * 32 + b"\r\n")
+        # Within the limits, the login refuses these.
+        assert b" 401 " in exchange(port, post + b"X-A: b\r\n" * 31 + b"\r\n")
+        assert b" 401 " in exchange(port, post + b"Content-Length: 1048576\r\n\r\n" + b"a" * 1048576)
         slow = []
         for _ in range(50):
             slow.append(socket.create_connection(("127.0.0.1", port), timeout=5))
@@ -180,7 +184,7 @@ def check_limits(project):
         try:
             status(f"{base}/healthz")
             raise AssertionError("expected no answer")
-        except TimeoutError:
+        except socket.timeout:  # Python 3.9 does not call it TimeoutError.
             pass
         for client in slow:
             client.close()
