@@ -21,7 +21,7 @@ What behaves differently afterwards:
 
 - A path that does not exist answers 404, and a wrong method 405, also without a token. Before, both answered 401.
 - `boot add` and `boot extend` ask you to add the package `rules` once, and print the line for it.
-- A project keeps its own `main` and `database.blood`. So the limit of 10 seconds per SQL statement and the messages of PostgreSQL in the log come only with new projects. To have them, copy those parts from the [template](skills/blood-boot/template-postgres/app).
+- A project keeps its own `main` and `database.blood`. So the limit of 10 seconds per SQL statement and the messages of PostgreSQL in the log come only with new projects. To have them, copy those parts from the [template](https://github.com/karademirmustafa/blood-boot/tree/main/skills/blood-boot/template-postgres/app).
 
 ## 0.1.0-alpha.1
 
