@@ -67,6 +67,7 @@ jobs:
       - run: python3 experiments/http/verify.py .blood-toolchain/blood
       - run: python3 experiments/addresses/run.py .blood-toolchain/blood
       - run: python3 experiments/service-call/verify.py .blood-toolchain/blood
+      - run: python3 experiments/identity-provider/verify.py .blood-toolchain/blood
       - run: python3 tools/test_skill.py .blood-toolchain/blood
       - run: python3 tools/test_guide.py .blood-toolchain/blood
   container:

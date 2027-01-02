@@ -1,0 +1,114 @@
+namespace boot.auth
+
+const URL: str = "https://login.example/keys"
+
+/// Takes a signature for valid if it starts with 255. experiments/identity-provider checks real ones.
+layer FirstByte: crypto.Crypto needs { crypto.Crypto } {
+    fn rsa_verify(_modulus: [u8], _exponent: [u8], padding: crypto.rsa.Padding, digest: crypto.rsa.Digest, _message: [u8], signature: [u8]) -> bool fails { crypto.Error } {
+        padding == .Pkcs1v15 && digest == .Sha256 && signature[0] == 255
+    }
+
+    ..
+}
+
+fn part(text: str) -> str { std.enc.base64_str(text, .UrlNoPad) }
+
+fn published(ids: [str]) needs { http.ClientStubCtrl } {
+    // Entries of another kind, or with a key that is too short, must not spoil the others.
+    let entries = r##"{"kty":"EC","kid":"other","crv":"P-256","x":"","y":""},{"kty":"RSA","kid":"short","n":"AQAB","e":"AQAB"}"##
+    for id in ids { entries.push(",{\"kty\":\"RSA\",\"kid\":\"$id\",\"use\":\"sig\",\"alg\":\"RS256\",\"n\":\"${"_".repeat(340)}_w\",\"e\":\"AQAB\"}") }
+    http.ClientStubCtrl.clear_routes()
+    http.ClientStubCtrl.on_get("/keys", 200, "{\"keys\":[$entries]}")
+}
+
+/// For ada, until 1000 seconds after the start.
+const CLAIMS: str = r##""sub":"ada","iss":"login","aud":["shop","other"],"exp":1000"##
+
+fn token(key: str, claims: str = CLAIMS, alg: str = "RS256", signature: str = "_w") -> Option<str> {
+    .Some("Bearer ${part("{\"alg\":\"$alg\",\"kid\":\"$key\"}")}.${part("{$claims}")}.$signature")
+}
+
+fn asked() -> u64 needs { http.ClientStubCtrl } { http.ClientStubCtrl.requests().len() }
+
+test "only a valid token of this provider for this service names its user" {
+    provide { std.sys.Clock.Test, std.Log.Null, http.Client.Stub(.empty()), crypto.Disabled, FirstByte } {
+        published(["one"])
+        let keys = Keys.load(URL)?
+        defer keys.close()
+        provide { Provider(keys, "login", "shop") } {
+            assert caller(token("one")) == .Some("ada")
+            for claims in [
+                r##""sub":"ada","iss":"evil","aud":"shop","exp":1000"##,
+                r##""sub":"ada","iss":"login","aud":"other","exp":1000"##,
+                r##""sub":"ada","iss":"login","exp":1000"##,
+                r##""sub":"ada","iss":"login","aud":"shop""##,
+                r##""sub":"","iss":"login","aud":"shop","exp":1000"##,
+                r##""iss":"login","aud":"shop","exp":1000"##,
+                r##""sub":"ada","iss":"login","aud":"shop","exp":1000,"nbf":100"##,
+            ] { assert caller(token("one", claims)) is .None }
+            assert caller(token("one", CLAIMS, "RS256", "AA")) is .None
+            for alg in ["none", "HS256", "RS512"] { assert caller(token("one", CLAIMS, alg)) is .None }
+            for wrong in ["", "Bearer", "Bearer x", "Bearer a.b.c"] { assert caller(.Some(wrong.clone())) is .None }
+            assert caller(.None) is .None
+            assert asked() == 1
+            // A minute of difference between the clocks is allowed.
+            std.sys.Clock.Test.advance(std.time.seconds(1059))
+            assert caller(token("one")) == .Some("ada")
+            std.sys.Clock.Test.advance(std.time.seconds(1))
+            assert caller(token("one")) is .None
+        }
+    }
+}
+
+test "a new key works at once, and a withdrawn one stops after ten minutes" {
+    provide { std.sys.Clock.Test, std.Log.Null, http.Client.Stub(.empty()), crypto.Disabled, FirstByte } {
+        published(["one"])
+        let keys = Keys.load(URL)?
+        defer keys.close()
+        provide { Provider(keys, "login", "shop") } {
+            published(["one", "two"])
+            assert caller(token("two")) == .Some("ada") && asked() == 2
+            // Invented keys cannot make the service ask more often than every 30 seconds.
+            for _ in 0..3 { assert caller(token("invented")) is .None }
+            assert asked() == 2
+            std.sys.Clock.Test.advance(std.time.seconds(30))
+            for _ in 0..3 { assert caller(token("invented")) is .None }
+            assert asked() == 3
+            // So they can also delay a real one that is used at once.
+            published(["one", "two", "three"])
+            assert caller(token("three")) is .None
+            std.sys.Clock.Test.advance(std.time.seconds(30))
+            assert caller(token("three")) == .Some("ada")
+            published(["two"])
+            std.sys.Clock.Test.advance(std.time.seconds(599))
+            assert caller(token("one")) == .Some("ada")
+            std.sys.Clock.Test.advance(std.time.seconds(1))
+            assert caller(token("one")) is .None && caller(token("two")) == .Some("ada")
+        }
+    }
+}
+
+test "the old keys stay while the provider does not answer" {
+    provide { std.sys.Clock.Test, std.Log.Null, http.Client.Stub(.empty()), crypto.Disabled, FirstByte } {
+        published(["one"])
+        let keys = Keys.load(URL)?
+        defer keys.close()
+        provide { Provider(keys, "login", "shop") } {
+            http.ClientStubCtrl.clear_routes()
+            std.sys.Clock.Test.advance(std.time.seconds(600))
+            for _ in 0..3 { assert caller(token("one")) == .Some("ada") }
+            assert asked() == 2
+        }
+    }
+}
+
+test "unusable keys are refused at the start" {
+    provide { std.sys.Clock.Test, std.Log.Null, http.Client.Stub(.empty()) } {
+        for body in ["", "{}", r##"{"keys":[]}"##, r##"{"keys":[{"kty":"RSA","kid":"one","n":"AQAB","e":"AQAB"}]}"##, r##"{"keys":[{"kty":"RSA","kid":"one","use":"enc","n":"AQAB","e":"AQAB"}]}"##] {
+            http.ClientStubCtrl.clear_routes()
+            http.ClientStubCtrl.on_get("/keys", 200, body)
+            let refused = match try Keys.load(URL) { .Ok(keys) => { keys.close(); false }, .Err(_) => true }
+            assert refused
+        }
+    }
+}

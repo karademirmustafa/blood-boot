@@ -1,0 +1,44 @@
+/// Tells callers their name, which an identity provider signed.
+namespace app
+
+@derive(config.Config)
+struct Settings {
+    @config.Config(env: "PORT") port: u16 = 8080,
+    @config.Config(env: "THREADS") threads: u64 = 2,
+    /// The `issuer` of the provider, exactly as in its tokens.
+    @config.Config(env: "OIDC_ISSUER") issuer: str,
+    /// The name of this service at the provider.
+    @config.Config(env: "OIDC_AUDIENCE") audience: str,
+    /// The `jwks_uri` of the provider.
+    @config.Config(env: "OIDC_KEYS_URL") keys_url: str,
+}
+
+@derive(std.Json)
+struct Caller { name: str }
+
+@derive(http.Api)
+service Api {
+    @http.get(path: "/me")
+    @http.headers(auth: "Authorization")
+    fn me(auth: Option<str>) -> Caller fails { boot.auth.Denied }
+}
+
+layer Api.Live: Api needs { boot.auth.Auth } {
+    fn me(auth: Option<str>) -> Caller fails { boot.auth.Denied } { Caller { name: boot.auth.user(auth)? } }
+}
+
+fn worker(run: boot.web.Run) needs { boot.auth.Auth, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    provide { Api.Live, Api.Http.App, boot.auth.Guard, boot.web.Logged, boot.web.Health } { boot.web.serve_thread(run) }
+}
+
+pub fn main() fails { boot.auth.KeysUnavailable, boot.web.ThreadFailed, config.Error, std.Malformed, std.sys.IoError } {
+    // A real service leaves out both options of the client. Then it only accepts HTTPS and public addresses.
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, log.Stderr(.{ format: .Json }), crypto.awslc.Sys, crypto.awslc.Live, tls.awslc.Sys, tls.awslc.Live, http.DnsLookup, http.Client.Reactor(.{ allow_http: true, allow_private_ips: true }) } {
+        let settings = config.Loader.new().with_env_keys(["PORT", "THREADS", "OIDC_ISSUER", "OIDC_AUDIENCE", "OIDC_KEYS_URL"]).decode<Settings>()?
+        let keys = boot.auth.Keys.load(settings.keys_url)?
+        defer keys.close()
+        provide { boot.auth.Provider(keys, settings.issuer, settings.audience) } {
+            boot.web.serve_threads("127.0.0.1", settings.port, settings.threads, |run| { worker(run) })?
+        }
+    }
+}
