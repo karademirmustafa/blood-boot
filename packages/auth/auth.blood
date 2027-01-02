@@ -102,10 +102,41 @@ pub layer Guard: http.App needs { http.App, Auth } fails { http.RouteConflict } 
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { http.App.routes(mut b)? }
 
     fn handle(mut req: http.Request) -> http.Response {
-        let caller: Option<str> = try Auth.user(req.header("Authorization"))
-        if caller is .None { return http.problem(401u16, "authentication required").with_header("WWW-Authenticate", "Bearer") }
-        http.App.handle(mut req)
+        match refusal(req) { .Some(answer) => answer, .None => http.App.handle(mut req) }
     }
+}
+
+/// Like `Guard`, but anyone may call an operation that says so, such as `@http.get(path: "/", public: true)`.
+/// Pass `Api.Http.contract()`. A route that the contract does not have stays closed.
+/// A layer inside it that answers a path of its own must register a route for it, as `boot.metrics.Page` does.
+/// Otherwise a public route such as `/{name}` opens that path too.
+pub layer GuardUnlessPublic(contract: http.ApiContract): http.App needs { http.App, Auth } fails { http.RouteConflict } {
+    let open: Vec<(http.Method, str)> = public_routes(contract)
+
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { http.App.routes(mut b)? }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        let route = req.route_pattern() ?? ""
+        if open.any(|known| known.0 == req.head.method && known.1 == route) { return http.App.handle(mut req) }
+        match refusal(req) { .Some(answer) => answer, .None => http.App.handle(mut req) }
+    }
+}
+
+/// A route for GET also answers HEAD, unless HEAD has a route of its own.
+priv fn public_routes(contract: http.ApiContract) -> Vec<(http.Method, str)> {
+    let open: Vec<(http.Method, str)> = []
+    for e in contract.endpoints {
+        if !e.is_public { continue }
+        open.push((e.method, e.path.clone()))
+        if e.method == .Get && !contract.endpoints.any(|other| other.method == .Head && other.path == e.path) { open.push((.Head, e.path.clone())) }
+    }
+    open
+}
+
+priv fn refusal(req: http.Request) -> Option<http.Response> needs { Auth } {
+    let caller: Option<str> = try Auth.user(req.header("Authorization"))
+    if caller is .Some(_) { return .None }
+    .Some(http.problem(401u16, "authentication required").with_header("WWW-Authenticate", "Bearer"))
 }
 
 /// How many requests each user has left. Create one for all threads. Another process counts on its own.

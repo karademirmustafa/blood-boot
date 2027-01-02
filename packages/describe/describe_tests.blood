@@ -31,14 +31,14 @@ service Notes {
 test "the JSON keeps its shape and order" {
     assert json(Notes.Http.contract()) == std.text.join([
         "{\"version\":1,\"service\":\"Notes\",\"routes\":[",
-        "{\"operation\":\"read\",\"method\":\"GET\",\"path\":\"/notes/{id}\",\"status\":200,\"inputs\":[",
+        "{\"operation\":\"read\",\"method\":\"GET\",\"path\":\"/notes/{id}\",\"status\":200,\"public\":false,\"inputs\":[",
         "{\"name\":\"Authorization\",\"location\":\"header\",\"type\":\"Option<str>\",\"required\":false},",
         "{\"name\":\"id\",\"location\":\"path\",\"type\":\"i64\",\"required\":true}],",
         "\"output\":\"Note\",\"errors\":[\"NotFound\"]},",
-        "{\"operation\":\"write\",\"method\":\"POST\",\"path\":\"/notes\",\"status\":201,\"inputs\":[",
+        "{\"operation\":\"write\",\"method\":\"POST\",\"path\":\"/notes\",\"status\":201,\"public\":false,\"inputs\":[",
         "{\"name\":\"note\",\"location\":\"body\",\"type\":\"Note\",\"required\":true}],",
         "\"output\":\"()\",\"errors\":[\"Full\",\"NotFound\"]},",
-        "{\"operation\":\"list\",\"method\":\"GET\",\"path\":\"/notes\",\"status\":200,\"inputs\":[",
+        "{\"operation\":\"list\",\"method\":\"GET\",\"path\":\"/notes\",\"status\":200,\"public\":false,\"inputs\":[",
         "{\"name\":\"page\",\"location\":\"query\",\"type\":\"Page\",\"required\":false}],",
         "\"output\":\"Vec<Note>\",\"errors\":[]}]}",
     ], "")

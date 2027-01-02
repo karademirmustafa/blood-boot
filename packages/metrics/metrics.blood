@@ -34,11 +34,16 @@ pub layer Measured(meter: Meter): http.App needs { http.App, std.sys.Clock } fai
 }
 
 /// Answers `GET /metrics`. Put it inside the login, because the numbers show which routes exist and how they are used.
+/// Fails at the start if the app has a route of that name.
 pub layer Page(meter: Meter): http.App needs { http.App } fails { http.RouteConflict } {
-    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { http.App.routes(mut b)? }
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        http.App.routes(mut b)?
+        // Otherwise a route such as `/{name}` would match, and the page would be open to everyone if that one is.
+        b.add(.Get, "/metrics", http.NO_ROUTE - 1)?
+    }
 
     fn handle(mut req: http.Request) -> http.Response {
-        if req.head.method == .Get && req.path() == b"/metrics" {
+        if (req.head.method == .Get || req.head.method == .Head) && req.path() == b"/metrics" {
             return http.Response.text(200, meter.registry.export_prometheus()).with_header("Content-Type", metrics.CONTENT_TYPE_PROMETHEUS)
         }
         http.App.handle(mut req)

@@ -4,7 +4,7 @@ test "only the owner can work with notes" {
     provide { std.sys.Host, std.tasks.PoolTasks, crypto.awslc.Sys, crypto.awslc.Live, tls.awslc.Sys, tls.awslc.Live } {
         let pool = test_database("notes")?
         defer pool.close()
-        provide { sql.pg.Pooled(pool), std.Log.Null, boot.auth.Tokens(std.Redacted.new("ada=ada-token,bob=bob-token")), Notes.Live, Api.Live, Api.Http.App, boot.auth.Guard, boot.web.Health } {
+        provide { sql.pg.Pooled(pool), std.Log.Null, boot.auth.Tokens(std.Redacted.new("ada=ada-token,bob=bob-token")), Notes.Live, Api.Live, Api.Http.App, boot.auth.GuardUnlessPublic(Api.Http.contract()), boot.web.Health } {
             let ada = "Authorization: Bearer ada-token\r\nContent-Type: application/json\r\n"
             let bob = "Authorization: Bearer bob-token\r\nContent-Type: application/json\r\n"
             let input = r#"{"text":" x "}"#

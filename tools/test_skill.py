@@ -223,8 +223,24 @@ def check_server(project):
         assert status(urllib.request.Request(f"{base}/categories", category, bob)) == 403
         assert status(urllib.request.Request(f"{base}/categories", category, headers)) == 201
         assert status(urllib.request.Request(f"{base}/categories/1", headers=bob)) == 200
+        assert status(f"{base}/categories") == 200
+        assert status(f"{base}/categories/1") == 401
+        assert status(f"{base}/shelves") == 401
         server.send_signal(signal.SIGTERM)
         assert server.wait(timeout=10) == 0
+
+
+def open_list(project):
+    """Lets everyone read the list of categories, as SKILL.md says."""
+    for name, old, new in (
+        ("categories", '@http.get(path: "/")\n', '@http.get(path: "/", public: true)\n'),
+        ("categories", "        let _ = boot.auth.user(auth)?\n", ""),
+        ("categories_tests", 'assert http.call(.Get, "/categories").status == 401', 'assert http.call(.Get, "/categories").status == 200'),
+    ):
+        file = project / f"app/{name}.blood"
+        text = file.read_text()
+        assert old in text
+        file.write_text(text.replace(old, new, 1))
 
 
 def rebuild_notes(project):
@@ -268,6 +284,7 @@ def main(compiler, template):
         check_removal(tool, compiler, Path(temporary, "removal"), source, options)
         start(tool, compiler, project, source, *options)
         add_resources(tool, project)
+        open_list(project)
         if "postgres" not in template.name:
             rebuild_notes(project)
             shutil.copy(ROOT / "tools/migrate_tests.blood", project / "app")
