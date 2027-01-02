@@ -1,0 +1,107 @@
+/// Work that starts after a transaction and survives a restart.
+namespace boot.jobs
+
+/// Add this to your migrations. One row per piece of work that waits, runs or was given up.
+pub const QUEUE: str = "CREATE TABLE boot_queue(id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY, kind TEXT NOT NULL, input TEXT NOT NULL, tries BIGINT NOT NULL DEFAULT 0, due BIGINT NOT NULL, error TEXT); CREATE INDEX boot_queue_due ON boot_queue(due, id) WHERE tries < 8"
+
+/// As in the index above: PostgreSQL uses it only for the same number, not for a parameter.
+const TRIES: i64 = 8
+
+@derive(sql.Row)
+pub struct Work {
+    /// Stays the same when the work is tried again, so another service can recognize a repeat.
+    pub id: i64,
+    pub kind: str,
+    pub input: str,
+    /// 1 for the first time.
+    pub tries: i64,
+    /// Why it failed the last time.
+    pub error: Option<str>,
+}
+
+/// Asks for `work` after this transaction, and only if it is saved. Starts after `wait` seconds at the earliest.
+pub fn put(tx: sql.Tx, kind: str, input: str, wait: i64 = 0) needs { sql.Db } fails { sql.Error } {
+    let _ = tx.exec(sql"INSERT INTO boot_queue(kind, input, due) VALUES($kind, $input, ${clock()} + $wait)")?
+}
+
+/// Takes the piece of work that has waited longest and that no other instance has. Says whether there was one.
+/// What `work` writes through `tx` is saved together with the note that it is done, or not at all. Anything else can happen twice.
+///
+/// A failure is tried again after 30 seconds, then 90, 270 and so on, 8 times within about 9 hours. Then the row stays, see `given_up`.
+/// An instance that dies counts as a failure, so work that kills its process does not do so forever.
+pub fn work_next<E: std.Show>(work: |sql.Tx, Work| -> Result<(), E>) -> bool needs { sql.Db, std.Log } {
+    let found: Result<Option<Work>, sql.Error> = try taken()
+    let job = match move found {
+        .Ok(.Some(job)) => job,
+        .Ok(.None) => return false,
+        .Err(error) => {
+            let reason = "$error"
+            std.Log.error("database failed for the queue", [.Str("error", reason)])
+            return false
+        },
+    }
+    let problem: Option<str> = try {
+        let outcome = sql.tx(|mut tx| -> Option<Option<str>> {
+            // No SKIP LOCKED: an instance that looks for work can hold the row for a moment.
+            // The setting frees the row soon after this process dies, also during a long statement.
+            let mine = tx.scalar_opt<str>(sql"SELECT set_config('client_connection_check_interval', '1s', true) FROM boot_queue WHERE id = ${job.id} AND tries = ${job.tries} FOR UPDATE")?
+            if mine is .None { return .None }
+            let _ = tx.exec(sql"SAVEPOINT boot_queue_work")?
+            let failure: Option<str> = match work(tx, job) {
+                .Err(error) => .Some("$error"),
+                // Finds what would only fail at the commit, when the row is free already.
+                .Ok(_) => match try tx.exec(sql"SET CONSTRAINTS ALL IMMEDIATE") {
+                    .Err(error) => .Some("$error"),
+                    .Ok(_) => .None,
+                },
+            }
+            if failure is .Some(reason) {
+                // Undo the work but keep the row, or another instance could start before the pause is written down.
+                let _ = tx.exec(sql"ROLLBACK TO SAVEPOINT boot_queue_work")?
+                let _ = tx.exec(paused(job, reason))?
+                return .Some(.Some(reason))
+            }
+            let _ = tx.exec(sql"DELETE FROM boot_queue WHERE id = ${job.id}")?
+            .Some(.None)
+        })?
+        // This instance was held up until the next try was due, and another one has it now.
+        let .Some(problem) = outcome else { return true }
+        problem
+    } catch {
+        // Such as a lost connection. The row is free now, so if this fails or comes too late, the pause set by `taken` counts.
+        error => {
+            let reason = "$error"
+            let _ = paused(job, reason).exec() ?? 0
+            .Some(reason)
+        },
+    }
+    let fields: Vec<std.log.Field> = [.Str("kind", job.kind), .Int("id", job.id), .Int("tries", job.tries)]
+    let .Some(reason) = problem else {
+        std.Log.info("work done", fields)
+        return true
+    }
+    fields.push(.Str("error", reason))
+    if job.tries < TRIES { std.Log.warn("work failed and is tried again", fields) } else { std.Log.error("work failed and is given up", fields) }
+    true
+}
+
+/// Waits from now on, not from the start.
+priv fn paused(job: Work, reason: str) -> sql.Query {
+    sql"UPDATE boot_queue SET error = $reason, due = ${clock()} + CAST(30 * POWER(3, tries - 1) AS BIGINT) WHERE id = ${job.id} AND tries = ${job.tries}"
+}
+
+/// Counts the try before the work, or a crash would not count.
+priv fn taken() -> Option<Work> needs { sql.Db } fails { sql.Error } {
+    sql"UPDATE boot_queue SET tries = tries + 1, due = ${clock()} + CAST(30 * POWER(3, tries) AS BIGINT) WHERE id = (SELECT id FROM boot_queue WHERE tries < 8 AND due <= (SELECT ${clock()}) ORDER BY due, id LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING id, kind, input, tries, error".query_opt<Work>()?
+}
+
+/// Work that failed every time, oldest first. Only this shows work that also killed the process at its last try: nobody was left to log it.
+pub fn given_up(limit: i64 = 100) -> Vec<Work> needs { sql.Db } fails { sql.Error } {
+    // A locked row is still on its last try.
+    sql"SELECT id, kind, input, tries, error FROM boot_queue WHERE tries >= 8 ORDER BY id LIMIT $limit FOR UPDATE SKIP LOCKED".query_as<Work>()?
+}
+
+/// Starts work that was given up from the beginning, for example after a fix. Says whether there was such work.
+pub fn again(id: i64) -> bool needs { sql.Db } fails { sql.Error } {
+    sql"UPDATE boot_queue SET tries = 0, due = ${clock()} WHERE id = $id AND tries >= 8".exec()? == 1
+}

@@ -1,0 +1,334 @@
+/// Signs in the users of web pages, at an identity provider or by the app itself, and keeps them signed in with a cookie.
+namespace boot.login
+
+/// Add this to your migrations. One row per browser that is signed in.
+pub const TABLE: str = "CREATE TABLE boot_sessions(id TEXT PRIMARY KEY, name TEXT NOT NULL, roles TEXT NOT NULL, ends BIGINT NOT NULL); CREATE INDEX boot_sessions_name ON boot_sessions(name); CREATE INDEX boot_sessions_ends ON boot_sessions(ends)"
+
+/// Seconds to come back from the provider.
+const SIGN_IN: u64 = 600
+/// Seconds that one request can use what `Browser` passes on to `Users`.
+const PASSED_ON: u64 = 300
+
+pub struct Setup {
+    /// The `issuer` of the provider, exactly as it writes it.
+    pub issuer: str,
+    /// The name and the password of this app at the provider.
+    pub client: str,
+    pub secret: std.Redacted<str>,
+    /// Where browsers find the app, such as `https://app.example.com` or `https://example.com/api`.
+    pub address: str,
+    /// Where the ID token lists the roles of the user, such as `["roles"]` or `["realm_access", "roles"]`.
+    pub roles: Vec<str>,
+    /// How long a user stays signed in. After that, the provider decides again.
+    pub hours: u64 = 8,
+}
+
+/// The address is not HTTPS, or not written as in `Setup`. `http://localhost` with a port is fine too, to try the app.
+@derive(Copy, Eq, Show)
+pub struct InvalidAddress {}
+
+/// The provider did not answer as OpenID Connect says, or something that a sign-in needs is away.
+@derive(Eq, Show)
+pub struct Unavailable { pub reason: str }
+
+impl http.Status for Unavailable {
+    fn status(_: Self) -> u16 { 503 }
+}
+
+/// How this app signs its users in. Create one for all threads.
+pub struct Login { priv remote: Option<Remote>, priv address: str, priv hours: u64, priv origin: str, priv local: bool, priv seal: str }
+
+priv struct Remote { setup: Setup, at: Discovered, keys: boot.auth.Keys }
+
+@derive(std.Json)
+priv struct Discovered { issuer: str, authorization_endpoint: str, token_endpoint: str, jwks_uri: str, end_session_endpoint: Option<str> = .None, token_endpoint_auth_methods_supported: Option<Vec<str>> = .None }
+
+/// Asks the provider for its addresses and keys. Fails if it does not answer now, so that a wrong setting shows at the start.
+pub fn Login.load(setup: Setup) -> Login needs { http.Client, std.Log, std.sys.Clock, std.sys.Random } fails { InvalidAddress, Unavailable, boot.auth.KeysUnavailable } {
+    let (origin, local) = origin_of(setup.address)?
+    let request = http.ClientRequest.get("${if setup.issuer.ends_with("/") { setup.issuer[0..setup.issuer.len() - 1] } else { setup.issuer }}/.well-known/openid-configuration").with_timeout(http.ClientTimeout { total_ms: 5_000 }).with_max_response_bytes(256 * 1024)
+    let at = try { http.Client.execute(request)?.filter_status_ok()?.json<Discovered>()? } catch { error => fail Unavailable { reason: "$error" } }
+    if at.issuer != setup.issuer { fail Unavailable { reason: "the provider calls itself ${at.issuer}" } }
+    let keys = boot.auth.Keys.load(at.jwks_uri)?
+    let seal = random() catch { Unavailable { reason } => { keys.close(); fail Unavailable { reason } }, }
+    Login { address: setup.address.clone(), hours: setup.hours, remote: .Some(Remote { setup: setup.clone(), at, keys }), origin, local, seal }
+}
+
+/// Without a provider: an operation of the app checks the user, such as with `right_password`, and then calls `start`.
+/// `address` and `hours` are as in `Setup`.
+pub fn Login.own(address: str, hours: u64 = 8) -> Login needs { std.sys.Random } fails { InvalidAddress, Unavailable } {
+    let (origin, local) = origin_of(address)?
+    Login { remote: .None, address: address.clone(), hours, origin, local, seal: random()? }
+}
+
+pub fn Login.close(move login: Login) {
+    let Login { remote, .. } = move login
+    if move remote is .Some(Remote { keys, .. }) { keys.close() }
+}
+
+/// Starts a session for a user whom the app has checked. Returns the value of the header `Set-Cookie` for the answer.
+/// Pass the header `Cookie` of the request as `cookies`, so that the earlier session of this browser ends.
+pub fn Login.start(login: Login, name: str, roles: Vec<str> = [], cookies: Option<str> = .None) -> str needs { sql.Db, std.Log, std.sys.Clock, std.sys.Random } fails { Unavailable } {
+    let id = random()?
+    let now = seconds().to_i64()
+    // A line break separates them in the database, so one inside would make two roles of one.
+    let whole: Vec<str> = [role.clone() for role in roles if !role.contains("\n")]
+    try {
+        let before = hashed(http.Cookie.get(cookies ?? "", login.named("session")) ?? "")
+        let _ = sql"DELETE FROM boot_sessions WHERE ends <= $now OR id = $before".exec()?
+        let _ = sql"INSERT INTO boot_sessions(id, name, roles, ends) VALUES(${hashed(id)}, $name, ${std.text.join(whole, "\n")}, ${now + (login.hours * 3600).to_i64()})".exec()?
+    } catch { error => { failed("$error"); fail Unavailable { reason: "the sessions are away" } }, }
+    login.set("session", id, login.hours * 3600)
+}
+
+priv fn origin_of(address: str) -> (str, bool) fails { InvalidAddress } {
+    let pair = address.split_once("://") ?? fail InvalidAddress {}
+    let host = pair.after.split("/")[0].clone()
+    let local = pair.before == "http" && ["localhost", "127.0.0.1"].any(|name| host == name || host.starts_with("$name:"))
+    if !local && pair.before != "https" || host.is_empty() || address.ends_with("/") || host != host.lower() { fail InvalidAddress {} }
+    for i in 0..address.len() { if address.byte(i) <= ' ' || address.byte(i) >= 127 { fail InvalidAddress {} } }
+    if ["?", "#", "@", "\"", "\\"].any(|wrong| address.contains(wrong)) { fail InvalidAddress {} }
+    ("${pair.before}://$host", local)
+}
+
+/// 256 random bits as text for a URL.
+priv fn random() -> str needs { std.sys.Random } fails { Unavailable } {
+    let raw = try { std.sys.Random.bytes(32)? } catch { error => fail Unavailable { reason: "no random numbers: $error" } }
+    std.enc.base64_str(raw, .UrlNoPad)
+}
+
+priv fn hashed(text: str) -> str { std.enc.base64_str(std.crypto.sha256(text), .UrlNoPad) }
+
+/// What `Browser` tells `Users` about a request. Only this process can seal it.
+@derive(std.Json)
+priv struct Passed { name: str, roles: Vec<str>, ends: u64 }
+
+const SCHEME: str = "Session "
+
+/// Accepts the users that `Browser` finds by their cookie. Anything else, such as a bearer token, goes to the layer inside.
+pub layer Users(login: Login): boot.auth.Auth needs { boot.auth.Auth, std.sys.Clock } {
+    fn user(header: Option<str>) -> str fails { boot.auth.Denied } {
+        match passed(login, header)? { .Some(known) => known.name, .None => boot.auth.Auth.user(header)? }
+    }
+
+    fn user_with_role(header: Option<str>, role: str) -> str fails { boot.auth.Denied, boot.auth.Forbidden } {
+        let .Some(known) = passed(login, header)? else { return boot.auth.Auth.user_with_role(header, role)? }
+        // `boot.auth.Roles` inside can give roles too, but only to tokens. Put it around this layer.
+        if known.roles.any(|own| own == role) { known.name } else { fail boot.auth.Forbidden {} }
+    }
+}
+
+priv fn passed(login: Login, header: Option<str>) -> Option<Passed> needs { std.sys.Clock } fails { boot.auth.Denied } {
+    let .Some(value) = header else { return .None }
+    if !value.starts_with(SCHEME) { return .None }
+    let text = http.Cookie.verify(login.seal, value[SCHEME.len()..value.len()]) ?? fail boot.auth.Denied.Unknown
+    let known = std.json.decode<Passed>(text) catch { _ => fail boot.auth.Denied.Unknown, }
+    if known.ends < seconds() { fail boot.auth.Denied.Unknown }
+    .Some(known)
+}
+
+priv fn seconds() -> u64 needs { std.sys.Clock } { std.sys.Clock.wall().ns.to_u64() / 1_000_000_000 }
+
+/// Answers `GET /login`, where a page sends its user, and `GET /login/callback`, where the provider sends them back.
+/// Put it around `Browser`, with a `Login` from `Login.load`. Fails at the start if the app has one of these routes.
+pub layer Callback(login: Login): http.App needs { http.App, http.Client, crypto.Crypto, sql.Db, std.Log, std.sys.Clock, std.sys.Random } fails { http.RouteConflict } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        http.App.routes(mut b)?
+        // They wait for the database or the provider, so they belong on a thread that may wait.
+        b.add_with_plan(.Get, "/login", http.NO_ROUTE - 2, .Worker {})?
+        b.add_with_plan(.Get, "/login/callback", http.NO_ROUTE - 3, .Worker {})?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if req.head.method == .Get && login.remote is .Some(remote) {
+            if req.path() == b"/login" { return login.begin(remote, req) }
+            if req.path() == b"/login/callback" { return login.finish(remote, req) }
+        }
+        http.App.handle(mut req)
+    }
+}
+
+/// Turns the cookie of a request into an `Authorization` header that `Users` accepts, and answers `POST /logout`.
+/// Fails at the start if the app has that route.
+/// It must wrap the guard, because nobody is signed in before. A request that brings its own `Authorization` passes unchanged.
+pub layer Browser(login: Login): http.App needs { http.App, sql.Db, std.Log, std.sys.Clock } fails { http.RouteConflict } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        http.App.routes(mut b)?
+        b.add_with_plan(.Post, "/logout", http.NO_ROUTE - 4, .Worker {})?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        // The guard answers 404 or 405 without asking who it is, so there is nothing to look up.
+        if req.route_id == http.NO_ROUTE { return http.App.handle(mut req) }
+        let reads = req.head.method == .Get || req.head.method == .Head || req.head.method == .Options
+        let leaves = req.head.method == .Post && req.path() == b"/logout"
+        // Without a cookie too: a browser leaves it out when another site sends this, but would still obey the answer.
+        if leaves && !login.own_page(req) { return http.problem(403u16, "only pages of this app may sign out") }
+        if req.header("Authorization") is .Some(_) && !leaves { return http.App.handle(mut req) }
+        // Otherwise a page of somebody else could sign its visitor in under the name of an attacker.
+        if !reads && login.foreign(req) { return http.problem(403u16, "only pages of this app may change something without a token") }
+        let .Some(id) = cookie(req, login.named("session")) else { return if leaves { login.goodbye() } else { http.App.handle(mut req) } }
+        // A browser adds the cookie also when a page of somebody else sends the request.
+        if !reads && !leaves && !login.own_page(req) { return http.problem(403u16, "only pages of this app may change something") }
+        if leaves {
+            let _ = sql"DELETE FROM boot_sessions WHERE id = ${hashed(id)}".exec() catch { error => { failed("$error"); return unavailable() }, }
+            return login.goodbye()
+        }
+        let now = seconds()
+        let found = sql"SELECT name, roles FROM boot_sessions WHERE id = ${hashed(id)} AND ends > ${now.to_i64()}".query_opt<Session>() catch { error => { failed("$error"); return unavailable() }, }
+        let .Some(session) = found else { return http.App.handle(mut req) }
+        let text = std.json.encode(Passed { name: session.name, roles: session.roles.split("\n"), ends: now + PASSED_ON })
+        let known = with_authorization(req, "$SCHEME${http.Cookie.sign(login.seal, text)}")
+        http.App.handle(mut known)
+    }
+}
+
+@derive(sql.Row)
+priv struct Session { name: str, roles: str }
+
+priv fn failed(error: str) needs { std.Log } { std.Log.error("the sessions are unavailable", [.Str("error", error)]) }
+
+priv fn unavailable() -> http.Response { http.problem(503u16, "sign-in is not available now") }
+
+/// Ends every session of a user, on all instances from their next request on. Says how many there were.
+pub fn end_all(name: str) -> i64 needs { sql.Db } fails { sql.Error } { sql"DELETE FROM boot_sessions WHERE name = $name".exec()? }
+
+priv fn cookie(req: http.Request, name: str) -> Option<str> { http.Cookie.get(req.header("Cookie") ?? "", name) }
+
+/// The prefix makes the browser refuse a cookie that a neighbour domain or plain HTTP sets.
+priv fn Login.named(login: Login, name: str) -> str { if login.local { name.clone() } else { "__Host-$name" } }
+
+priv fn Login.set(login: Login, name: str, value: str, age: u64) -> str {
+    http.Cookie.format(login.named(name), value, http.CookieOptions { secure: !login.local, max_age: .Some(age) }) ?? ""
+}
+
+priv fn Login.own_page(login: Login, req: http.Request) -> bool {
+    match req.header("Sec-Fetch-Site") { .Some(site) => site == "same-origin", .None => (req.header("Origin") ?? "") == login.origin }
+}
+
+/// Only a browser says this. Other programs send neither header.
+priv fn Login.foreign(login: Login, req: http.Request) -> bool {
+    match req.header("Sec-Fetch-Site") { .Some(site) => site != "same-origin" && site != "none", .None => (req.header("Origin") ?? login.origin) != login.origin }
+}
+
+/// A copy, because the server finds the next request of the connection behind this one.
+priv fn with_authorization(req: http.Request, value: str) -> http.Request {
+    let rx = std.bytes.Bytes.with_capacity(req.rx.len() + req.head.headers.len.to_u64() + value.len() + 32)
+    rx.push_bytes(req.rx.view_of())
+    let start = rx.len()
+    rx.push_str("Authorization: $value\r\n")
+    let (from, count) = (req.head.headers.off.to_u64(), req.head.headers.len.to_u64())
+    rx.push_bytes(req.rx.view_range(from, from + count))
+    let head = req.head
+    head.headers = std.bytes.Span { off: start.to_u32(), len: (rx.len() - start).to_u32() }
+    head.header_count += 1
+    http.Request { head, body_span: req.body_span, trailers: req.trailers, params: req.params, param_count: req.param_count, route_id: req.route_id, match_status: req.match_status, allow: req.allow.clone(), pattern: req.pattern.clone(), rx }
+}
+
+priv fn plain(text: str) -> Option<str> {
+    let raw: Option<Vec<u8>> = try std.enc.base64_decode_vec(text, .UrlNoPad)
+    match raw { .Some(bytes) => try bytes.to_str(), .None => .None }
+}
+
+/// `text` as one value in a query or a form.
+priv fn encoded(text: str) -> str { std.enc.percent_encode(text, .Component) }
+
+/// Sends the browser to the provider. The cookie ties the answer to this browser, and holds what only it may know.
+priv fn Login.begin(login: Login, remote: Remote, req: http.Request) -> http.Response needs { std.Log, std.sys.Random } {
+    let given = http.Form.get_cloned(http.Form.parse(req.query().to_str() ?? ""), "to") ?? "/"
+    let (state, verifier) = try { (random()?, random()?) } catch { Unavailable { reason } => { failed(reason); return unavailable() }, }
+    let query = "response_type=code&client_id=${encoded(remote.setup.client)}&redirect_uri=${encoded("${login.address}/login/callback")}&scope=openid&state=$state&nonce=${hashed("nonce $verifier")}&code_challenge=${hashed(verifier)}&code_challenge_method=S256"
+    let mark = if remote.at.authorization_endpoint.contains("?") { "&" } else { "?" }
+    let value = "$state.$verifier.${std.enc.base64_str(if local_path(given) { given } else { "/" }, .UrlNoPad)}"
+    redirect("${remote.at.authorization_endpoint}$mark$query").with_added_header("Set-Cookie", login.set("login", value, SIGN_IN))
+}
+
+/// Otherwise a link to `/login` could send the user to a page of somebody else.
+priv fn local_path(to: str) -> bool {
+    for i in 0..to.len() { if to.byte(i) <= ' ' || to.byte(i) >= 127 || to.byte(i) == '\\' { return false } }
+    to.starts_with("/") && !to.starts_with("//") && to.len() <= 2000
+}
+
+priv fn redirect(to: str) -> http.Response { http.Response.empty(303).with_header("Location", to).with_header("Cache-Control", "no-store") }
+
+priv struct Refused { reason: str }
+
+@derive(std.Json)
+priv struct Answer { id_token: str }
+
+@derive(std.Json)
+priv struct Claims { nonce: Option<str> = .None, azp: Option<str> = .None }
+
+/// The user is back. Trades the code for a signed name and starts a session with a new secret.
+priv fn Login.finish(login: Login, remote: Remote, req: http.Request) -> http.Response needs { http.Client, crypto.Crypto, sql.Db, std.Log, std.sys.Clock, std.sys.Random } {
+    let (session, to) = try { login.signed_in(remote, req)? } catch {
+        Refused { reason } => {
+            std.Log.warn("sign-in failed", [.Str("error", reason)])
+            return http.problem(400u16, "sign-in did not work, start again at /login").with_header("Cache-Control", "no-store").with_added_header("Set-Cookie", login.set("login", "", 0))
+        },
+        Unavailable { reason } => { failed(reason); return unavailable() },
+    }
+    redirect(to).with_added_header("Set-Cookie", session).with_added_header("Set-Cookie", login.set("login", "", 0))
+}
+
+priv fn Login.signed_in(login: Login, remote: Remote, req: http.Request) -> (str, str) needs { http.Client, crypto.Crypto, sql.Db, std.Log, std.sys.Clock, std.sys.Random } fails { Refused, Unavailable } {
+    let given = http.Form.parse(req.query().to_str() ?? "")
+    let parts = (cookie(req, login.named("login")) ?? "").split(".")
+    if parts.len() != 3 { fail Refused { reason: "the cookie of /login is missing" } }
+    let (state, verifier) = (parts[0].clone(), parts[1].clone())
+    if !std.Redacted.new(state).eq_str(http.Form.get_cloned(given, "state") ?? "") { fail Refused { reason: "another browser or an older tab started this" } }
+    if http.Form.get_cloned(given, "error") is .Some(error) { fail Refused { reason: "the provider said $error" } }
+    let code = http.Form.get_cloned(given, "code") ?? fail Refused { reason: "no code" }
+    let (name, roles) = user_of(remote, code, verifier)?
+    let to = plain(parts[2]) ?? "/"
+    (login.start(name, roles, req.header("Cookie"))?, if local_path(to) { to } else { "/" })
+}
+
+priv fn user_of(remote: Remote, code: str, verifier: str) -> (str, Vec<str>) needs { http.Client, crypto.Crypto, std.Log, std.sys.Clock } fails { Refused } {
+    let setup = remote.setup
+    let body = "grant_type=authorization_code&code=${encoded(code)}&redirect_uri=${encoded("${setup.address}/login/callback")}&code_verifier=$verifier"
+    let methods = remote.at.token_endpoint_auth_methods_supported ?? ["client_secret_basic"]
+    let basic = methods.any(|method| method == "client_secret_basic")
+    if !basic { body.push("&client_id=${encoded(setup.client)}&client_secret=${encoded(setup.secret.expose())}") }
+    let request = try {
+        let plain = http.ClientRequest.post(remote.at.token_endpoint).with_text_body(body).with_header("Content-Type", "application/x-www-form-urlencoded")?
+        if basic { plain.with_header("Authorization", "Basic ${std.enc.base64_str("${encoded(setup.client)}:${encoded(setup.secret.expose())}", .Standard)}")? } else { plain }
+    } catch { _ => fail Refused { reason: "the client or its secret does not fit in a header" }, }
+    let token = try { http.Client.execute(request.with_timeout(http.ClientTimeout { total_ms: 5_000 }).with_max_response_bytes(256 * 1024))?.filter_status_ok()?.json<Answer>()?.id_token } catch {
+        error => fail Refused { reason: "the provider did not trade the code: $error" },
+    }
+    let name = provide { boot.auth.Provider(remote.keys, setup.issuer, setup.client, setup.roles) } {
+        boot.auth.user(.Some("Bearer $token")) catch { boot.auth.Denied.Unknown => fail Refused { reason: "the ID token is not valid" }, }
+    }
+    let text = plain(token.split(".")[1]) ?? ""
+    let claims = std.json.decode<Claims>(text) catch { _ => fail Refused { reason: "the ID token has other claims" }, }
+    if (claims.nonce ?? "") != hashed("nonce $verifier") || (claims.azp ?? setup.client) != setup.client { fail Refused { reason: "the ID token is for another sign-in" } }
+    (name, roles_at(text, setup.roles))
+}
+
+priv fn roles_at(claims: str, place: Vec<str>) -> Vec<str> needs { std.Log } {
+    let roles: Vec<str> = []
+    let value = try {
+        let value = std.json.decode_value_bytes(claims, 16)?
+        for key in place { value = value.get(key)? }
+        value
+    } catch {
+        std.NotFound {} => std.json.Value.Null,
+        std.json.Bad { .. } => std.json.Value.Null,
+    }
+    let .List { items } = value else {
+        std.Log.warn("the ID token has no list of roles at the configured place", [])
+        return roles
+    }
+    for i in 0..items.len() { if items.get(i) is .Str { value: role } && !role.contains("\n") { roles.push(role.clone()) } }
+    roles
+}
+
+/// Forgets the cookie, and lets the provider end its own session too. Otherwise the next `/login` needs no password.
+priv fn Login.goodbye(login: Login) -> http.Response {
+    let to = "/"
+    if login.remote is .Some(remote) && remote.at.end_session_endpoint is .Some(end) {
+        to = "$end${if end.contains("?") { "&" } else { "?" }}client_id=${encoded(remote.setup.client)}&post_logout_redirect_uri=${encoded("${login.address}/")}"
+    }
+    redirect(to).with_added_header("Set-Cookie", login.set("session", "", 0))
+}

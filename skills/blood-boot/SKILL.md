@@ -15,13 +15,15 @@ A project from `boot new` has an `AGENTS.md` with its files, commands and the us
 |---|---|
 | Marks for fields, links, shared tables, and how to extend or remove a resource | [resources.md](references/resources.md) |
 | Allow something only to some users, or to everyone without a login | [access.md](references/access.md) |
-| Put it into production: container, PostgreSQL, several instances, limits, log, metrics (`boot.metrics`) | [deploy.md](references/deploy.md) |
+| Put it into production: container, PostgreSQL, several instances, overload, time limits, limits, log, metrics (`boot.metrics`) | [deploy.md](references/deploy.md) |
 | Let web pages on other origins call it, or change security headers and caching | [web-pages.md](references/web-pages.md) |
 | Accept tokens of Auth0, Keycloak or another identity provider (`boot.auth.Provider`) | [identity-provider.md](references/identity-provider.md) |
+| Sign in the users of a web page, at a provider or with a password (`boot.login`) | [sign-in.md](references/sign-in.md) |
 | Keep two people from overwriting each other, or answer 304 (`boot.web.Tagged`) | [etag.md](references/etag.md) |
+| Let a caller repeat a request safely (`Idempotency-Key`, `boot.data.Once`) | [repeats.md](references/repeats.md) |
 | Call another service (`boot.web.Traced`) | [services.md](references/services.md) |
 | Keep results in memory or Redis (`boot.cache`, `boot.redis`) | [cache.md](references/cache.md) |
-| Run work at fixed times (`boot.jobs`) | [jobs.md](references/jobs.md) |
+| Run work at fixed times, or after the answer so that it survives a restart (`boot.jobs`) | [jobs.md](references/jobs.md) |
 | Send traces, logs and metrics to OpenTelemetry (`boot.otel`) | [telemetry.md](references/telemetry.md) |
 | Describe the API as OpenAPI (`boot.describe`) | [openapi.md](references/openapi.md) |
 | Read settings from files (`boot.settings`) | [settings-files.md](references/settings-files.md) |

@@ -1,7 +1,8 @@
 """Check that template-postgres and its Spring Boot twin behave the same, and measure both with --measure.
 
+The template also runs with every part that a request can pass, from complete/.
 Needs Blood, Maven, Java 21, psql and an empty PostgreSQL database in DATABASE_URL.
-Measuring takes about 15 minutes and needs Linux, Java 25 for the AOT cache, and wrk."""
+Measuring takes about 25 minutes and needs Linux, Java 25 for the AOT cache, and wrk. --collector adds a run that sends telemetry."""
 import argparse
 import http.client
 import json
@@ -14,6 +15,7 @@ import statistics
 import subprocess
 import tempfile
 import time
+from functools import partial
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -22,11 +24,16 @@ ROOT = HERE.parents[1]
 ROUNDS, CLIENTS = 3, 32
 
 
-def template(compiler, work):
-    """template-postgres with the modules of this checkout."""
-    blood = work / "blood"
+def template(compiler, work, complete=False):
+    """template-postgres with the modules of this checkout, or with all of their layers."""
+    blood = work / ("complete" if complete else "blood")
     shutil.copytree(ROOT / "skills/blood-boot/template-postgres", blood)
     shutil.copytree(ROOT / "packages", blood / "packages")
+    if complete:
+        shutil.copytree(HERE / "complete", blood / "app", dirs_exist_ok=True)
+        api, first = blood / "app/api.blood", "Notes.migration(1),"
+        assert first in api.read_text(), f"{api} has no {first}"
+        api.write_text(api.read_text().replace(first, f'{first} sql.Migration {{ version: 2, name: "sessions", up: boot.login.TABLE }},'))
     for name, old, new in (("app/package.blood", r"source: \.Git \{[^}]*\}, ", ""),
                            ("workspace.blood", r'\["app"\]', '["app", "packages/*"]')):
         file = blood / name
@@ -46,15 +53,18 @@ def downloads_only(blood, work):
 
 
 def build(compiler, work, measuring):
-    blood, spring = template(compiler, work), work / "spring"
+    blood, complete, spring = template(compiler, work), template(compiler, work, True), work / "spring"
     shutil.copytree(HERE, spring, ignore=shutil.ignore_patterns("target", "__pycache__"))
     blood_build, spring_build = [compiler, "build", "app.main", "-o", "server"], ["mvn", "-q", "-B", "package"]
-    seconds(blood_build, blood)  # Both also download what they need.
+    seconds(blood_build, blood)  # These also download what they need.
+    seconds(blood_build, complete)
     seconds(spring_build, spring)
     if measuring:
         builds("Blood Boot", blood_build, lambda: downloads_only(blood, work), blood, blood / "app/notes.blood", XDG_CACHE_HOME=str(work / "cache"))
         builds("Spring Boot", spring_build, lambda: shutil.rmtree(spring / "target"), spring, spring / "src/main/java/app/Application.java")
-    return blood / "server", spring
+    for name, server in (("Blood Boot", blood / "server"), ("all parts", complete / "server")):
+        print(f"{name}: {server.stat().st_size / 1e6:.1f} MB binary", flush=True)
+    return blood / "server", complete / "server", spring
 
 
 def seconds(command, project, **environment):
@@ -91,14 +101,14 @@ def record(spring, work, log):
 
 
 class Server:
-    def __init__(self, command, log):
+    def __init__(self, command, log, **more):
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", 0))
             self.port = probe.getsockname()[1]
         url = urlsplit(os.environ["DATABASE_URL"])
         environment = {**os.environ, "PORT": str(self.port), "API_TOKENS": "ada=ada-token,bob=bob-token",
                        "SPRING_DATASOURCE_URL": f"jdbc:postgresql://{url.hostname}:{url.port or 5432}{url.path}?{url.query}",
-                       "SPRING_DATASOURCE_USERNAME": url.username, "SPRING_DATASOURCE_PASSWORD": url.password or ""}
+                       "SPRING_DATASOURCE_USERNAME": url.username, "SPRING_DATASOURCE_PASSWORD": url.password or "", **more}
         started = time.monotonic()
         self.process = subprocess.Popen(command, env=environment, stdout=log, stderr=log)
         # A read that finds nothing is the first answer that needs the database.
@@ -137,6 +147,23 @@ class Server:
     def cpu_seconds(self):
         fields = Path(f"/proc/{self.process.pid}/stat").read_text().rsplit(")", 1)[1].split()
         return (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")
+
+
+class Collected(Server):
+    """Sends traces, logs and metrics to a collector, which throws them away."""
+    def __init__(self, collector, command, log):
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            address = "127.0.0.1:%d" % probe.getsockname()[1]
+        config = ROOT / "experiments/telemetry/collector.yaml"
+        self.collector = subprocess.Popen([collector, "--config", config], env={"COLLECTOR": address, "RECEIVED": "/dev/null"}, stderr=subprocess.DEVNULL)
+        time.sleep(3)
+        super().__init__(command, log, OTEL_EXPORTER_OTLP_ENDPOINT=f"http://{address}")
+
+    def __exit__(self, *_):
+        super().__exit__()
+        self.collector.kill()
+        self.collector.wait()
 
 
 def behavior(server):
@@ -240,14 +267,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("blood")
     parser.add_argument("--measure", action="store_true")
+    parser.add_argument("--collector", help="path of the OpenTelemetry collector")
     arguments = parser.parse_args()
     with tempfile.TemporaryDirectory() as temporary:
         work = Path(temporary)
-        blood, spring = build(Path(arguments.blood).resolve(), work, arguments.measure)
-        subprocess.run([blood, "migrate"], check=True, timeout=60)
+        blood, complete, spring = build(Path(arguments.blood).resolve(), work, arguments.measure)
+        subprocess.run([complete, "migrate"], check=True, timeout=60)
         plain = ["java", "-jar", spring / "target/notes.jar"]
         cached, jar = ["java", f"-XX:AOTCache={spring / 'app.aot'}"], ["-jar", spring / "app/notes.jar"]
-        variants = {"Blood Boot": [blood], "Spring Boot": plain}
+        variants = {"Blood Boot": [blood], "all parts": [complete], "Spring Boot": plain}
         if arguments.measure:
             variants |= {"virtual threads": [*plain, "--spring.threads.virtual.enabled=true"],
                          "AOT cache": [*cached, *jar],
@@ -258,10 +286,13 @@ def main():
             agree(variants, log)
             if not arguments.measure:
                 return
+            if arguments.collector:
+                variants["all parts, telemetry"] = [complete]
             results = {name: [] for name in variants}
             for number in range(ROUNDS):
                 for name in list(variants)[::1 if number % 2 == 0 else -1]:
-                    results[name].append(measure(variants[name], work, subprocess.DEVNULL))
+                    serve = partial(Collected, arguments.collector) if name.endswith("telemetry") else Server
+                    results[name].append(measure(variants[name], work, subprocess.DEVNULL, serve))
             show(results)
 
 

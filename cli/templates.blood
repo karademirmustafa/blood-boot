@@ -3,6 +3,39 @@ namespace boot.cli
 
 fn template() -> Vec<(str, str)> {
     [
+        (".dockerignore", r###".git
+**/.env*
+server
+app.db*
+target
+"###),
+        (".github/workflows/check.yml", r###"name: Check
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install Blood
+        run: |
+          curl -fsSLo "$RUNNER_TEMP/blood.tar.gz" https://github.com/anomalyco/blood/releases/download/v0.0.30/blood-0.0.30-linux-x86_64.tar.gz
+          echo "634709a5df3dcea0b6922ad6d48c426cfe92987f1457c4a13e678ab4915cf1ab $RUNNER_TEMP/blood.tar.gz" | sha256sum -c
+          mkdir "$RUNNER_TEMP/blood"
+          tar -xzf "$RUNNER_TEMP/blood.tar.gz" -C "$RUNNER_TEMP/blood"
+          echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+      - run: blood check
+      - run: blood lint
+      - run: blood test
+      - run: docker build -t my-api .
+"###),
         ("AGENTS.md", r###"# Agent guide
 
 An HTTP API in Blood with Blood Boot. Everything is in `app/`. This page and the files you change are usually enough, so look up only what is missing here.
@@ -67,6 +100,36 @@ fn take_text(owner: str, id: i64, from: i64) -> Option<Note> needs { sql.Db } fa
 - Look up one name with `blood show boot.data.checked`, a group with `blood map --sig 'boot.data.*'`, and search `blood guide http` with `grep`. Their whole output is long.
 "###),
         ("CLAUDE.md", r###"@AGENTS.md
+"###),
+        ("Dockerfile", r###"# docker build -t my-api .
+# docker run -v my-api:/app/data my-api migrate
+# docker run -v my-api:/app/data -e API_TOKENS=ada=secret -p 127.0.0.1:8080:8080 --restart unless-stopped my-api
+FROM ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09 AS build
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates clang curl git lld
+RUN case $(uname -m) in \
+      x86_64) cpu=x86_64 sum=634709a5df3dcea0b6922ad6d48c426cfe92987f1457c4a13e678ab4915cf1ab ;; \
+      aarch64) cpu=arm64 sum=db755c912a1de54152ba1cb7bebcc0cf7266356416df4f29e650df3bae96a387 ;; \
+    esac \
+    && curl -fsSLo /tmp/blood.tar.gz https://github.com/anomalyco/blood/releases/download/v0.0.30/blood-0.0.30-linux-$cpu.tar.gz \
+    && echo "$sum /tmp/blood.tar.gz" | sha256sum -c \
+    && mkdir /opt/blood && tar -xzf /tmp/blood.tar.gz -C /opt/blood && rm /tmp/blood.tar.gz
+ENV PATH=/opt/blood:$PATH
+WORKDIR /src
+COPY . .
+# Blood stops if two builds share its cache at once. The image may run on another CPU than the one that built it.
+# The license texts have to go with the code.
+RUN --mount=type=cache,target=/root/.cache/blood,sharing=locked \
+    BLOOD_CPU=generic blood build app.main -o /out/server \
+    && mkdir -p /data /out/licenses/blood && cp licenses/* /out/licenses/ \
+    && cp /opt/blood/LICENSE /opt/blood/THIRD-PARTY-NOTICES.md /opt/blood/UNICODE-LICENSE.txt /out/licenses/blood/
+
+FROM gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd
+COPY --from=build /out /app
+COPY --from=build --chown=nonroot /data /app/data
+ENV HOST=0.0.0.0 PORT=8080 DATABASE_PATH=/app/data/app.db
+EXPOSE 8080
+VOLUME /app/data
+ENTRYPOINT ["/app/server"]
 "###),
         ("app/api.blood", r###"/// The resources of the app, each in a file of its own, and the history of their tables.
 namespace app
@@ -258,6 +321,28 @@ Package {
     ]
 }
 "###),
+        ("licenses/blood-boot.txt", r###"MIT License
+
+Copyright (c) 2027 Mustafa Karademir
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+"###),
         ("workspace.blood", r###"Workspace {
     toolchain: "0.0.30"
     members: ["app"]
@@ -274,6 +359,47 @@ Package {
 
 fn template_postgres() -> Vec<(str, str)> {
     [
+        (".dockerignore", r###".git
+**/.env*
+server
+app.db*
+target
+"###),
+        (".github/workflows/check.yml", r###"name: Check
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
+        env: { POSTGRES_PASSWORD: local-test }
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 15
+    env:
+      TEST_DATABASE_URL: postgres://postgres:local-test@127.0.0.1:5432/postgres?sslmode=disable
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install Blood
+        run: |
+          curl -fsSLo "$RUNNER_TEMP/blood.tar.gz" https://github.com/anomalyco/blood/releases/download/v0.0.30/blood-0.0.30-linux-x86_64.tar.gz
+          echo "634709a5df3dcea0b6922ad6d48c426cfe92987f1457c4a13e678ab4915cf1ab $RUNNER_TEMP/blood.tar.gz" | sha256sum -c
+          mkdir "$RUNNER_TEMP/blood"
+          tar -xzf "$RUNNER_TEMP/blood.tar.gz" -C "$RUNNER_TEMP/blood"
+          echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+      - run: blood check
+      - run: blood lint
+      - run: blood test
+      - run: docker build -t my-api .
+"###),
         ("AGENTS.md", r###"# Agent guide
 
 An HTTP API in Blood with Blood Boot. Everything is in `app/`. This page and the files you change are usually enough, so look up only what is missing here.
@@ -339,6 +465,36 @@ fn take_text(owner: str, id: i64, from: i64) -> Option<Note> needs { sql.Db } fa
 - Look up one name with `blood show boot.data.checked`, a group with `blood map --sig 'boot.data.*'`, and search `blood guide http` with `grep`. Their whole output is long.
 "###),
         ("CLAUDE.md", r###"@AGENTS.md
+"###),
+        ("Dockerfile", r###"# docker build -t my-api .
+# docker run --env-file .env my-api migrate
+# docker run --env-file .env -p 127.0.0.1:8080:8080 --restart unless-stopped --stop-timeout 30 my-api
+# .env holds DATABASE_URL and API_TOKENS. A stop waits for STOP_DELAY and then up to 15 seconds for the requests that run.
+FROM ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09 AS build
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates clang curl git lld
+RUN case $(uname -m) in \
+      x86_64) cpu=x86_64 sum=634709a5df3dcea0b6922ad6d48c426cfe92987f1457c4a13e678ab4915cf1ab ;; \
+      aarch64) cpu=arm64 sum=db755c912a1de54152ba1cb7bebcc0cf7266356416df4f29e650df3bae96a387 ;; \
+    esac \
+    && curl -fsSLo /tmp/blood.tar.gz https://github.com/anomalyco/blood/releases/download/v0.0.30/blood-0.0.30-linux-$cpu.tar.gz \
+    && echo "$sum /tmp/blood.tar.gz" | sha256sum -c \
+    && mkdir /opt/blood && tar -xzf /tmp/blood.tar.gz -C /opt/blood && rm /tmp/blood.tar.gz
+ENV PATH=/opt/blood:$PATH
+WORKDIR /src
+COPY . .
+# Blood stops if two builds share its cache at once. The image may run on another CPU than the one that built it.
+# The license texts have to go with the code.
+RUN --mount=type=cache,target=/root/.cache/blood,sharing=locked \
+    BLOOD_CPU=generic blood build app.main -o /out/server \
+    && mkdir -p /out/licenses/blood && cp licenses/* /out/licenses/ \
+    && cp /opt/blood/LICENSE /opt/blood/THIRD-PARTY-NOTICES.md /opt/blood/UNICODE-LICENSE.txt /out/licenses/blood/ \
+    && for d in /root/.cache/blood/v1/pkgs/native/*; do cp -r "$d/licenses" "/out/licenses/native-$(basename "$d")" || exit 1; done
+
+FROM gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd
+COPY --from=build /out /app
+ENV HOST=0.0.0.0 PORT=8080
+EXPOSE 8080
+ENTRYPOINT ["/app/server"]
 "###),
         ("app/api.blood", r###"/// The resources of the app, each in a file of its own, and the history of their tables.
 namespace app
@@ -635,6 +791,28 @@ Package {
         Dep { name: "tls.awslc", source: .Blood, allow_ffi: true, caps: [.Fs, .Random] }
     ]
 }
+"###),
+        ("licenses/blood-boot.txt", r###"MIT License
+
+Copyright (c) 2027 Mustafa Karademir
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 "###),
         ("workspace.blood", r###"Workspace {
     toolchain: "0.0.30"

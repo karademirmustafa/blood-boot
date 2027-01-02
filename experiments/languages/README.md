@@ -4,6 +4,8 @@
 
 **Result** · Blood Boot answers the most reads per second of these frameworks, about 1.3 times as many as Node.js with 4 processes and 1.4 times as many as Rust, and uses the least CPU time. It needs 4 MB of memory, about as little as Rust. With its default of 4 threads, Rust writes faster and Go about as fast. With 10 threads, Blood Boot writes the fastest. After an edit, only Go builds clearly faster, and .NET has the fastest first build.
 
+**Measured before [#180](https://github.com/karademirmustafa/blood-boot/pull/180)** · Since then, Blood Boot answers [10 to 15 percent fewer reads per second](../spring-boot/README.md), so Node.js with 4 processes may now read as fast. The other apps have not changed.
+
 | | Start | Memory after load | Reads per second | Read p99 | CPU per read | Writes per second | CPU per write |
 |---|---|---|---|---|---|---|---|
 | Blood Boot | 12 ms | 3.6 MB | 61,633 | 1.1 ms | 26 µs | 19,122 | 39 µs |

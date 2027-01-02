@@ -1,0 +1,90 @@
+/// The container image of a new project. Needs docker.
+namespace boot.trials
+
+/// The image and its one container, and the folder that the commands run in. All have the same name.
+struct Box { folder: str, name: str }
+
+fn Box.docker(b: Box, words: str) -> str needs { std.sys.Env, std.sys.Process } fails { Refused } {
+    let done = output(b.folder, "docker", words.split(" "))?
+    let text = "${done.stdout}${done.stderr}"
+    if code_of(done) != 0 { fail Refused { reason: "`docker $words` failed:\n$text" } }
+    text.trim()
+}
+
+/// Status 0 means that no answer came. Docker can choose another port at each start.
+fn Box.status(b: Box, line: str, body: str = "") -> u64 needs { std.sys.Env, std.sys.Net, std.sys.Process, std.tasks.Tasks } {
+    let address = b.docker("port ${b.name} 8080") ?? ""
+    let port = (address.split(":").get(1) ?? "").parse_u64() ?? 0
+    if port == 0 { 0 } else { ask(port.to_u16(), line, ADA, body).status }
+}
+
+/// The milliseconds until `path` answers.
+fn Box.back(b: Box, path: str) -> u64 needs { std.sys.Clock, std.sys.Env, std.sys.Net, std.sys.Process, std.tasks.Tasks } fails { Refused } {
+    let waited = std.time.Timer.start()
+    while b.status("GET $path") != 200 {
+        if waited.elapsed_ms() > 20_000 { fail Refused { reason: "The container does not answer:\n${b.docker("logs ${b.name}")?}" } }
+        pause(50)?
+    }
+    waited.elapsed_ms()
+}
+
+/// Not with `output`, which starts nothing after a signal. Says what docker still has.
+fn Box.remove(b: Box) needs { std.sys.Env, std.sys.Process, std.sys.Stdio } {
+    let command = std.sys.command("sh")
+    command.args = ["-c", "{ docker rm -f \"$$0\" \"$$0-migrate\"; docker volume rm \"$$0\"; docker rmi \"$$0\"; } > /dev/null 2>&1; docker ps -aqf name=\"$$0\"; docker volume ls -qf name=\"$$0\"; docker images -q \"$$0\"", b.name.clone()]
+    command.env = environment([])
+    command.stdout = .Capture
+    command.timeout_ns = 60_000_000_000
+    let left = match try std.sys.Process.run_status(command) { .Ok(done) if code_of(done) == 0 => done.stdout, _ => "an unknown rest" }
+    if !left.is_empty() { say("Remove what is left of ${b.name} in docker: $left") }
+}
+
+/// The server comes back after a bug that ends it, and keeps its data.
+fn try_image(folder: str) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { Refused, std.sys.IoError, std.Malformed } {
+    for template in ["template", "template-postgres"] {
+        expect("$template has our license", std.sys.Fs.read_text("$ROOT/skills/blood-boot/$template/licenses/blood-boot.txt")? == std.sys.Fs.read_text("$ROOT/LICENSE")?)?
+    }
+    // The build cannot read a repository on this machine, so the modules go into the project.
+    let project = "$folder/project"
+    copy_tree("skills/blood-boot/template", project)?
+    copy_tree("packages", "$project/packages")?
+    let manifest = std.sys.Fs.read_text("$project/app/package.blood")?
+    let parts = manifest.split("source: .Git { url: \"$URL\"")
+    expect("the modules come from our repository", parts.len() == 5)?
+    let local = parts[0].clone()
+    for part in parts[1..] { local.push(part.splitn(" }, ", 2)[1]) }
+    std.sys.write_text("$project/app/package.blood", local)?
+    change("$project/workspace.blood", "[\"app\"]", "[\"app\", \"packages/*\"]")?
+    let handler = "fn get(auth: Option<str>, id: i64) -> Note fails { boot.auth.Denied, std.NotFound, boot.data.Database } {\n"
+    change("$project/app/notes.blood", handler, "$handler        if id == 99 { let none: Vec<u64> = []; let _ = none[99] }\n")?
+    blood(project, "pkg lock")?
+
+    let box = Box { folder: folder.clone(), name: "boot-trial-${std.sys.Process.pid()}" }
+    defer { box.remove() }
+    let _ = must(project, "docker", ["build", "-t", box.name.clone(), "."])?
+    try_restarts(box)?
+}
+
+fn try_restarts(b: Box) needs { std.sys.Clock, std.sys.Env, std.sys.Net, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { Refused } {
+    let name = b.name
+    let _ = b.docker("run --name $name-migrate -v $name:/app/data $name migrate")?
+    let _ = b.docker("run -d --name $name -v $name:/app/data -e API_TOKENS=ada=$ADA --read-only -p 127.0.0.1::8080 --restart unless-stopped $name")?
+    let _ = b.back("/healthz")?
+    expect("the image stores a note", b.status("POST /notes", "{\"text\":\"milk\"}") == 201)?
+    expect("a bug ends the server", b.status("GET /notes/99") == 0)?
+    say("After a bug ended the server, it answered again within ${b.back("/notes/1")?} ms")
+    let log = b.docker("logs $name")?
+    expect("the log names the line of the bug:\n$log", log.contains("blood trap: bounds_check in app:app.Notes.Live at app/notes.blood:"))?
+    let state = b.docker("inspect -f {{.RestartCount}}/{{.Config.User}} $name")?
+    expect("one restart, as a user without rights, not $state", state == "1/65532")?
+    let _ = b.docker("cp $name:/app/licenses/blood/THIRD-PARTY-NOTICES.md notices.md")?
+
+    let _ = b.docker("update --restart no $name")?
+    expect("a bug ends the server again", b.status("GET /notes/99") == 0)?
+    let code = b.docker("wait $name")?
+    expect("the exit code is 101, not $code", code == "101")?
+    let _ = b.docker("start $name")?
+    let _ = b.back("/healthz")?
+    let _ = b.docker("stop $name")?
+    expect("a stop ends well", b.docker("inspect -f {{.State.ExitCode}} $name")? == "0")?
+}

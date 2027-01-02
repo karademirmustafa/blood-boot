@@ -1,0 +1,31 @@
+/// The same operations for web pages, which sign in their users with a cookie.
+namespace app
+
+@derive(config.Config)
+struct BrowserSettings {
+    @config.Config(env: "PORT") port: u16 = 8080,
+    @config.Config(env: "DATABASE_PATH") database: str = "sessions.db",
+    /// The `issuer` of the provider, exactly as in its tokens.
+    @config.Config(env: "OIDC_ISSUER") issuer: str,
+    /// The name and the password of this app at the provider.
+    @config.Config(env: "OIDC_CLIENT") client: str,
+    @config.Config(env: "OIDC_SECRET") secret: std.Redacted<str>,
+    /// Where browsers find this app. The provider must allow `<address>/login/callback`.
+    @config.Config(env: "ADDRESS") address: str = "http://localhost:8080",
+}
+
+layer Nobody: boot.auth.Auth {
+    fn user(_header: Option<str>) -> str fails { boot.auth.Denied } { fail boot.auth.Denied.Unknown }
+    fn user_with_role(_header: Option<str>, _role: str) -> str fails { boot.auth.Denied, boot.auth.Forbidden } { fail boot.auth.Denied.Unknown }
+}
+
+/// `app browser` runs this.
+fn browser() needs { http.Client, crypto.Crypto, std.Log, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Signals } fails { boot.login.InvalidAddress, boot.login.Unavailable, boot.auth.KeysUnavailable, config.Error, http.RouteConflict, std.Malformed, std.sys.IoError, sql.Error } {
+    let settings = config.Loader.new().with_env_keys(["PORT", "DATABASE_PATH", "OIDC_ISSUER", "OIDC_CLIENT", "OIDC_SECRET", "ADDRESS"]).decode<BrowserSettings>()?
+    let login = boot.login.Login.load(boot.login.Setup { issuer: settings.issuer, client: settings.client, secret: settings.secret, address: settings.address, roles: ["realm_access", "roles"] })?
+    defer login.close()
+    provide { sql.sqlite.Open(settings.database, .{}) } {
+        let _ = sql.migrate([sql.Migration { version: 1, name: "sessions", up: boot.login.TABLE }])?
+        provide { Nobody, boot.login.Users(login), Api.Live, Api.Http.App, boot.auth.Guard, boot.login.Browser(login), boot.login.Callback(login), boot.web.Secured, boot.web.Logged, boot.web.Health } { boot.web.serve("127.0.0.1", settings.port)? }
+    }
+}

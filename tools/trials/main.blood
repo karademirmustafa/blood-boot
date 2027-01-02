@@ -31,6 +31,7 @@ fn run(name: str) -> str needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys
         match name {
             "sqlite" => try_template(folder, false)?,
             "postgres" => try_template(folder, true)?,
+            "image" => try_image(folder)?,
             "guide" => try_guide(folder)?,
             "http" => try_http(folder)?,
             "queries" => try_queries(folder)?,
@@ -38,7 +39,7 @@ fn run(name: str) -> str needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys
             "layers" => try_layers(folder)?,
             "service-call" => try_service_call(folder)?,
             "identity-provider" => try_identity_provider(folder)?,
-            _ => fail Refused { reason: "Name a trial: sqlite, postgres, guide, http, queries, query-cost, layers, service-call or identity-provider" },
+            _ => fail Refused { reason: "Name a trial: sqlite, postgres, image, guide, http, queries, query-cost, layers, service-call or identity-provider" },
         }
         if std.tasks.scope_cancelled() { "Interrupted" } else { "" }
     } catch {
