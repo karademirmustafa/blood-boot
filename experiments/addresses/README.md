@@ -21,7 +21,7 @@
 | Plain Blood | 26,927 (26,556 to 26,984) | 17,242 (17,203 to 17,467) | 1.8 ms | 11.9 MB |
 
 - **Worker threads:** Moskito passes each request to one of 16 workers by default, so that a slow handler delays nobody else. `workers: 0` gives that up. Blood Boot's `serve` also handles one request at a time. `boot.web.serve_threads` is our answer to slow handlers and is not measured here.
-- **Why tuned Moskito leads on reads:** without logs, a read takes 24.2 µs in Blood Boot and 20.4 µs in Moskito. Each read makes two queries, and one query without HTTP ([query.blood](query.blood)) costs 7.7 µs of CPU with Blood 0.0.30 and its packages, and 6.1 µs with Blood 0.0.25, which Moskito uses. That covers 3.2 of the 3.8 µs. Moskito could not be built with 0.0.30, so we cannot test this directly. With logs the gap is 5.5 µs, and we did not look into the rest of it or into writes.
+- **Why tuned Moskito leads on reads:** without logs, a read takes 24.2 µs in Blood Boot and 20.4 µs in Moskito. Each read makes two queries, and one query without HTTP ([query.blood](query.blood)) costs 7.7 µs of CPU with Blood 0.0.30 and its packages, and 6.1 µs with Blood 0.0.25, which Moskito uses. That covers 3.2 of the 3.8 µs. Moskito could not be built with 0.0.30, so we cannot test this directly. With logs the gap is 5.6 µs, and we did not look into the rest of it or into writes.
 - **`readers: 1`:** gives reads a connection of their own. Reads are then almost level, and writes become 13% slower. We keep the default. We also tried it in Moskito by hand, in 5 rounds: reads went from 48,951 to 47,183 and writes from 24,458 to 13,634.
 
 | | Plain Blood | Blood Boot | Moskito |
@@ -38,7 +38,7 @@ What limits these numbers:
 - All Moskito rows also add request IDs and security headers. Blood Boot adds a request ID only with logs, and no security headers yet.
 - Blood Boot's log has two lines per request, Moskito's one. Both went to `/dev/null`.
 - Plain Blood uses `http.serve_on_signals`, the documented way to stop cleanly. Blood Boot uses `http.serve_on` with `io_uring`. That choice explains its lead, and a plain app can make it too. [Decision 1](../../docs/decisions/0001-independent-framework.md) has the details.
-- The load generator shares the CPU with the server, and results on this machine differ by up to 30% between days. Compare only rows of one run.
+- The load generator shares the CPU with the server, and results on this machine differ by up to 30% between runs. Compare only rows of one run. An earlier run on the same day gave 3.3 and 2.9 times instead of 2.6 and 2.3, so read those ratios as roughly two to three times.
 - Line counts leave out tests and the framework, and are from 2027-01-01. One author wrote all three solutions in one sitting, so they are examples and not a study of developer time.
 
 ## Against the project goals
