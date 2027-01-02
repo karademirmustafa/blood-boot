@@ -18,7 +18,7 @@ The first comparison showed tuned Moskito about 1.8 times as fast as our prototy
 | One database query | 35,276 | 66,800 | 71,967 |
 | Two database queries | 28,428 | 41,204 | 51,434 |
 
-So we do not need our own engine to be close. The rest of the gap grows with each query. The next section shows what a query costs us. Why Moskito pays less is still open.
+So we do not need our own engine to be close. The rest of the gap grows with each query. The next section shows what a query costs us. Moskito pays less per query with the older Blood release it uses.
 
 ## What a database read costs
 
@@ -41,7 +41,7 @@ Each run is the load test from [run.py](../../experiments/addresses/run.py) with
 
 We keep the defaults. Try `readers: 1` when an app mostly reads, and `--lto full` for a release if the longer build is acceptable.
 
-The SQLite package does not seem to explain the difference to Moskito: a query loop without HTTP took about the same time with the packages of Blood 0.0.25, which Moskito uses, and 0.0.30.
+Correction on 2027-01-02: the older Blood release does explain most of Moskito's lead on reads. We had written that a query loop without HTTP takes about the same time with the packages of Blood 0.0.25, which Moskito uses, and 0.0.30. New runs gave 6.1 µs with 0.0.25 and 7.7 µs with 0.0.30 per query ([details](../../experiments/addresses/README.md#results)).
 
 ## First milestone
 

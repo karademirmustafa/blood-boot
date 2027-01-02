@@ -58,4 +58,4 @@ Reviewed on 2027-01-02. [Moskito](https://github.com/DarthBenro008/moskito/tree/
 
 Both are young: neither is ready for production, and Blood calls its TLS and cryptography unaudited.
 
-Speed is a separate question. In our [only comparison](../experiments/addresses/README.md), from 2027-01-01, tuned Moskito was ahead on reads and slightly on writes, and slowest with its defaults. Blood Boot was an early prototype then, and neither tuned Moskito nor the prototype logged requests. [Issue 37](https://github.com/karademirmustafa/blood-boot/issues/37) tracks the gap.
+Speed, from our [comparison](../experiments/addresses/README.md) on 2027-01-02: with default settings, Blood Boot serves 2.6 times the reads and 2.3 times the writes of Moskito. Moskito's default uses 16 worker threads so that a slow handler delays nobody, and Blood Boot's does not. Without them, Moskito is ahead by 26% on reads and 5% on writes. Without request logs, cheaper queries in the older Blood release it uses account for most of its lead on reads.

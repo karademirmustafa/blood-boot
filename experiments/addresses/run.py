@@ -3,6 +3,7 @@ import argparse
 import json
 import os
 import re
+import resource
 import shutil
 import statistics
 import subprocess
@@ -18,9 +19,21 @@ HERE = Path(__file__).resolve().parent
 APPS = {
     "raw": (".", "main.blood", ""),
     "boot": ("app", "app/main.blood", "migrate"),
-    "boot-postgres": ("app", "app/main.blood", "migrate"),
     "moskito": ("app", "app/addresses.blood", "db migrate"),
-    "moskito-tuned": ("app", "app/addresses.blood", "db migrate"),
+}
+OPEN, READERS = "sql.sqlite.Open(storage.path, .{})", "sql.sqlite.Open(storage.path, .{ readers: 1 })"
+NO_WORKERS = ("serve(port, .{})", "serve(port, .{ workers: 0 })")
+NO_LOG = ("Options { .{} }", "Options { .{ log_requests: false } }")
+# The same apps with other settings, only for the measurement.
+VARIANTS = {
+    "boot-logged": [  # Like the template of the skill.
+        ("std.Log.Null, boot.auth.Tokens", "boot.auth.Tokens"),
+        (f"provide {{ {OPEN} }}", f"provide {{ std.Log.Null, log.Stderr(.{{}}), {OPEN}, boot.data.Logged }}"),
+        ("boot.auth.Guard, boot.web.Health", "boot.auth.Guard, boot.web.Cors([]), boot.web.Logged, boot.web.Health"),
+    ],
+    "boot-readers": [(OPEN, READERS)],
+    "moskito-logged": [NO_WORKERS],
+    "moskito-tuned": [NO_WORKERS, NO_LOG],
 }
 
 
@@ -37,6 +50,14 @@ def number_rows(main):
     main.write_text(text.replace("customer_id INTEGER", "customer_id BIGINT"))
 
 
+def change(file, replacements):
+    text = file.read_text()
+    for old, new in replacements:
+        assert text.count(old) == 1, old
+        text = text.replace(old, new)
+    file.write_text(text)
+
+
 def prepare(name, work, compiler, vendor):
     """Build the starting version, apply the change and build again."""
     source = name.split("-")[0]
@@ -51,20 +72,18 @@ def prepare(name, work, compiler, vendor):
             shutil.copy(HERE.parent / "postgres" / file, project / file)
         run("git", "apply", HERE / "postgres.patch", cwd=project)
         number_rows(project / "app/main.blood")
-    package, base, server = project / APPS[name][0], work / f"{name}-base", work / f"{name}-server"
+    package, base, server = project / APPS[source][0], work / f"{name}-base", work / f"{name}-server"
     run(compiler, "build", "-o", base, cwd=package)
     # One line of context is enough, because the PostgreSQL version changes the lines around the new table.
     run("git", "apply", "-C1", HERE / f"{source}.patch", cwd=project)
     if name == "boot-postgres":
         number_rows(project / "app/main.blood")
-    if name == "moskito-tuned":
-        main = project / "app/main.blood"
-        text = main.read_text()
-        for old, new in [("Options { .{} }", "Options { .{ log_requests: false } }"),
-                         ("serve(port, .{})", "serve(port, .{ workers: 0 })")]:
-            assert text.count(old) == 1, old
-            text = text.replace(old, new)
-        main.write_text(text)
+    if name in VARIANTS:
+        change(project / "app/main.blood", VARIANTS[name])
+    if name == "boot-logged":
+        sql = 'Dep { name: "sql", '
+        change(project / "app/package.blood", [(sql, f'Dep {{ name: "log", source: .Blood, caps: [.Clock, .Env, .Fs, .Stdio] }}\n        {sql}')])
+        run(compiler, "pkg", "lock", cwd=project)
     run(compiler, "check", cwd=project)
     run(compiler, "lint", cwd=project)
     if vendor:
@@ -82,9 +101,13 @@ def spread(values):
     return [statistics.median(values), min(values), max(values)]
 
 
+def app(name):
+    return APPS[name.split("-")[0]]
+
+
 def edit_times(name, project, compiler, rounds=3):
     """Seconds to check and to build after changing one number."""
-    package, file, _ = APPS[name]
+    package, file, _ = app(name)
     path, text, seen = project / file, (project / file).read_text(), {"check": [], "build": []}
     assert re.search(r"\b200\b", text)
     for turn in range(rounds + 1):  # The first turn warms the cache.
@@ -97,6 +120,25 @@ def edit_times(name, project, compiler, rounds=3):
                 seen[step].append(time.monotonic() - start)
     path.write_text(text)
     return {f"{step}_s": spread(times) for step, times in seen.items()}
+
+
+def query_times(name, project, compiler, work, rounds=3):
+    """Microseconds of CPU for one read by primary key, without HTTP."""
+    alone, seen = work / f"{name}-query", []
+    shutil.copytree(project, alone)
+    for file in (alone / "app").glob("*.blood"):
+        if file.name != "package.blood":
+            file.unlink()
+    shutil.copy(HERE / "query.blood", alone / "app/main.blood")
+    run(compiler, "build", "-o", alone / "query", cwd=alone / "app")
+    for turn in range(rounds):
+        folder = alone / str(turn)
+        folder.mkdir()
+        before = resource.getrusage(resource.RUSAGE_CHILDREN)
+        run(alone / "query", cwd=folder)
+        after = resource.getrusage(resource.RUSAGE_CHILDREN)
+        seen.append(after.ru_utime + after.ru_stime - before.ru_utime - before.ru_stime)
+    return {"query_us": spread(seen)}
 
 
 def load(server, migrate, seconds):
@@ -142,29 +184,31 @@ def main():
             parser.error("--postgres runs alone")
         chosen = {"boot-postgres": (args.blood, None)}
     if args.moskito:
-        vendor, compiler = Path(args.moskito[0]).resolve() / "vendor", args.moskito[1]
-        chosen["moskito"] = (compiler, vendor)
-        if args.measure:
-            chosen["moskito-tuned"] = (compiler, vendor)
+        chosen["moskito"] = (args.moskito[1], Path(args.moskito[0]).resolve() / "vendor")
+    if args.measure:
+        chosen.update((name, chosen[name.split("-")[0]]) for name in VARIANTS if name.split("-")[0] in chosen)
     with tempfile.TemporaryDirectory() as tmp:
         built, results = {}, {}
         with ThreadPoolExecutor(2) as pool:
             ready = {name: pool.submit(prepare, name, Path(tmp), os.path.abspath(compiler), vendor)
                      for name, (compiler, vendor) in chosen.items()}
+        # The pool has finished here, so no build disturbs the timings.
         for name, future in ready.items():
             project, base, server = future.result()
-            acceptance.accept(str(server), str(base), APPS[name][2], 2 if args.postgres else 1)
+            acceptance.accept(str(server), str(base), app(name)[2], 2 if args.postgres else 1)
             if name.startswith("boot"):
                 check_health(server)
             built[name] = str(server)
             results[name] = {"accepted": True, "binary_mb": os.path.getsize(server) / 1e6}
-            if args.measure:
+            if args.measure and name in APPS:
                 results[name].update(edit_times(name, project, os.path.abspath(chosen[name][0])))
+                if name != "raw":
+                    results[name].update(query_times(name, project, os.path.abspath(chosen[name][0]), Path(tmp)))
         if args.measure:
             samples = {name: [] for name in built}
             for turn in range(args.rounds):
                 for name in list(built)[::-1 if turn % 2 else 1]:
-                    samples[name].append(load(built[name], APPS[name][2], args.seconds))
+                    samples[name].append(load(built[name], app(name)[2], args.seconds))
             for name, seen in samples.items():
                 for metric in seen[0]:
                     results[name][metric] = spread([sample[metric] for sample in seen])
