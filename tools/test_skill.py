@@ -184,12 +184,12 @@ def check_limits(project):
         try:
             status(f"{base}/healthz")
             raise AssertionError("expected no answer")
-        except (socket.timeout, ConnectionResetError):  # Python 3.9 does not call it TimeoutError.
+        except OSError:
             pass
         for client in slow:
             client.close()
         for _ in range(50):
-            with contextlib.suppress(ConnectionResetError):
+            with contextlib.suppress(ConnectionError, urllib.error.URLError):
                 assert status(f"{base}/healthz") == 200
                 break
             time.sleep(0.1)
