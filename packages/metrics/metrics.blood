@@ -7,7 +7,7 @@ pub struct Meter { priv registry: metrics.Registry, priv requests: metrics.Histo
 pub fn Meter.new() -> Meter fails { metrics.Error } {
     let registry = metrics.Registry.new()
     errdefer registry.close()
-    let requests = registry.histogram_vec("http_server_request_duration_seconds", "Time to answer a request, in seconds.", ["method", "route", "status"], metrics.default_buckets())?
+    let requests = registry.histogram_vec("http_server_request_duration_seconds", "Time in the handler, in seconds, without waiting for a thread.", ["method", "route", "status"], metrics.default_buckets())?
     Meter { registry, requests }
 }
 
@@ -18,7 +18,7 @@ pub fn Meter.close(move meter: Meter) {
 }
 
 /// Records each request under its route, which is empty if none matches, so that unknown paths cannot fill the memory.
-/// It must wrap the login to see refused requests too.
+/// It must wrap the login to see requests without a token too. Requests that the server refuses, such as 413, never get here.
 pub layer Measured(meter: Meter): http.App needs { http.App, std.sys.Clock } fails { http.RouteConflict } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { http.App.routes(mut b)? }
 

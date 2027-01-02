@@ -11,6 +11,7 @@ Blood Boot is a set of small, independent modules on top of Blood's own `http` a
 |---|---|
 | `boot.web` | `serve` with a clean stop, `serve_threads` for several requests at once, `Cors` for web pages on other origins, `Logged` for a log of each request, `Traced` for calls to other services, and `Health`, which answers `/healthz` |
 | `boot.auth` | `Tokens` and `Guard`: bearer tokens, checked before a handler runs |
+| `boot.metrics` | Requests, errors and times by route for Prometheus. See [Deploy](#deploy) |
 | `boot.data` | `stored`, `found` and `text`: database results and input as 404, 409, 422, 500 or 503. `Problems`: every wrong field in one 422. `Logged`: failed SQL in the log |
 
 ## Before you write code
@@ -115,10 +116,10 @@ The result is one binary. Run `server migrate` once per release, before the new 
 - Log: two lines per request on standard error, also for callers without a token. Let the platform rotate them. `log.Stderr(.{ format: .Json })` writes JSON with the trace ID of a caller's `traceparent`. Do not use `X-Request-Id` as a secret.
 - Metrics: `boot.metrics` counts and times requests for Prometheus and is not part of the templates.
   1. Add `boot.metrics` to `app/package.blood` like `boot.data`, with the path `packages/metrics`, and `Dep { name: "metrics", source: .Blood }`. Run `blood pkg lock`.
-  2. In `main`, create `let meter = boot.metrics.Meter.new()?` once, close it with `defer meter.close()`, and add `metrics.Error` to what `main` fails with. All threads share it.
-  3. Order the layers `Api.Http.App, boot.metrics.Page(meter), Guard, Cors, Logged, boot.metrics.Measured(meter), Health`. Then `/metrics` needs a token, and refused requests count too.
+  2. In `main`, create `let meter = boot.metrics.Meter.new()?` once, close it with `defer meter.close()`, and add `metrics.Error` to what `main` fails with. All threads share it. In `template-postgres`, pass it to `worker` like `pool`: one meter per thread would show a different part of the requests each time.
+  3. Order the layers `Api.Http.App, boot.metrics.Page(meter), Guard, Cors, Logged, boot.metrics.Measured(meter), Health`. Then `/metrics` needs a token, and requests that `Guard` or `Cors` refuses count too.
 
-  Every valid token can read `/metrics`. Each instance counts only its own requests and starts at zero.
+  Every valid token can read `/metrics`. Each instance counts only its own requests and starts at zero. The time is that of the handler and the layers inside `Measured`, without waiting for a busy thread, receiving or sending. `/healthz` and requests that the server itself refuses, such as 413 and 431, are missing.
 
 ## Finish
 
