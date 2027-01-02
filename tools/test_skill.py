@@ -127,6 +127,36 @@ def add_resources(compiler, project):
         tests.write_text(before[tests.name])
 
 
+def check_removal(compiler, template, folder, url):
+    """A project without the sample works, and what one script writes the other one removes."""
+    def script(name, *arguments):
+        return subprocess.run([compiler, "run", SKILL / name, "--", *arguments], cwd=folder, timeout=300).returncode
+
+    def files():
+        return {path.name: path.read_text() for path in (folder / "app").iterdir()}
+
+    shutil.copytree(template, folder)
+    manifest = folder / "app/package.blood"
+    manifest.write_text(manifest.read_text().replace(URL, url))
+    new = files()
+    assert script("remove_resource.blood", "notes") == 2 and files() == new, "the only resource"
+    assert script("add_resource.blood", "Task", "tasks", "title:text") == 0
+    one = files()
+    assert script("add_resource.blood", "Link", "links", "note:notes") == 0
+    linked = files()
+    assert script("remove_resource.blood", "notes") == 2 and files() == linked, "linked"
+    assert script("remove_resource.blood", "links") == 0 and files() == one
+    api = folder / "app/api.blood"
+    api.write_text(one[api.name] + "\nconst MOST: str = \"SELECT count(*) FROM notes\"\n")
+    used = files()
+    assert script("remove_resource.blood", "notes") == 2 and files() == used, "used elsewhere"
+    api.write_text(one[api.name])
+    assert script("remove_resource.blood", "notes") == 0
+    assert not [name for name, text in files().items() if "note" in (name + text).lower()]
+    for command in (["pkg", "lock"], ["check"], ["lint"], ["test"]):
+        run(compiler, *command, cwd=folder)
+
+
 @contextlib.contextmanager
 def serving(project, **options):
     """The server and its address, once it answers."""
@@ -298,6 +328,7 @@ def main(compiler, template):
         publish(source)
         for old in (False, True):
             check_notes(compiler, template, Path(temporary, f"notes-{old}"), old)
+        check_removal(compiler, template, Path(temporary, "removal"), source.as_uri())
         shutil.copytree(template, project)
         manifest = project / "app/package.blood"
         text = manifest.read_text()

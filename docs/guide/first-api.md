@@ -73,7 +73,7 @@ wrote app/main.blood
 wrote app/notes_tests.blood
 ```
 
-`app/tasks.blood` has the same layout as `app/notes.blood`. It lists, creates, reads, updates and deletes tasks. Each user sees only their own. The [skill](../../skills/blood-boot/SKILL.md#add-a-resource) explains links between resources, lists that a request can filter and sort, and what the command refuses.
+`app/tasks.blood` has the same layout as `app/notes.blood`. It lists, creates, reads, updates and deletes tasks. Each user sees only their own. The [skill](../../skills/blood-boot/SKILL.md#add-a-resource) explains links between resources, lists that a request can filter and sort, and what the command refuses. It also has a command that removes the notes again. This page still needs them.
 
 ## 4. Change a rule
 
