@@ -27,8 +27,9 @@ Blood Boot is a set of small, independent modules on top of Blood's own `http` a
 4. `boot --help` must work too. It is one program without dependencies that starts projects and writes the usual code. If it is missing, build it next to `blood`:
 
    ```sh
-   git clone --depth 1 https://github.com/karademirmustafa/blood-boot.git
-   cd blood-boot/cli && blood build -o ~/.blood/bin/boot
+   source=$(mktemp -d)
+   git clone --depth 1 https://github.com/karademirmustafa/blood-boot.git "$source"
+   (cd "$source/cli" && blood build -o ~/.blood/bin/boot)
    ```
 
 ## Start a project
@@ -124,7 +125,7 @@ For an interceptor of your own, headers in an answer, a mapper, rules apart from
 
 ## Allow something only to some users
 
-For a table that all users share, such as categories, `add_resource.blood --writers admin` writes all of this, see [above](#add-a-resource). By hand:
+For a table that all users share, such as categories, `boot add` with `--writers admin` writes all of this, see [above](#add-a-resource). By hand:
 
 1. In the operation, call `boot.auth.user_with_role(auth, "admin")?` instead of `boot.auth.user(auth)?`, and add `boot.auth.Forbidden` to its `fails`. A known user without the role gets 403.
 2. Start the app with `API_ROLES=ada=admin,bob=editor`. A user can appear several times. A project from before the templates had `API_ROLES` needs three changes in `main`: the setting `@config.Config(env: "API_ROLES") roles: str = "",` with its name in `with_env_keys`, `boot.auth.Roles(boot.auth.roles(settings.roles)?)` right after `boot.auth.Tokens(...)`, and `boot.auth.InvalidRoles` among the errors.

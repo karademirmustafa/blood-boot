@@ -4,7 +4,6 @@ With --postgres, DATABASE_URL names an empty database, and psql must be installe
 import contextlib
 import os
 import re
-import shutil
 import sqlite3
 import statistics
 import subprocess

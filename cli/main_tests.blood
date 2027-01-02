@@ -154,5 +154,6 @@ test "new does not touch a directory that exists" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.SystemProcess } {
         write_project(false)?
         refuses("new app", "app exists already")?
+        refuses("new ", "Name a new directory")?
     }
 }

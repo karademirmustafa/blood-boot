@@ -1,5 +1,5 @@
 //! Writes the templates into cli/templates.blood, because Blood cannot include files in a program:
-//! blood run tools/embed.blood
+//! .blood-toolchain/blood run tools/embed.blood
 //! With --check it only says whether that file is up to date.
 const TARGET: str = "cli/templates.blood"
 
@@ -18,7 +18,7 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
         let text = "/// Written by tools/embed.blood from skills/blood-boot. Change the templates there.\nnamespace boot.cli\n${listing("template", "template")?}${listing("template_postgres", "template-postgres")?}"
         if std.os.args().contains("--check") {
             if std.sys.Fs.read_text(TARGET)? == text { return 0 }
-            std.sys.Stdio.eprintln("$TARGET is out of date. Run: blood run tools/embed.blood")
+            std.sys.Stdio.eprintln("$TARGET is out of date. Run: .blood-toolchain/blood run tools/embed.blood")
             return 1
         }
         std.sys.write_text(TARGET, text)?

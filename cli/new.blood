@@ -6,6 +6,7 @@ const IGNORED: str = "/server\n/app.db*\n"
 const MODULES: str = "https://github.com/karademirmustafa/blood-boot.git"
 
 fn start(directory: str, postgres: bool, modules: Option<str>) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Refused, std.sys.IoError } {
+    if directory.trim().is_empty() { fail Refused { reason: "Name a new directory, such as my-api" } }
     if std.sys.Fs.exists(directory)? { fail Refused { reason: "$directory exists already. Choose a new directory" } }
     let files = if postgres { template_postgres() } else { template() }
     files.push((".gitignore", IGNORED.clone()))

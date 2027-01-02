@@ -62,6 +62,13 @@ def start(tool, compiler, project, source, *options):
     assert URL not in manifest and manifest.count(source.as_uri()) == 4
 
 
+def check_failures(tool, folder):
+    """Scripts see a refusal, and without a compiler the files stay and the message says how to go on."""
+    done = subprocess.run([tool, "new", "lonely"], cwd=folder, env={"PATH": str(folder)}, capture_output=True, text=True, timeout=60)
+    assert done.returncode == 2 and "blood pkg lock" in done.stderr and (folder / "lonely/app/main.blood").exists(), done.stderr
+    assert subprocess.run([tool, "remove", "notes"], cwd=folder, timeout=60).returncode == 2
+
+
 def add_resources(tool, project):
     """Several resources, so that each one finds those before it. cli/main_tests.blood covers what the tool refuses."""
     run(tool, "add", "Task", "tasks", "title:text:sort", "done:bool:filter", "minutes:int:filter:sort", cwd=project)
@@ -257,6 +264,7 @@ def main(compiler, template):
         publish(source)
         options = ["--postgres"] if "postgres" in template.name else []
         tool = build_tool(compiler, Path(temporary))
+        check_failures(tool, Path(temporary))
         check_removal(tool, compiler, Path(temporary, "removal"), source, options)
         start(tool, compiler, project, source, *options)
         add_resources(tool, project)
