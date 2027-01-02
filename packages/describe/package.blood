@@ -1,5 +1,8 @@
 Package {
     name: "boot.describe"
     caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
-    deps: [Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }]
+    deps: [
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "rules", source: .Git { url: "https://github.com/karademirmustafa/blood-rules.git", branch: "main" } }
+    ]
 }

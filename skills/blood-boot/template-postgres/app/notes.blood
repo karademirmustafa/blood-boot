@@ -4,8 +4,11 @@ namespace app
 @derive(sql.Row, std.Json)
 struct Note { id: i64, text: str }
 
-@derive(std.Json)
-struct Note.Input { text: str }
+@derive(std.Json, rules.Rules)
+struct Note.Input {
+    @rules.Rules(min: 1, max: 200)
+    text: str,
+}
 
 @derive(http.Api)
 service Notes {
@@ -42,9 +45,8 @@ layer Notes.Live: Notes needs { boot.auth.Auth, sql.Db, std.Log } {
 
     fn create(auth: Option<str>, input: Note.Input) -> Note fails { boot.auth.Denied, http.Answered, boot.data.Database } {
         let owner = boot.auth.user(auth)?
-        let problems = boot.data.Problems.new()
-        let text = problems.text("text", input.text, 200)
-        problems.done()?
+        boot.data.checked(input)?
+        let text = input.text.trim()
         boot.data.stored(try sql"INSERT INTO notes(owner, text) VALUES($owner, $text) RETURNING id, text".returning_one<Note>())?
     }
 
@@ -55,9 +57,8 @@ layer Notes.Live: Notes needs { boot.auth.Auth, sql.Db, std.Log } {
 
     fn update(auth: Option<str>, id: i64, input: Note.Input) -> Note fails { boot.auth.Denied, std.NotFound, http.Answered, boot.data.Database } {
         let owner = boot.auth.user(auth)?
-        let problems = boot.data.Problems.new()
-        let text = problems.text("text", input.text, 200)
-        problems.done()?
+        boot.data.checked(input)?
+        let text = input.text.trim()
         boot.data.found(try sql"UPDATE notes SET text = $text WHERE id = $id AND owner = $owner RETURNING id, text".returning_opt<Note>())?
     }
 

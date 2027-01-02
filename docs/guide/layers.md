@@ -13,7 +13,7 @@ Blood Boot has no annotations that act at runtime, no reflection and no containe
 | MapStruct, ModelMapper | A function | [Below](#mappers) |
 | `HandlerInterceptor`, `Filter` | A layer around `http.App` | [Below](#interceptors-and-headers) |
 | `@ExceptionHandler`, `ProblemDetail` | Failures in the signature, each with a status | [Below](#errors) |
-| Bean Validation | `boot.data.Problems`, every wrong field in one answer | [api.blood](../../experiments/layers/app/api.blood) |
+| Bean Validation | `@rules.Rules` on the field and `boot.data.checked`, every wrong field in one answer | [api.blood](../../experiments/layers/app/api.blood) |
 | `@Service` | A `service` and its layer | [orders.blood](../../experiments/layers/app/orders.blood) |
 | `@Repository`, `JdbcClient` | A `service` whose layer needs `sql.Db` | [store.blood](../../experiments/layers/app/store.blood) |
 | QueryDSL, jOOQ | `boot.query` | [Queries](../../experiments/queries/README.md) |
