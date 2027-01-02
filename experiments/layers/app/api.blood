@@ -35,6 +35,9 @@ service Api {
     @http.headers(auth: "Authorization")
     fn get(auth: Option<str>, id: i64) -> Order.View fails { boot.auth.Denied, std.NotFound, boot.data.Database }
 
+    @http.get(path: "/products/{name}")
+    fn product(name: str) -> Product fails { std.NotFound, boot.data.Database }
+
     @http.post(path: "/products/{name}/deliveries", status: 204)
     @http.headers(auth: "Authorization")
     @http.body(input)
@@ -57,6 +60,8 @@ layer Api.Live: Api needs { boot.auth.Auth, Orders } {
         let user = boot.auth.user(auth)?
         Order.View.of(move Orders.get(user, id)?)
     }
+
+    fn product(name: str) -> Product fails { std.NotFound, boot.data.Database } { Orders.product(name)? }
 
     /// Only for users with the role `keeper`.
     fn deliver(auth: Option<str>, name: str, input: Delivery) fails { boot.auth.Denied, boot.auth.Forbidden, http.Answered, std.NotFound, boot.data.Database } {

@@ -1,0 +1,145 @@
+namespace boot.cache
+
+@derive(Eq, std.Json)
+struct Note { id: i64, text: str }
+
+@derive(Copy, Eq)
+struct Down {}
+
+/// Stands for a database and counts its queries.
+service Notes { fn find(id: i64) -> Option<Note> fails { Down } }
+
+layer Notes.Fake(asked: std.sync.Atomic<u64>): Notes {
+    fn find(id: i64) -> Option<Note> fails { Down } {
+        let _ = asked.fetch_add(1, .Relaxed)
+        if id == 0 { fail Down {} }
+        if id > 9 { .None } else { .Some(Note { id, text: "milk ${asked.load(.Relaxed)}" }) }
+    }
+}
+
+fn read(id: i64) -> std.Result<Option<Note>, Down> needs { Store, Notes } { cached("notes/$id", || try Notes.find(id)) }
+
+fn once(memory: Memory, asked: std.sync.Atomic<u64>) needs { std.sys.Clock, std.sys.Clock.TestControl } fails { metrics.Error } {
+    provide { Notes.Fake(asked), Memory.Live(memory) } {
+        for _ in 0..3 { assert read(1) == .Ok(.Some(Note { id: 1, text: "milk 1" })) }
+        assert asked.load(.Relaxed) == 1
+        forget("notes/1")
+        assert read(1) == .Ok(.Some(Note { id: 1, text: "milk 2" }))
+        std.sys.Clock.Test.advance(std.time.seconds(61))
+        assert read(1) == .Ok(.Some(Note { id: 1, text: "milk 3" }))
+        // What is missing or failed is asked again.
+        for _ in 0..2 { assert read(10) == .Ok(.None) }
+        for _ in 0..2 { assert read(0) == .Err(Down {}) }
+        assert asked.load(.Relaxed) == 7
+        let registry = metrics.Registry.new()
+        defer registry.close()
+        memory.measured(registry)?
+        let page = registry.export_prometheus()
+        assert page.contains("cache_hits_total 2\n") && page.contains("cache_misses_total 7\n")
+    }
+}
+
+test "a value is loaded once until it is forgotten or too old" {
+    let memory = Memory.new(100000, 60)?
+    defer memory.close()
+    provide { std.sys.Clock.Test } { once(memory, std.sync.Atomic.new<u64>(0))? }
+}
+
+fn many(memory: Memory, asked: std.sync.Atomic<u64>) needs { std.sys.Clock } {
+    provide { Notes.Fake(asked), Memory.Live(memory) } {
+        for _ in 0..2 { for i in 0..1000 { let _ = cached("many/$i", || try Notes.find(1)) } }
+    }
+}
+
+test "the memory has a limit" {
+    let memory = Memory.new(10000, 60)?
+    defer memory.close()
+    let asked = std.sync.Atomic.new<u64>(0)
+    provide { std.sys.Clock.Test } { many(memory, asked) }
+    // Room for about 40 of 1000, so nearly every second lookup loads again.
+    assert memory.misses.get() > 1900
+}
+
+/// A write that arrives while the old value is being read.
+layer Notes.Changing: Notes needs { Store } {
+    fn find(id: i64) -> Option<Note> fails { Down } {
+        forget("notes/$id")
+        .Some(Note { id, text: "old" })
+    }
+}
+
+fn overtaken(memory: Memory, asked: std.sync.Atomic<u64>) needs { std.sys.Clock } {
+    provide { Memory.Live(memory), Notes.Changing } { assert read(1) == .Ok(.Some(Note { id: 1, text: "old" })) }
+    provide { Notes.Fake(asked), Memory.Live(memory) } { assert read(1) == .Ok(.Some(Note { id: 1, text: "milk 1" })) }
+}
+
+test "a value read before a write is not kept after it" {
+    let memory = Memory.new(100000, 60)?
+    defer memory.close()
+    provide { std.sys.Clock.Test } { overtaken(memory, std.sync.Atomic.new<u64>(0)) }
+}
+
+/// Answers after the other threads have asked too.
+layer Notes.Slow(asked: std.sync.Atomic<u64>): Notes needs { std.tasks.Tasks } {
+    fn find(id: i64) -> Option<Note> fails { Down } {
+        let _ = asked.fetch_add(1, .Relaxed)
+        std.tasks.sleep(std.time.millis(100)) ?? ()
+        if id == 0 { fail Down {} }
+        .Some(Note { id, text: "milk" })
+    }
+}
+
+fn together(memory: Memory, asked: std.sync.Atomic<u64>, id: i64) needs { std.sys.Clock, std.tasks.Tasks } {
+    scope {
+        let jobs: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
+        for _ in 0..8 {
+            jobs.push(fork { provide { Notes.Slow(asked), Memory.Live(memory) } { assert read(id) is .Ok(.Some(_)) == (id != 0) } })
+        }
+        for job in move jobs { job.join_ok() }
+    }
+}
+
+test "threads that ask for the same value share one load" {
+    let memory = Memory.new(100000, 60)?
+    defer memory.close()
+    let asked = std.sync.Atomic.new<u64>(0)
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks } { together(memory, asked, 1) }
+    assert asked.load(.Relaxed) == 1 && memory.hits.get() == 7
+}
+
+test "a failed load is not shared and not counted as a hit" {
+    let memory = Memory.new(100000, 60)?
+    defer memory.close()
+    let asked = std.sync.Atomic.new<u64>(0)
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks } { together(memory, asked, 0) }
+    assert asked.load(.Relaxed) == 8 && memory.hits.get() == 0 && memory.misses.get() == 8
+}
+
+/// Reads the old value, which takes until `go_on`.
+layer Notes.Held(reading: std.sync.Latch, go_on: std.sync.Latch): Notes {
+    fn find(id: i64) -> Option<Note> fails { Down } {
+        reading.count_down()
+        go_on.wait()
+        .Some(Note { id, text: "old" })
+    }
+}
+
+fn read_during(memory: Memory, reading: std.sync.Latch, go_on: std.sync.Latch, asked: std.sync.Atomic<u64>) needs { std.sys.Clock, std.tasks.Tasks } {
+    scope {
+        let old = fork { provide { Notes.Held(reading, go_on), Memory.Live(memory) } { assert read(1) == .Ok(.Some(Note { id: 1, text: "old" })) } }
+        reading.wait()
+        provide { Notes.Fake(asked), Memory.Live(memory) } {
+            forget("notes/1")
+            assert read(1) == .Ok(.Some(Note { id: 1, text: "milk 1" }))
+            go_on.count_down()
+            old.join_ok()
+            assert read(1) == .Ok(.Some(Note { id: 1, text: "milk 1" }))
+        }
+    }
+}
+
+test "who asks after a write does not wait for a read that began before it" {
+    let memory = Memory.new(100000, 60)?
+    defer memory.close()
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks } { read_during(memory, std.sync.Latch.new(1), std.sync.Latch.new(1), std.sync.Atomic.new<u64>(0)) }
+}

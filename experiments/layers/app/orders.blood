@@ -3,12 +3,16 @@ namespace app
 
 struct Order { id: i64, product: str, count: i64, cents_each: i64 }
 
+@derive(sql.Row, std.Json)
+struct Product { name: str, cents: i64, stock: i64 }
+
 @derive(Copy)
 struct OutOfStock { left: i64 }
 
 service Orders {
     fn place(user: str, product: str, count: i64) -> Order fails { std.NotFound, OutOfStock, boot.data.Database }
     fn get(user: str, id: i64) -> Order fails { std.NotFound, boot.data.Database }
+    fn product(name: str) -> Product fails { std.NotFound, boot.data.Database }
     fn restock(product: str, count: i64) fails { std.NotFound, boot.data.Database }
 }
 
@@ -20,6 +24,8 @@ layer Orders.Live: Orders needs { Store } {
     }
 
     fn get(user: str, id: i64) -> Order fails { std.NotFound, boot.data.Database } { Store.get(user, id)? ?? fail std.NotFound {} }
+
+    fn product(name: str) -> Product fails { std.NotFound, boot.data.Database } { Store.product(name)? ?? fail std.NotFound {} }
 
     fn restock(product: str, count: i64) fails { std.NotFound, boot.data.Database } { if !Store.add(product, count)? { fail std.NotFound {} } }
 }
