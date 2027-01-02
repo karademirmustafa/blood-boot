@@ -4,7 +4,7 @@ Reviewed on 2027-01-02. We read the [starters](https://docs.spring.io/spring-boo
 
 **Result** · The core of a JSON API with PostgreSQL exists: routes, validation, login, migrations, metrics, scheduled work and releases under load. The largest gaps are caching, readiness, protection against overload, trace export, files, messaging and sign-in for browsers. Each gap below is a task in our [catalog](../tools/backlog.json).
 
-[Blood Boot and Moskito](MOSKITO.md) compares the features inside the Blood ecosystem.
+[The same API in Spring Boot](../experiments/spring-boot/README.md) compares speed, memory, start and builds. [Blood Boot and Moskito](MOSKITO.md) compares the features inside the Blood ecosystem.
 
 ## Rules for every added feature
 

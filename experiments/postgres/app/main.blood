@@ -95,7 +95,7 @@ pub fn main() fails { UnknownCommand, boot.web.ThreadFailed, config.Error, std.M
         let pool = sql.pg.Pool.open_url(storage.url.expose())?
         defer pool.close()
         if args.len() > 0 {
-            provide { sql.pg.Pooled(pool) } { let _ = sql.migrate(migrations())? }
+            provide { sql.pg.Pooled(pool) } { let _ = boot.data.migrate(migrations())? }
             return
         }
         let settings = config.Loader.new().with_env_keys(["HOST", "PORT", "THREADS"]).decode<Settings>()?

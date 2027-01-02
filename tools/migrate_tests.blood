@@ -1,0 +1,36 @@
+// test_skill.py copies this into a project made from the SQLite template.
+namespace app
+
+fn step(version: i64, move up: str) -> sql.Migration { sql.Migration { version, name: "step", up } }
+
+fn saved() -> i64 needs { sql.Db } fails { sql.Error } { sql"SELECT count(*) FROM schema_migrations".scalar<i64>()? }
+
+test "a migration that fails keeps those before it and its own error" {
+    provide { std.sys.Host } {
+        for off in ["", "PRAGMA foreign_keys = OFF; "] {
+            provide { sql.sqlite.Memory } {
+                let first = step(1, "CREATE TABLE a(id INTEGER PRIMARY KEY)")
+                let second = step(2, "CREATE TABLE b(id INTEGER PRIMARY KEY)")
+                let wrong = try boot.data.migrate([first.clone(), second.clone(), step(3, "${off}INSERT INTO a VALUES (1); INSERT INTO a VALUES (1)")])
+                assert wrong.err() == .Some(sql.Error.UniqueViolation)
+                assert saved()? == 2
+                assert sql"SELECT count(*) FROM a".scalar<i64>()? == 0
+                let corrected = [first.clone(), second.clone(), step(3, "${off}INSERT INTO a VALUES (1)")]
+                assert boot.data.migrate(corrected)? == 1
+                assert boot.data.migrate(corrected)? == 0
+                let changed = try boot.data.migrate([first.clone(), step(2, "CREATE TABLE c(id INTEGER PRIMARY KEY)")])
+                assert changed.err() == .Some(sql.Error.MigrationMismatch { version: 2 })
+            }
+        }
+    }
+}
+
+test "a repeated version is refused before anything is saved" {
+    provide { std.sys.Host } {
+        provide { sql.sqlite.Memory } {
+            let twice = try boot.data.migrate([step(1, "CREATE TABLE a(id INTEGER)"), step(1, "CREATE TABLE b(id INTEGER)")])
+            assert twice.err() == .Some(sql.Error.Usage)
+            assert sql"SELECT count(*) FROM sqlite_master".scalar<i64>()? == 0
+        }
+    }
+}

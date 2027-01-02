@@ -238,6 +238,35 @@ def check_server(project):
         assert server.wait(timeout=10) == 0
 
 
+def rebuild_notes(project):
+    """SQLite changes some tables only by building a new one while foreign keys are off."""
+    main, last = project / "app/main.blood", "OrderLines.migration(4),\n"
+    text = main.read_text()
+    assert text.count(last) == 1
+    main.write_text(text.replace(last, last + """        sql.Migration { version: 5, name: "rebuild_notes", up: "PRAGMA foreign_keys = OFF; CREATE TABLE new_notes(id INTEGER PRIMARY KEY, owner TEXT NOT NULL, text TEXT NOT NULL); INSERT INTO new_notes SELECT * FROM notes; DROP TABLE notes; ALTER TABLE new_notes RENAME TO notes" },
+"""))
+
+
+def check_waiting(project, postgres):
+    """Migrations at the same time wait for each other, on SQLite also beyond its timeout of 5 seconds."""
+    def migrate():
+        return subprocess.Popen([project / "server", "migrate"], cwd=project)
+
+    if not postgres:
+        with contextlib.closing(sqlite3.connect(project / "app.db", isolation_level=None)) as other:
+            other.execute("BEGIN IMMEDIATE")
+            waiting = migrate()
+            time.sleep(7)
+            assert waiting.poll() is None, "migrate must wait"
+            other.execute("ROLLBACK")
+            assert waiting.wait(timeout=30) == 0
+        for _ in range(10):
+            for file in project.glob("app.db*"):
+                file.unlink()
+            assert [rival.wait(timeout=60) for rival in [migrate() for _ in range(4)]] == [0] * 4
+    assert [rival.wait(timeout=60) for rival in [migrate() for _ in range(4)]] == [0] * 4
+
+
 def main(compiler, template):
     version = json.loads((ROOT / "tools/toolchain.json").read_text())["version"]
     assert re.findall(r'toolchain: "(.+?)"', (template / "workspace.blood").read_text()) == [version]
@@ -250,6 +279,9 @@ def main(compiler, template):
         assert text.count(URL) == 3
         manifest.write_text(text.replace(URL, source.as_uri()))
         add_resources(compiler, project)
+        if "postgres" not in template.name:
+            rebuild_notes(project)
+            shutil.copy(ROOT / "tools/migrate_tests.blood", project / "app")
         for command in (["pkg", "lock"], ["check"], ["lint"], ["test"], ["build", "--dev", "app.main", "-o", "server"]):
             run(compiler, *command, cwd=project)
         if "postgres" in template.name:
@@ -260,7 +292,7 @@ def main(compiler, template):
                 refused = subprocess.run([compiler, "test"], cwd=project, env=changed, capture_output=True, text=True, timeout=300)
                 assert refused.returncode != 0 and error in refused.stdout + refused.stderr
         check_log(project)
-        run(project / "server", "migrate", cwd=project)
+        check_waiting(project, "postgres" in template.name)
         check_server(project)
         check_limits(project)
         if "postgres" in template.name:
