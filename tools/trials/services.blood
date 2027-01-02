@@ -62,9 +62,11 @@ fn from_hex(text: str) -> u64 {
     std.bytes.parse_u64(std.bytes.of_str(text).view_of(), 16, mut at) ?? 0
 }
 
-/// The lines of a log in JSON.
-fn read_log(path: str) -> Vec<std.json.Value> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
-    [std.json.Value.parse(line) ?? .Null for line in std.sys.Fs.read_text(path)?.trim().split("\n")]
+/// The lines of a log, which are all JSON.
+fn read_log(path: str) -> Vec<std.json.Value> needs { std.sys.Fs } fails { Refused, std.sys.IoError, std.Malformed } {
+    let lines: Vec<std.json.Value> = []
+    for line in std.sys.Fs.read_text(path)?.trim().split("\n") { lines.push(std.json.Value.parse(line) catch { _ => fail Refused { reason: "The log has a line that is not JSON: $line" } }) }
+    lines
 }
 
 fn text_at(value: std.json.Value, key: str) -> str { (value.get(key) ?? .Null).as_str() ?? "" }
@@ -76,6 +78,7 @@ fn asked(port: u16, other: Other, what: str, line: str, status: u64, attempts: (
     let reply = ask(port, line, "", "", [("traceparent", "00-$TRACE-$CALLER-01")])
     let (ms, seen) = (took.elapsed_ms(), other.seen.load(.SeqCst))
     expect("$status for $what after ${attempts.0} to ${attempts.1} attempts within $longest_ms ms, not ${reply.status} after $seen in $ms ms", reply.status == status && seen >= attempts.0 && seen <= attempts.1 && ms < longest_ms)?
+    expect("JSON for $what, not ${reply.body}", !reply.json().is_null())?
     reply
 }
 
@@ -211,5 +214,5 @@ fn try_identity_provider(folder: str) needs { std.sys.Clock, std.sys.Env, std.sy
 
 fn Server.names(s: Server, what: str, path: str, token: str, status: u64, name: str) needs { std.sys.Net, std.tasks.Tasks } fails { Refused } {
     let reply = s.ask("GET $path", token)
-    expect("$status $name for $what, not ${reply.status} ${reply.body}", reply.status == status && (status != 200 || text_at(reply.json(), "name") == name))?
+    expect("$status $name for $what, not ${reply.status} ${reply.body}", reply.status == status && !reply.json().is_null() && (status != 200 || text_at(reply.json(), "name") == name))?
 }

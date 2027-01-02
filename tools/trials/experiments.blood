@@ -76,7 +76,9 @@ fn time_queries(folder: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, s
     copy_tree("experiments/queries", project)?
     copy_tree("packages/query", "$project/query")?
     blood(project, "build app.main -o server")?
-    say(output(project, "$project/server", [], [], 300)?.stderr)
+    let done = output(project, "$project/server", [], [], 300)?
+    say(done.stderr)
+    expect("the program ends with 0", code_of(done) == 0)?
 }
 
 /// The example works, and the guide quotes it exactly.

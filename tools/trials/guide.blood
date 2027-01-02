@@ -99,6 +99,8 @@ fn try_guide(folder: str) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sy
             } else {
                 for command in block.trim().split("\n") {
                     if command == SERVE { serves = true } else if command.starts_with("cd ") { r.place = "${r.place}/${command[3..]}" } else {
+                        // The running server is the old program.
+                        if command.starts_with("blood build") { serves = false }
                         let _ = r.must(if command == "boot new my-api" { "$command --modules file://$folder/source" } else { command.clone() })?
                     }
                 }
@@ -110,7 +112,7 @@ fn try_guide(folder: str) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sy
                 r.compares(block)?
                 std.sys.write_text(file, right)?
             } else if block.contains("http://127.0.0.1:8080") {
-                expect("the guide starts the server before it asks", serves)?
+                expect("the guide starts the newest server before it asks", serves)?
                 r.compares_served(block)?
             } else { r.compares(block)? },
             _ => fail Refused { reason: "A code block of the guide has the language `$kind`" },
@@ -145,13 +147,13 @@ fn Reader.short_loops(r: Reader, parts: Vec<str>) needs { std.sys.Env, std.sys.P
         ("blood check", "ok: check", ""),
         ("blood test -k \"work with tasks\"", "picked=1 ", "passed=1 "),
         ("blood map app/tasks.blood --sig", "service app.Tasks", ""),
-        ("blood show --callers --all app.Tasks.migration", "app.migrations ", "(depth 1)"),
+        ("blood show --callers --all app.Tasks.migration", "app.migrations ", "app/api.blood: (depth 1)"),
         ("blood show --sig --docs boot.data.found", "pub fn boot.data.found", ""),
         ("blood guide http", "# HTTP", ""),
     ]
     expect("the table of short loops has these six commands, not $commands", commands == [command.clone() for (command, _, _) in wanted])?
     for (command, first, second) in wanted {
         let text = r.must(command)?
-        expect("`$command` prints `$first` and `$second` in a line, not:\n$text", text.split("\n").any { line => line.contains(first) && line.contains(second) })?
+        expect("`$command` prints `$first` and `$second` in a line, not:\n$text", text.split("\n").any { line => line.contains(first) && second.splitn(" ", 2).all { part => line.contains(part) } })?
     }
 }
