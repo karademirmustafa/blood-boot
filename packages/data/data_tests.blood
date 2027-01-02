@@ -19,3 +19,97 @@ test "database failures become plain statuses" {
     assert status(.Err(.Busy)) == 503
     assert status(.Err(.Internal)) == 500
 }
+
+fn note(seen: std.sync.Shared<std.sync.Mutex<Vec<str>>>, move line: str) { seen.with_mutex { mut lines => lines.push(line) } }
+
+/// Writes down each call, then fails with `error` if there is one.
+layer Fake(calls: std.sync.Shared<std.sync.Mutex<Vec<str>>>, error: Option<sql.Error>): sql.Db {
+    fn dialect() -> sql.Dialect { .Postgres }
+
+    fn run(tx: sql.TxScope, kind: sql.BatchKind, s: str, params: [sql.Val], stmt_id: u64) -> sql.BatchOut fails { sql.Error } {
+        note(calls, "run $tx $kind $s ${params.len()} $stmt_id")
+        if error is .Some(e) { fail e }
+        .Exec { changes: 1 }
+    }
+
+    fn run_batch(tx: sql.TxScope, ops: [sql.BatchOp]) -> Vec<sql.BatchOut> fails { sql.Error } {
+        note(calls, "batch $tx ${ops.len()}")
+        if error is .Some(e) { fail e }
+        []
+    }
+
+    fn exec_script(s: str) fails { sql.Error } {
+        note(calls, "script $s")
+        if error is .Some(e) { fail e }
+    }
+
+    fn begin(mode: sql.TxMode) -> u64 fails { sql.Error } {
+        note(calls, "begin $mode")
+        if error is .Some(e) { fail e }
+        7
+    }
+
+    fn commit(tx_id: u64) fails { sql.Error } {
+        note(calls, "commit $tx_id")
+        if error is .Some(e) { fail e }
+    }
+
+    fn rollback(tx_id: u64) fails { sql.Error } {
+        note(calls, "rollback $tx_id")
+        if error is .Some(e) { fail e }
+    }
+
+    fn run_savepoint(tx_id: u64, _: sql.SavepointOp, seq: u64) fails { sql.Error } {
+        note(calls, "savepoint $tx_id $seq")
+        if error is .Some(e) { fail e }
+    }
+
+    fn begin_with_foreign_keys(mode: sql.ForeignKeysMode) -> (u64, sql.ForeignKeysMode) fails { sql.Error } {
+        note(calls, "begin keys $mode")
+        if error is .Some(e) { fail e }
+        (8, .On)
+    }
+}
+
+layer Recorder(lines: std.sync.Shared<std.sync.Mutex<Vec<str>>>): std.Log {
+    fn enabled(_: std.log.Level, _: str) -> bool { true }
+    fn emit(level: std.log.Level, _: str, _: Option<std.log.SpanContext>, msg: str, fields: [std.log.Field]) {
+        let line = "${level.as_str()} $msg"
+        for i in 0..fields.len() { if fields[i] is .Str(key, value) { line.push(" $key=$value") } }
+        note(lines, line)
+    }
+    fn begin_span(_: std.log.Level, _: str, _: Option<std.log.SpanContext>, _: str, _: [std.log.Field]) -> Option<std.log.SpanOpen> { .None }
+    fn end_span(move open: std.log.SpanOpen, _: std.log.SpanStatus, _: [std.log.Field]) { let _ = std.log.SpanOpen.into_parts(move open) }
+}
+
+/// Calls everything the layer passes on. Returns the errors that came back.
+fn use_all() -> Vec<sql.Error> needs { sql.Db } {
+    let errors: Vec<sql.Error> = []
+    if (try sql.Db.run(.In(7), .Exec, "UPDATE t SET a = ?", [.Text("secret")], 3)) is .Err(e) { errors.push(e) }
+    if (try sql.Db.run_batch(.Auto, [])) is .Err(e) { errors.push(e) }
+    if (try sql.Db.exec_script("CREATE")) is .Err(e) { errors.push(e) }
+    if (try sql.Db.begin(.Immediate)) is .Err(e) { errors.push(e) }
+    if (try sql.Db.commit(7)) is .Err(e) { errors.push(e) }
+    if (try sql.Db.rollback(9)) is .Err(e) { errors.push(e) }
+    if (try sql.Db.run_savepoint(7, .Save, 2)) is .Err(e) { errors.push(e) }
+    if (try sql.Db.begin_with_foreign_keys(.Off)) is .Err(e) { errors.push(e) }
+    errors
+}
+
+test "the log layer passes every call on and writes faults without parameters" {
+    for (error, written) in [(Option<sql.Error>.None, 0u64), (.Some(.Constraint), 0), (.Some(.Busy), 8)] {
+        let calls = std.sync.Shared.new_mutex<Vec<str>>([])
+        let lines = std.sync.Shared.new_mutex<Vec<str>>([])
+        defer { std.sync.Shared.release_mutex(move calls); std.sync.Shared.release_mutex(move lines) }
+        provide { Recorder(lines), Fake(calls, error), Logged } {
+            assert sql.Db.dialect() == .Postgres
+            let errors = use_all()
+            assert errors.len() == if error is .None { 0 } else { 8 }
+            for e in errors { assert Option.Some(e) == error }
+        }
+        assert calls.with_mutex { mut all => all.clone() } == ["run TxScope.In { 0: 7 } BatchKind.Exec UPDATE t SET a = ? 1 3", "batch TxScope.Auto 0", "script CREATE", "begin TxMode.Immediate", "commit 7", "rollback 9", "savepoint 7 2", "begin keys ForeignKeysMode.Off"]
+        let log = lines.with_mutex { mut all => all.clone() }
+        assert log.len() == written
+        if written > 0 { assert log[0] == "error database failure error=Error.Busy sql=UPDATE t SET a = ?" }
+    }
+}

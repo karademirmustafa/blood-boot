@@ -7,7 +7,7 @@ Each folder is its own Blood package that depends only on official ones. Use one
 | [`boot.web`](web/web.blood) | `serve` with a clean stop, `serve_threads` for several requests at once, `Cors`, which lets web pages on listed origins in and refuses requests with any other `Origin`, and `Health`, which answers `/healthz`. |
 | [`boot.auth`](auth/auth.blood) | `Tokens` names the caller of a bearer token. `Guard` refuses everyone else before the handler runs or the body is parsed. The server still receives the body first, up to 1 MB. |
 | [`boot.describe`](describe/describe.blood) | `json` prints the routes, inputs, types and declared errors of an API, so an agent can learn it without reading the source. |
-| [`boot.data`](data/data.blood) | `stored` and `found` turn database results into 404, 409, 500 or 503. `Logged` writes the failed SQL to the log, without values. `text` trims and limits input. |
+| [`boot.data`](data/data.blood) | `stored` and `found` turn database results into 404, 409, 500 or 503. `Logged` writes failed SQL to the log, without its parameters. `text` trims and limits input. |
 
 Layers wrap from left to right, so the health check stays open, browsers can ask for permission, and everything else needs a token:
 

@@ -27,7 +27,8 @@ pub fn found<T>(move result: Result<Option<T>, sql.Error>) -> T fails { std.NotF
 }
 
 /// Writes failed statements to `std.Log`, because the caller learns only the status.
-/// Conflicts are left out: they are answers, not faults. Values are not written, only the SQL with its placeholders.
+/// Conflicts are left out: they are answers, not faults. Put it directly around the database.
+/// Parameters are not written, but everything inside the SQL text is.
 pub layer Logged: sql.Db needs { sql.Db, std.Log } {
     fn dialect() -> sql.Dialect { sql.Db.dialect() }
 
