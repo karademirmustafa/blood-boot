@@ -1,35 +1,45 @@
 # One task, three ways
 
-[TASK.md](TASK.md) adds addresses to an existing customer API. We solved it with plain Blood, with [Moskito](https://github.com/DarthBenro008/moskito) and with a small prototype of Blood Boot. [acceptance.py](acceptance.py) checks each one over real sockets and knows nothing about the code.
+[TASK.md](TASK.md) adds addresses to an existing customer API. We solved it with plain Blood, with [Moskito](https://github.com/DarthBenro008/moskito) and with Blood Boot. [acceptance.py](acceptance.py) checks each one over real sockets and knows nothing about the code.
 
-**Result** · All three pass. The prototype needs the least application code and serves about 40% more reads per second than our plain version, because its `serve` starts the official server in the faster way. Moskito is slowest with its defaults and fastest when tuned.
+**Result** · All three pass. As a new project comes, Blood Boot serves 3.3 times the reads and 2.9 times the writes of Moskito. Once Moskito runs its handlers without worker threads, it is ahead: 23% on reads and 10% on writes with request logs on both sides. The lead comes from the SQLite package of its older compiler, not from its HTTP engine.
 
 ## Results
 
-[results.txt](results.txt) has the raw output and the machine. Load comes from `wrk` with 32 connections on the same machine. Timings are the median of three. Brackets show the range where it matters, and the raw output has the rest.
+[results.txt](results.txt) has the raw output and the machine. Load comes from `wrk` with 32 connections on the same machine. Values are medians of three rounds, with the range where it matters.
 
-| | Plain Blood | Prototype | Moskito | Moskito tuned |
+| | Reads per second | Writes per second | Read p99 | Peak memory |
 |---|---|---|---|---|
-| Acceptance | Passed | Passed | Passed | Passed |
-| Compiler | 0.0.30 | 0.0.30 | 0.0.25 | 0.0.25 |
-| Starting app, lines | 114 | 76 | 188 | 188 |
-| Lines added for the task | 69 | 53 | 88 | 88 |
-| Check after an edit | 0.09 s | 0.08 s | 0.12 s | 0.13 s |
-| Build after an edit | 1.2 s | 2.1 s | 5.1 s | 4.8 s |
-| Reads per second | 26,991 (26,347 to 27,064) | 38,500 (38,085 to 39,330) | 7,987 (7,249 to 8,183) | 48,334 (44,395 to 48,511) |
-| Read p99 | 1.8 ms | 1.4 ms | 7.1 ms | 1.1 ms |
-| Writes per second | 15,617 (15,087 to 15,739) | 20,493 (18,576 to 20,509) | 6,060 (5,678 to 6,209) | 21,865 (21,466 to 22,101) |
-| Write p99 | 12.4 ms (12.2 to 12.6) | 11.9 ms (11.9 to 13.3) | 16.3 ms (15.2 to 17.1) | 11.5 ms (11.0 to 11.7) |
-| Peak memory | 10.4 MB | 11.6 MB | 15.4 MB | 14.3 MB |
-| Binary | 5.3 MB | 5.4 MB | 6.5 MB | 6.5 MB |
+| **With request logs** | | | | |
+| Blood Boot, like a new project | 37,735 (36,181 to 37,764) | 21,453 (20,795 to 22,034) | 1.4 ms | 13.3 MB |
+| Moskito, like a new project | 11,293 (10,375 to 11,668) | 7,409 (6,908 to 7,873) | 6.0 ms | 16.1 MB |
+| Moskito, `workers: 0` | 46,549 (46,040 to 46,640) | 23,547 (22,779 to 23,587) | 0.9 ms | 16.0 MB |
+| **Without request logs** | | | | |
+| Blood Boot | 41,737 (39,012 to 41,941) | 22,187 (22,075 to 22,635) | 1.1 ms | 13.6 MB |
+| Blood Boot, `readers: 1` | 49,246 (48,643 to 49,591) | 20,785 (20,410 to 20,867) | 1.0 ms | 13.4 MB |
+| Moskito, `workers: 0` | 49,044 (48,513 to 49,050) | 24,338 (23,960 to 25,403) | 0.9 ms | 16.3 MB |
+| Plain Blood | 26,880 (26,782 to 27,914) | 16,523 (16,434 to 16,875) | 1.9 ms | 11.9 MB |
+
+- **Worker threads:** Moskito passes each request to one of 16 workers by default, so that a slow handler delays nobody else. `workers: 0` gives that up. Blood Boot's `serve` also handles one request at a time. `boot.web.serve_threads` is our answer to slow handlers and is not measured here.
+- **Why Moskito leads on reads:** each read makes two queries. One query without HTTP ([query.blood](query.blood)) costs 7.7 µs of CPU with the packages of Blood 0.0.30 and 6.0 µs with those of 0.0.25, which Moskito uses. Two times 1.7 µs is about the whole difference between the two servers. Moskito could not be built with 0.0.30.
+- **`readers: 1`:** gives reads a connection of their own. Reads are then level, and writes become 6% slower here and 12% in [earlier runs](../../docs/decisions/0001-independent-framework.md#what-a-database-read-costs). We keep the default. We also tried it in Moskito by hand: reads stayed the same and writes fell by almost half.
+
+| | Plain Blood | Blood Boot | Moskito |
+|---|---|---|---|
+| Compiler | 0.0.30 | 0.0.30 | 0.0.25 |
+| Starting app, lines | 114 | 76 | 188 |
+| Lines added for the task | 69 | 53 | 88 |
+| Check after an edit | 0.08 s | 0.08 s | 0.10 s |
+| Build after an edit | 2.4 s | 2.5 s | 5.4 s |
+| Binary | 5.3 MB | 5.4 MB | 6.5 MB |
 
 What limits these numbers:
 
-- "Tuned" turns off request logging and runs handlers on the I/O thread (`log_requests: false`, `workers: 0`). By default Moskito logs every request as JSON and passes it to one of 16 workers. Both Moskito columns also add request IDs and security headers, which the other two do not.
-- Moskito uses an older compiler and older official packages. The table compares whole stacks and does not show which part causes a difference.
-- Plain Blood uses `http.serve_on_signals`, the documented way to stop cleanly. The prototype uses `http.serve_on` with `io_uring`. That choice explains its lead, and a plain app can make it too. [Decision 1](../../docs/decisions/0001-independent-framework.md) has the details.
-- The load generator shares the CPU with the server, and medians on this machine differ by up to 30% between runs. Single runs differ more.
-- Line counts leave out tests and the framework, which was 142 lines for the prototype at the time and 3,349 for Moskito. One author wrote all three solutions in one sitting, so they are examples and not a study of developer time.
+- All Moskito rows also add request IDs and security headers. Blood Boot adds a request ID only with logs, and no security headers yet.
+- Blood Boot's log has two lines per request, Moskito's one. Both went to `/dev/null`.
+- Plain Blood uses `http.serve_on_signals`, the documented way to stop cleanly. Blood Boot uses `http.serve_on` with `io_uring`. That choice explains its lead, and a plain app can make it too. [Decision 1](../../docs/decisions/0001-independent-framework.md) has the details.
+- The load generator shares the CPU with the server, and results on this machine differ by up to 30% between days. Compare only rows of one run.
+- Line counts leave out tests and the framework, and are from 2027-01-01. One author wrote all three solutions in one sitting, so they are examples and not a study of developer time.
 
 ## Against the project goals
 
@@ -37,7 +47,7 @@ What limits these numbers:
 |---|---|
 | Fast, verified development | The compiler answers in about 0.1 s in every version. Moskito adds generators, `explain` and API checks. We rewrote the address code it generated, which had no per-owner access, nested routes or trimming and limits bytes instead of characters. |
 | Safe defaults | Our first plain and prototype versions answered a malformed body before they checked the token. The `Guard` in Moskito had this right from the start. The acceptance checks now cover it. |
-| Performance | The prototype reaches about 80% of the reads and 94% of the writes of tuned Moskito without an engine of its own. |
+| Performance | Without request logs, the prototype reaches 85% of the reads and 91% of the writes of tuned Moskito without an engine of its own. |
 | Easy deployment | Each version is one binary that links only to glibc and reads its settings from environment variables. The prototype and Moskito apply migrations with a separate command, which is safer with several instances. The prototype also has a [container](#container). |
 | Independent scaling | Each API runs without a web frontend. SQLite ties all three to one host. The prototype also runs as [two instances on PostgreSQL](#two-instances-on-postgresql). |
 | AI-native | Not measured. It needs repeated agent runs with token counts. |

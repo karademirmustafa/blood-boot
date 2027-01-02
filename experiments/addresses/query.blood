@@ -1,0 +1,21 @@
+/// A million reads by primary key without HTTP. run.py builds it with the packages of each app.
+namespace app
+
+@derive(sql.Row)
+struct Customer { id: i64, name: str }
+
+fn read(id: i64, owner: str) -> i64 needs { sql.Db } fails { sql.Error } {
+    match sql"SELECT id, name FROM customers WHERE id = $id AND owner = $owner".query_opt<Customer>()? { .Some(row) => row.id, .None => 0 }
+}
+
+pub fn main() fails { sql.Error } {
+    provide { std.sys.Host } {
+        provide { sql.sqlite.Open("query.db", .{}) } {
+            sql"CREATE TABLE customers(id INTEGER PRIMARY KEY, owner TEXT NOT NULL, name TEXT NOT NULL)".exec()?
+            sql"INSERT INTO customers(owner, name) VALUES('ada', 'Acme')".exec()?
+            let found: i64 = 0
+            for _ in 0..1000000 { found += read(1, "ada")? }
+            assert found == 1000000
+        }
+    }
+}
