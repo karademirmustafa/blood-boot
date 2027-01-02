@@ -138,8 +138,8 @@ def edit(done):
     while not done.is_set():
         try:
             query(f"UPDATE notes SET text = 'edited' WHERE id = {ROWS}")
-        except subprocess.CalledProcessError as error:
-            EDIT_ERRORS.append(error.stderr)
+        except subprocess.SubprocessError as error:
+            EDIT_ERRORS.append(f"{error} {error.stderr}")
 
 
 def fresh(old, rows):
@@ -190,6 +190,7 @@ def main(compiler):
         edited.set()
         editor.join()
         assert not EDIT_ERRORS, EDIT_ERRORS[:1]
+        assert query(f"SELECT text FROM notes WHERE id = {ROWS}") == "edited"
         third = Instance(require)
         time.sleep(0.5)
         works(second, "column required, version in between", 3)
