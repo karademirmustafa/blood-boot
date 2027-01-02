@@ -74,9 +74,10 @@ pub layer Logged: http.App needs { http.App, std.Log } fails { http.RouteConflic
     }
 }
 
-/// Logs each call to another service and passes the ID of the current request on as `traceparent`, which `Logged` continues there.
+/// Logs each call to another service until its headers arrive, and passes the trace on as `traceparent`, which `Logged` continues there.
 /// To the left of `http.Client.Retry`, it does so for each attempt. Writes no address, which can hold personal data.
-/// Batches of `execute_all` and streamed uploads pass through unchanged.
+/// Does not log a failure while the body is read. Keeps a `traceparent` that the request already has, so do not set one.
+/// Batches of `execute_all` pass through unchanged.
 pub layer Traced: http.Client needs { http.Client, std.Log } {
     fn open(req: http.ClientRequest) -> http.OpenedResponse fails { http.ClientError } {
         let span = std.Log.span_at(.Info, "", .None, "call")

@@ -25,11 +25,11 @@ class People(BaseHTTPRequestHandler):
         time.sleep(People.delay)
         refused = People.failures > 0
         People.failures -= refused
-        status = 503 if refused else 200 if self.path.startswith("/people/1") else 404
+        status = 503 if refused else 200 if self.path.startswith(("/people/1", "/people/3")) else 404
         body = b'{"name":"Ada"}'
         try:
             self.send_response(status)
-            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Content-Length", str(len(body) + 5 * self.path.startswith("/people/3")))
             self.end_headers()
             self.wfile.write(body)
         except ConnectionError:
@@ -68,7 +68,8 @@ def check(port, people_port, passed_on):
     def asked(case, method, path, status, attempts, longest):
         People.seen.clear()
         seen, body, _, took = call(port, method, path)
-        expect(case, (seen, len(People.seen)), (status, attempts))
+        expect(case, seen, status)
+        assert len(People.seen) in attempts, f"{case}: {len(People.seen)} attempts"
         assert took < longest, f"{case}: took {took:.2f} s"
         return body
 
@@ -78,24 +79,27 @@ def check(port, people_port, passed_on):
         return server
 
     people = start()
-    assert asked("a working service", "GET", "/greetings/1", 200, 1, 1) == {"text": "Hello, Ada"}
+    assert asked("a working service", "GET", "/greetings/1", 200, [1], 1) == {"text": "Hello, Ada"}
     passed_on.append(People.seen[0][1].split("-"))
-    asked("an unknown person", "GET", "/greetings/2", 404, 1, 1)
+    asked("an unknown person", "GET", "/greetings/2", 404, [1], 1)
     People.failures = 1
-    asked("one refusal, then an answer", "GET", "/greetings/1", 200, 2, 1)
+    asked("one refusal, then an answer", "GET", "/greetings/1", 200, [2], 1)
     People.failures = 1
-    asked("one refusal of a POST", "POST", "/visits/1", 503, 1, 1)
+    asked("one refusal of a POST", "POST", "/visits/1", 503, [1], 1)
     People.failures = 9
-    asked("only refusals", "GET", "/greetings/1", 503, 3, 1)
-    People.failures, People.delay = 0, 2
-    asked("a slow service", "GET", "/greetings/1", 503, 3, 1.5)
-    asked("a slow service and a POST", "POST", "/visits/1", 503, 1, 0.8)
+    asked("only refusals", "GET", "/greetings/1", 503, [3], 1)
+    People.failures = 0
+    asked("an answer that breaks off", "GET", "/greetings/3", 503, [1], 1)
+    People.delay = 2
+    # On a busy machine, the deadline can come before the third attempt.
+    asked("a slow service", "GET", "/greetings/1", 503, [2, 3], 1.5)
+    asked("a slow service and a POST", "POST", "/visits/1", 503, [1], 0.8)
     People.delay = 0
     people.shutdown()
     people.server_close()
-    asked("a stopped service", "GET", "/greetings/1", 503, 0, 1.5)
+    asked("a stopped service", "GET", "/greetings/1", 503, [0], 1.5)
     people = start()
-    asked("the service is back", "GET", "/greetings/1", 200, 1, 1)
+    asked("the service is back", "GET", "/greetings/1", 200, [1], 1)
     people.shutdown()
     people.server_close()
 

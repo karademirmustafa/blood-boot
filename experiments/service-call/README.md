@@ -18,6 +18,7 @@ The script plays the other service and counts the requests it gets.
 | Does not know the person | 404 after one attempt | |
 | Refuses once with 503 | 200 after two attempts | 503 after one attempt |
 | Refuses always | 503 after three attempts | |
+| Breaks off in the middle of its answer | 503 after one attempt | |
 | Takes two seconds | 503 after three attempts, in about 1 s | 503 after one attempt, in 0.3 s |
 | Is stopped | 503 in about 0.1 s | |
 | Is back | 200 | |
@@ -27,6 +28,8 @@ A POST is not repeated, because it could have worked although its answer was los
 ## One trace
 
 `boot.web.Logged` continues the `traceparent` of a caller, and `boot.web.Traced` sends one with each attempt. In the JSON log, both services write the same `trace_id`, and the `parent_id` of a line names the step that caused it. The script checks that chain.
+
+`Traced` logs a call until the headers of the answer arrive. If the body then breaks off, the log still says 200 for the call, and 503 for the request. `Retry` does not repeat such a call either.
 
 ## Limits
 
