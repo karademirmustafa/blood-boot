@@ -1,4 +1,4 @@
-"""Install the pinned Blood compiler, or prove that it builds the probe reproducibly."""
+"""Install the pinned Blood compiler, prove that it builds the probe reproducibly, or pin another version."""
 import hashlib
 import json
 import os
@@ -14,7 +14,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
-PIN = json.loads((ROOT / "tools/toolchain.json").read_text())
+PIN_FILE = ROOT / "tools/toolchain.json"
+PIN = json.loads(PIN_FILE.read_text())
+OWN_VERSION = "experiments/addresses/moskito/"
+UPSTREAM = "https://github.com/anomalyco/blood"
 PROBE = ROOT / "experiments/toolchain"
 HOSTS = {("Linux", "x86_64"): "linux-x86_64", ("Linux", "aarch64"): "linux-arm64",
          ("Darwin", "arm64"): "macos-arm64"}
@@ -102,6 +105,59 @@ def verify(compiler):
                       "binary_sha256": digests[0], "identical": True}))
 
 
+def read_release(version, tags, sums):
+    """Turn the output of `git ls-remote` and SHA256SUMS.txt into a pin."""
+    commits = {name: commit for commit, name in re.findall(r"^([0-9a-f]{40})\t(\S+)$", tags, re.M)}
+    tag = f"refs/tags/v{version}"
+    commit = commits.get(tag + "^{}") or commits.get(tag)
+    digests = {file: digest for digest, file in re.findall(r"^([0-9a-f]{64})  (\S+)$", sums, re.M)}
+    names = {name: f"blood-{version}-{name}.tar.gz" for name in HOSTS.values()}
+    missing = [file for file in names.values() if file not in digests]
+    if not commit or missing:
+        raise SystemExit(f"Release {version} is incomplete: " + (", ".join(missing) or "no tag"))
+    return {"version": version, "tag_commit": commit, "source": f"{UPSTREAM}/releases/download/v{version}/",
+            "sha256": {name: digests[file] for name, file in names.items()}}
+
+
+def pinned_files(version):
+    found = run(["git", "ls-files", "*.blood"], cwd=ROOT).splitlines()
+    return [ROOT / name for name in found
+            if not name.startswith(OWN_VERSION) and f'toolchain: "{version}"' in (ROOT / name).read_text()]
+
+
+def pin(version, dest):
+    """Install `version` into `dest`, then move every project from the pinned version to it."""
+    if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+        raise SystemExit("Use a version such as 0.0.30")
+    if Path(dest).exists():
+        raise SystemExit("Destination already exists. Choose a new directory.")
+    if run(["git", "status", "--porcelain"], cwd=ROOT):
+        raise SystemExit("Commit or stash your changes first, so that you can undo this.")
+    tags = run(["git", "ls-remote", UPSTREAM, f"refs/tags/v{version}*"])
+    try:
+        with urllib.request.urlopen(f"{UPSTREAM}/releases/download/v{version}/SHA256SUMS.txt", timeout=60) as source:
+            sums = source.read().decode()
+    except OSError as error:
+        raise SystemExit(f"Download failed: {error}")
+    old, files = PIN["version"], pinned_files(PIN["version"])
+    PIN.update(read_release(version, tags, sums))
+    install(dest)
+    PIN_FILE.write_text(json.dumps(PIN, indent=2) + "\n")
+    for file in files:
+        file.write_text(file.read_text().replace(f'toolchain: "{old}"', f'toolchain: "{version}"'))
+    compiler = Path(dest, "blood").resolve()
+    for project in (file.parent for file in files):
+        if not (project / "package.lock").exists():
+            continue
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp, "project")
+            shutil.copytree(ROOT / "packages", work / "packages")
+            shutil.copytree(project, work, dirs_exist_ok=True, ignore=shutil.ignore_patterns(".*"))
+            run([str(compiler), "pkg", "update"], cwd=work, env=dict(os.environ, BLOOD_TOOLCHAIN_AUTO="0"))
+            shutil.copy(work / "package.lock", project / "package.lock")
+        print(f"updated {(project / 'package.lock').relative_to(ROOT)}")
+
+
 def rejects(message, action, *args):
     try:
         action(*args)
@@ -127,6 +183,15 @@ def self_test():
                 patch(f"{__name__}.host", return_value="linux-x86_64"):
             rejects("Download failed", install, target)
         assert not target.exists()
+    files = [f"blood-1.2.3-{name}.tar.gz" for name in HOSTS.values()]
+    sums = "".join(f"{str(i) * 64}  {file}\n" for i, file in enumerate(files))
+    tag, commit, other = (f"{letter * 40}\trefs/tags/v{name}\n" for letter, name in (("a", "1.2.3"), ("b", "1.2.3^{}"), ("c", "1.2.30")))
+    release = read_release("1.2.3", "warning: redirected\n" + tag + commit + other, sums)
+    assert release["tag_commit"] == "b" * 40 and release["sha256"]["macos-arm64"] == "2" * 64
+    rejects("no tag", read_release, "1.2.3", other, sums)
+    rejects(files[0], read_release, "1.2.3", tag, sums.replace("0" * 64, "0"))
+    assert ROOT / "workspace.blood" in pinned_files(PIN["version"])
+    assert pinned_files("0.0.25") == []  # Moskito's example
     rejects("failed with status 3", run, [sys.executable, "-c", "raise SystemExit(3)"])
     print("Toolchain pin checks passed")
 
@@ -137,7 +202,9 @@ if __name__ == "__main__":
         install(args[1])
     elif 1 <= len(args) <= 2 and args[0] == "verify":
         verify(args[1] if len(args) == 2 else "blood")
+    elif len(args) == 3 and args[0] == "pin":
+        pin(*args[1:])
     elif args == ["--self-test"]:
         self_test()
     else:
-        raise SystemExit("Use install DIR, verify [BLOOD] or --self-test")
+        raise SystemExit("Use install DIR, verify [BLOOD], pin VERSION DIR or --self-test")
