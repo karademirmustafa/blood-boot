@@ -6,7 +6,7 @@ Each folder is its own Blood package that depends only on official ones. Use one
 |---|---|
 | [`boot.web`](web/web.blood) | `serve` with a clean stop, `serve_threads` for several requests at once, `Cors`, which lets web pages on listed origins in and refuses requests with any other `Origin`, `Logged`, which logs each request, `Traced`, which does the same for calls to other services and passes the ID on, and `Health`, which answers `/healthz`. |
 | [`boot.auth`](auth/auth.blood) | `Tokens` names the caller of a bearer token. `Guard` refuses everyone else before the handler runs or the body is parsed. The server still receives the body first, up to 1 MB. `Provider` accepts the tokens of an identity provider instead ([example](../experiments/identity-provider/README.md)). `Limited` answers 429 when one user sends too many requests. |
-| [`boot.describe`](describe/describe.blood) | `json` prints the routes, inputs, types and declared errors of an API, so an agent can learn it without reading the source. |
+| [`boot.describe`](describe/describe.blood) | `json` prints the routes, inputs, types and declared errors of an API, so an agent can learn it without reading the source. `openapi` writes the same as an [OpenAPI](https://spec.openapis.org/oas/v3.1.0.html) 3.1 document with the fields of every type ([example](../experiments/openapi/README.md)). |
 | [`boot.metrics`](metrics/metrics.blood) | `Measured` counts and times requests by method, route and status. `Page` shows the numbers at `/metrics` in the format of [Prometheus](https://prometheus.io/docs/instrumenting/exposition_formats/). |
 | [`boot.data`](data/data.blood) | `stored` and `found` turn database results into 404, 409, 500 or 503, and log a row that does not fit its type. `Logged` writes failed SQL to the log, without its parameters. `text` trims and limits input. `Problems` collects every wrong field and answers 422 with the list, as in [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457.html#section-3). |
 
@@ -20,7 +20,7 @@ provide { boot.auth.Tokens(tokens), Api.Live, Api.Http.App, boot.auth.Guard, boo
 
 `serve` handles one request at a time. With a database that waits on the network, use `serve_threads`, as the [PostgreSQL example](../experiments/postgres/app/main.blood) does.
 
-`boot.describe` lists the errors that an operation declares. Invalid input, `http.Answered` (used by `Problems`) and layers such as a login can add others. Names have no namespace. A query struct appears as one optional input with the parameter's name, but a request sends the struct's fields.
+`boot.describe.json` lists the errors that an operation declares. Invalid input, `http.Answered` (used by `Problems`) and layers such as a login can add others. Names have no namespace. A query struct appears as one optional input with the parameter's name, but a request sends the struct's fields.
 
 The compiler knows where the code is, so the JSON does not repeat it. `blood map app --outline --json` lists the file of every definition in the package `app`, and `blood show app.Api --json` prints the source of one. Neither gives line numbers. Types from other packages, such as `boot.data.Database`, are listed under their own package.
 

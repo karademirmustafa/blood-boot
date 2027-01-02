@@ -26,6 +26,7 @@ Add address management to an existing customer API. Check validation, permission
 - [Change a table while both versions serve](experiments/schema-change/README.md) adds a required column without a failed request.
 - [Tokens of an identity provider](experiments/identity-provider/README.md) lets users sign in with a service such as Auth0 or Keycloak.
 - [One service calls another](experiments/service-call/README.md) shows time limits, retries and one trace across both.
+- [A client in another language](experiments/openapi/README.md) generates one from the service's OpenAPI document.
 - [How long a change takes](experiments/build-latency/README.md) times checks, tests and builds after an edit.
 - [Which code a change breaks](experiments/change-impact/README.md) compares the compiler's list of users with what really breaks.
 - [Raw Blood HTTP reference](experiments/http/README.md) is the working baseline.

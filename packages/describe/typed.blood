@@ -1,0 +1,125 @@
+namespace boot.describe
+
+/// What `http.ApiContract` names only as text: the JSON Schema of each type and the status of each failure.
+pub struct Types { priv service: str, priv operations: Vec<Operation>, priv mounted: Vec<Mounted> }
+
+struct Operation { name: str, types: Vec<Type>, failures: Vec<(u16, str)> }
+
+/// The type of `input`, or of the answer when `input` is empty.
+struct Type { input: str, name: str, schema: std.json.Value }
+
+struct Mounted { path: str, types: Types }
+
+/// Adds the types of the service behind `@http.mount`. `path` starts with the `prefix` of this service, if it has one.
+pub fn Types.mounted(move t: Types, path: str, move types: Types) -> Types {
+    t.mounted.push(Mounted { path: path.clone(), types })
+    t
+}
+
+/// `@derive(http.Api, boot.describe.Typed) service Api` adds `Api.types()` for `openapi`.
+/// Each type in a path, query, header, body or answer needs `std.JsonSchema`.
+/// A failure that carries data is left out, because its status is known only when it happens.
+@deriver(
+    derive_typed,
+    outputs: ["fn {T}.types"],
+    uses: [Types, boot.describe.no_types, boot.describe.add_operation, boot.describe.add_type, boot.describe.add_failure],
+)
+pub trait Typed {}
+
+/// This and the three below are only for the code that `Typed` writes.
+pub fn no_types(service: str) -> Types { Types { service: service.clone(), operations: [], mounted: [] } }
+
+pub fn add_operation(mut t: Types, name: str) { t.operations.push(Operation { name: name.clone(), types: [], failures: [] }) }
+
+/// This and `add_failure` belong to the operation added last.
+pub fn add_type<T: std.JsonSchema>(mut t: Types, input: str, name: str) {
+    let last = t.operations.len() - 1
+    t.operations[last].types.push(Type { input: input.clone(), name: name.clone(), schema: std.JsonSchema.json_schema<T>() })
+}
+
+pub fn add_failure<E: http.Status>(mut t: Types, name: str, error: E) {
+    let last = t.operations.len() - 1
+    t.operations[last].failures.push((http.status_of(error), name.clone()))
+}
+
+pub fn derive_typed(s: std.meta.Schema) -> std.meta.DerivePlan {
+    try { plan(s)? } catch { std.meta.Refused { field, reason } => .Refuse { field, reason } }
+}
+
+fn plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let service = std.meta.def_info(s, s.target)
+    let .Service { ops, .. } = service.shape else {
+        fail std.meta.Refused { field: "", reason: "`boot.describe.Typed` applies to a service" }
+    }
+    let namespace_length = service.path.len() - service.name.len()
+    let home = service.path[0..namespace_length].clone()
+    let add_operation = std.meta.declared_use(s, "boot.describe.add_operation")?
+    let add_type = std.meta.declared_use(s, "boot.describe.add_type")?
+    let add_failure = std.meta.declared_use(s, "boot.describe.add_failure")?
+    let b = std.meta.builder(s)
+    let types = std.meta.named_ty(mut b, std.meta.declared_use(s, "boot.describe.Types")?)
+    let empty = call(mut b, std.meta.declared_use(s, "boot.describe.no_types")?, [], [std.meta.read_arg(std.meta.str_lit(mut b, service.name))])
+    let steps: Vec<std.meta.Step> = [.Let { name: "types", ty: types, value: empty }]
+    for op in ops {
+        if op.attrs.any({ a => std.meta.def_info(s, a.by).path == "http.mount" }) { continue }
+        steps.push(.Do { expr: call(mut b, add_operation, [], texts(mut b, [op.sig.name.clone()])) })
+        let used = [(p.name.clone(), p.ty) for p in op.sig.params]
+        used.push(("", op.sig.return_type))
+        for (input, whole) in used {
+            let ty = innermost(s, whole)
+            let .Some(name) = type_name(s, ty, home) else { continue }
+            let arguments = texts(mut b, [input.clone(), name])
+            steps.push(.Do { expr: call(mut b, add_type, [ty], arguments) })
+        }
+        for error in op.sig.fails {
+            let info = std.meta.def_info(s, error)
+            let values: Vec<std.meta.Expr> = match info.shape {
+                .Struct { fields, .. } if fields.len() == 0 => [std.meta.quote_record(mut b, error, [])],
+                .Enum { variants, .. } => [std.meta.enum_unit(mut b, error, v.name) for v in variants if v.fields.len() == 0],
+                _ => [],
+            }
+            for value in values {
+                let arguments = texts(mut b, [info.name.clone()])
+                arguments.push(std.meta.read_arg(value))
+                steps.push(.Do { expr: call(mut b, add_failure, [std.meta.named_ty(mut b, error)], arguments) })
+            }
+        }
+    }
+    let body = std.meta.seq(mut b, steps, std.meta.local(mut b, "types"))
+    std.meta.items(b, [.Fn { name: "${service.name}.types", params: [], return_type: types, needs: [], overflow: .Default, body }])
+}
+
+/// `Note` for `Option<Vec<Note>>`.
+fn innermost(s: std.meta.Schema, ty: std.meta.Ty) -> std.meta.Ty {
+    for wrapper in ["std.Option", "std.Vec", "http.With"] {
+        if std.meta.instance_item(s, ty, wrapper) is .Some(item) { return innermost(s, item) }
+    }
+    ty
+}
+
+/// `Note.Input` beside the service and `other.Note` elsewhere. The contract would call the first one only `Input`.
+/// Empty for a type without a name of its own, and nothing for one that holds a whole request or answer.
+fn type_name(s: std.meta.Schema, ty: std.meta.Ty, home: str) -> Option<str> {
+    match std.meta.ty_node(s, ty) {
+        .Named { def, args } => {
+            let info = std.meta.def_info(s, def)
+            if info.path.starts_with("http.") { .None }
+            else if args.len() + info.type_args.len() > 0 { .Some("") }
+            else if info.path.starts_with(home) { .Some(info.path[home.len()..].clone()) }
+            else { .Some(info.path) }
+        },
+        .Unit | .Slice { .. } => .None,
+        _ => .Some(""),
+    }
+}
+
+/// The arguments of a call that changes `types`.
+fn texts(mut b: std.meta.Builder, values: Vec<str>) -> Vec<std.meta.CallArg> {
+    let arguments = [std.meta.inout_arg(std.meta.local(mut b, "types"))]
+    for value in values { arguments.push(std.meta.read_arg(std.meta.str_lit(mut b, value))) }
+    arguments
+}
+
+fn call(mut b: std.meta.Builder, callee: std.meta.Def, type_args: Vec<std.meta.Ty>, args: Vec<std.meta.CallArg>) -> std.meta.Expr {
+    std.meta.push_expr(mut b, .Call { callee, type_args: type_args.clone(), has_member: false, member: "", args: args.clone() })
+}
