@@ -6,12 +6,14 @@ struct Storage {
     @config.Config(env: "DATABASE_URL") url: std.Redacted<str>,
     /// Certificates to trust instead of those of the system, as PEM.
     @config.Config(env: "DATABASE_CA_FILE") ca_file: Option<str>,
+    @config.Config(env: "THREADS") threads: u64 = 10,
 }
 
 @derive(Copy)
 struct SslModeIsNotSet {}
 
-fn open_database(storage: Storage) -> sql.pg.Pool needs { std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, crypto.Crypto, tls.Tls } fails { SslModeIsNotSet, std.sys.IoError, tls.Error, pg.Error, sql.Error } {
+/// Only a server ends slow queries, because a migration may take longer.
+fn open_database(storage: Storage, serving: bool) -> sql.pg.Pool needs { std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, crypto.Crypto, tls.Tls } fails { SslModeIsNotSet, std.sys.IoError, tls.Error, pg.Error, sql.Error } {
     let database = pg.Config.from_url(storage.url.expose())?
     // Without `sslmode`, the driver would accept an unencrypted connection when the server offers no other.
     if database.sslmode == .Prefer { fail SslModeIsNotSet {} }
@@ -19,10 +21,15 @@ fn open_database(storage: Storage) -> sql.pg.Pool needs { std.sys.Fs, std.sys.Ne
         .Some(path) => tls.TrustStore.from_pem(std.sys.Fs.read(path)?.view_of())?
         .None => if database.sslmode == .Disable { tls.TrustStore.new() } else { tls.TrustStore.system()? }
     }
+    let pooler = behind_pooler(database, roots.clone())?
+    // A pooler refuses such options. There, set the limit with `ALTER ROLE`.
+    if serving && !pooler && !database.options.contains("statement_timeout") { database.options = "${database.options} -c statement_timeout=10s" }
     let pool = sql.pg.PoolConfig.from_pg(database)
+    // One for `/readyz`, or slow queries in every thread would look like an outage.
+    pool.max_size = storage.threads + 1
     // A pooler can hand one server connection to several clients. A statement that one of them prepared
     // could then run in place of another's, without an error.
-    if behind_pooler(database, roots.clone())? { pool.stmt_cache = .Off }
+    if pooler { pool.stmt_cache = .Off }
     sql.pg.Pool.open_with_roots(pool, roots)?
 }
 

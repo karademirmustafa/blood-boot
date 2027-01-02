@@ -33,17 +33,8 @@ A POST is not repeated, because it could have worked although its answer was los
 
 ## Limits
 
-A thread waits for the other service and serves nobody else meanwhile, not even `/healthz`. We let 8 clients ask for greetings without a pause while the other service took two seconds, and called `/healthz` for 7 seconds. One run each:
+A thread waits for the other service and handles no other request meanwhile. With 2 threads, we let 8 clients ask for greetings without a pause while the other service took two seconds. `/healthz` still answered 659 calls in 7 seconds, each within 6 ms. Requests that need a thread wait for one, so set `THREADS` to the number of calls that may wait at once.
 
-| Threads | `/healthz`, median | Slowest |
-|---|---|---|
-| 2 | 4.7 s | 4.7 s |
-| 4 | 2.0 s | 3.7 s |
-| 16 | 1.9 s | 1.9 s |
-| 48 | under 0.01 s | 0.9 s |
-
-Linux assigns each connection to a thread, also to a busy one. So more threads than waiting callers help, but do not rule out a wait.
-
-- Keep time limits short, and set a health check's own limit higher than the longest wait you accept. Otherwise a platform restarts services that only wait for another one.
+- Keep time limits short, because each waiting call keeps a thread.
 - Nothing stops calling a service that keeps failing. Each request tries again until its time is up.
 - `allow_http` and `allow_private_ips` are on, because services in one private network often talk without TLS. Leave both off for addresses on the internet, and never build the address from user input.

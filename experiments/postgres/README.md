@@ -7,7 +7,7 @@ Several copies of one app serve the same data, and a failed transfer leaves no t
 - A transfer through one instance is visible at the other.
 - An overdraft (409) and a missing account (404) both fail after the first update. The balances stay as they were.
 - 400 transfers in both directions, sent by 16 clients, all succeed and add up.
-- While one transfer waits for a locked row, the same instance answers other requests.
+- While one transfer waits for a locked row, the same instance answers all other requests. While 20 wait, more than it has threads, it still answers every health check.
 - One instance keeps working after the other is killed.
 - An instance that receives SIGTERM finishes a transfer that waits for the database, then exits with code 0.
 - Replacing an instance under load loses no request, if the old one has nothing left to read when it stops.
@@ -24,16 +24,17 @@ In Kubernetes, a [`preStop` sleep](https://kubernetes.io/docs/concepts/container
 
 ## Threads
 
-Each instance serves on 4 threads by default. Set `THREADS` to change that. Each thread handles one request at a time and takes a connection from a shared pool.
+Each instance handles 10 requests at once by default, as many as the pool has connections. Set `THREADS` to change that. One more thread holds all connections and passes the requests on, so a slow one delays others only when each thread has one. Up to 1,024 requests run or wait, and more answer 503, which the log does not show.
 
 | Threads | Reads per second | p99 |
 |---|---|---|
-| 1 | 13,730 (13,186 to 15,060) | 4.3 ms |
-| 2 | 29,300 (28,317 to 30,745) | 2.2 ms |
-| 4 | 56,993 (54,713 to 58,044) | 1.6 ms |
-| 8 | 50,660 (48,861 to 55,584) | 2.0 ms |
+| 1 | 15,783 (15,553 to 15,827) | 2.3 ms |
+| 2 | 34,689 (33,079 to 34,761) | 1.6 ms |
+| 4 | 76,585 (68,181 to 77,113) | 0.9 ms |
+| 10 | 49,711 (47,827 to 53,085) | 1.3 ms |
+| 16 | 42,803 (41,705 to 43,848) | 1.7 ms |
 
-Median and range of three runs on a 4 vCPU Linux machine, which also ran PostgreSQL and the load. Each run was `wrk -t1 -c32 -d3s --latency http://127.0.0.1:8080/accounts/1`. Start with one thread per core and measure your own queries.
+Median and range of three runs on a 4 vCPU Linux machine, which also ran PostgreSQL and the load. Each run was `wrk -t1 -c32 -d3s --latency http://127.0.0.1:8080/accounts/1`. One thread per core is fastest when every query is as short as this one, but then a few slow queries hold up all others that need the database. Measure your own.
 
 ## For agents
 
@@ -60,7 +61,7 @@ python3 experiments/postgres/verify.py .blood-toolchain/blood
 
 - Passwords and TLS go through AWS-LC, which the compiler downloads and checks against a fixed hash. Blood describes its bindings to it as unaudited.
 - `sslmode=disable` is for a local database only. Use `sslmode=verify-full` elsewhere. [tools/trials](../../tools/trials/postgres.blood) tests TLS with the template of the [skill](../../skills/blood-boot/SKILL.md), not with this app.
-- Linux ties each connection to one thread. Other systems are untested. While a query waits, connections on that thread wait too, including one for `/healthz`, and a stop waits for the query. Add `&options=-c%20statement_timeout%3D5000` to the database address to end queries after 5 seconds with a 503.
+- A query may wait forever here. Add `&options=-c%20statement_timeout%3D5000` to the database address to end queries after 5 seconds with a 503. The template of the skill has a limit of 10 seconds. After SIGTERM, requests have 15 seconds to answer. The process then still waits for queries that run.
 - The driver keeps up to 10 connections per instance, so more than 10 threads wait for each other.
 - A connection lost during commit returns 503 although the transfer may be saved, so a retry can repeat it.
 - The app has no login. Keep it on a private address.

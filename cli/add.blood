@@ -21,26 +21,26 @@ struct @Type@.Input {@input_type@}
 @row_type@
 @derive(http.Api)
 service @Service@ {
-    @http.get(path: "/")
+    @http.get(path: "/", body_plan: .Worker)
     @http.headers(auth: "Authorization")
     @http.query_params(@filter@after)
     fn list(auth: Option<str>, @filter_param@after: Option<i64>) -> Vec<@Type@> fails { boot.auth.Denied, @list_fails@boot.data.Database }
 
-    @http.post(path: "/", status: 201)
+    @http.post(path: "/", status: 201, body_plan: .Worker)
     @http.headers(auth: "Authorization")
     @http.body(input)
     fn create(auth: Option<str>, input: @Type@.Input) -> @Type@ fails { boot.auth.Denied, @forbidden@@missing@http.Answered, boot.data.Database }
 
-    @http.get(path: "/{id}")
+    @http.get(path: "/{id}", body_plan: .Worker)
     @http.headers(auth: "Authorization")
     fn get(auth: Option<str>, id: i64) -> @Type@ fails { boot.auth.Denied, std.NotFound, boot.data.Database }
 
-    @http.put(path: "/{id}")
+    @http.put(path: "/{id}", body_plan: .Worker)
     @http.headers(auth: "Authorization")
     @http.body(input)
     fn update(auth: Option<str>, id: i64, input: @Type@.Input) -> @Type@ fails { boot.auth.Denied, @forbidden@std.NotFound, http.Answered, boot.data.Database }
 
-    @http.delete(path: "/{id}", status: 204)
+    @http.delete(path: "/{id}", status: 204, body_plan: .Worker)
     @http.headers(auth: "Authorization")
     fn delete(auth: Option<str>, id: i64) fails { boot.auth.Denied, @forbidden@std.NotFound, boot.data.Database }
 }

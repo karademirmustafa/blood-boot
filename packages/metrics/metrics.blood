@@ -39,7 +39,7 @@ pub layer Page(meter: Meter): http.App needs { http.App } fails { http.RouteConf
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         http.App.routes(mut b)?
         // Otherwise a route such as `/{name}` would match, and the page would be open to everyone if that one is.
-        b.add(.Get, "/metrics", http.NO_ROUTE - 1)?
+        b.add_with_plan(.Get, "/metrics", http.NO_ROUTE - 1, .Worker {})?
     }
 
     fn handle(mut req: http.Request) -> http.Response {

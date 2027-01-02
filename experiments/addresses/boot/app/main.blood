@@ -18,12 +18,12 @@ struct Customer.Input { name: str }
 
 @derive(http.Api)
 service Api {
-    @http.post(path: "/customers", status: 201)
+    @http.post(path: "/customers", status: 201, body_plan: .Worker)
     @http.headers(auth: "Authorization")
     @http.body(input)
     fn create_customer(auth: Option<str>, input: Customer.Input) -> Customer fails { boot.auth.Denied, boot.data.Database }
 
-    @http.get(path: "/customers/{id}")
+    @http.get(path: "/customers/{id}", body_plan: .Worker)
     @http.headers(auth: "Authorization")
     fn get_customer(auth: Option<str>, id: i64) -> Customer fails { boot.auth.Denied, std.NotFound, boot.data.Database }
 }

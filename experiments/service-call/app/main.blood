@@ -17,10 +17,10 @@ struct Greeting { text: str }
 
 @derive(http.Api)
 service Api {
-    @http.get(path: "/greetings/{id}")
+    @http.get(path: "/greetings/{id}", body_plan: .Worker)
     fn greet(id: u64) -> Greeting fails { std.NotFound, http.Answered }
 
-    @http.post(path: "/visits/{id}", status: 201)
+    @http.post(path: "/visits/{id}", status: 201, body_plan: .Worker)
     fn visit(id: u64) -> Greeting fails { std.NotFound, http.Answered }
 }
 
@@ -34,7 +34,7 @@ layer Api.Live(people: str): Api needs { http.Client } {
     }
 }
 
-/// The thread serves nobody else while it waits, so one attempt ends after 300 ms, and `worker` allows a second for all of them.
+/// The thread handles nothing else while it waits, so one attempt ends after 300 ms, and `worker` allows a second for all of them.
 fn asked(move request: http.ClientRequest) -> Person needs { http.Client } fails { std.NotFound, http.Answered } {
     let limited = request.with_timeout(http.ClientTimeout { total_ms: 300 }).with_max_response_bytes(64 * 1024)
     try {

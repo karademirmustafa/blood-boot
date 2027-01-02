@@ -30,9 +30,9 @@ Without the `preStop` wait, the same release lost 371 of 6,194 requests on new c
 
 ## Why it is set up this way
 
-- **Wait before the stop.** Kubernetes tells the pod to stop and the nodes to send it nothing more, both at once. `preStop` lets the pod serve for 10 more seconds, until the nodes know. Then the server stops. It finishes handlers that already run, and the grace period has to cover them: 30 seconds here. It gives slow uploads and downloads only 5 more seconds, so `sleep` must be longer than the slowest of those. Raise `terminationGracePeriodSeconds` by as much.
+- **Wait before the stop.** Kubernetes tells the pod to stop and the nodes to send it nothing more, both at once. `preStop` lets the pod serve for 10 more seconds, until the nodes know. Then the server stops. Requests that it has begun get 15 more seconds, also slow uploads and downloads, and the grace period covers both: 40 seconds here. If you raise `sleep`, raise `terminationGracePeriodSeconds` by as much.
 - **Migration as a Job.** It runs once per release, before any new pod. If it fails, the old version keeps running.
-- **Two different probes.** Readiness takes a pod out of service after about 6 seconds without an answer. Liveness restarts it only after about a minute, because threads that wait for the database do not answer either.
+- **Two different probes.** Readiness takes a pod out of service after about 6 seconds without an answer. Liveness restarts it only after about a minute, because a machine without free processor time also answers late.
 
 ## Run it
 

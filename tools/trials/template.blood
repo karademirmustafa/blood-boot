@@ -54,6 +54,7 @@ fn try_template(folder: str, postgres: bool) needs { std.sys.Clock, std.sys.Env,
     try_server(project)?
     try_limits(project)?
     if postgres {
+        try_slow(project)?
         try_certificates(folder, project)?
         try_pooler(folder, project)?
         try_ready(project)?
@@ -97,7 +98,7 @@ fn Trial.resources(t: Trial, project: str) needs { std.sys.Env, std.sys.Fs, std.
     let login = "        let _ = boot.auth.user(auth)?\n"
     expect("the list of categories asks for a login", text.contains(login))?
     std.sys.write_text(file, std.text.join(text.splitn(login, 2), ""))?
-    change(file, "@http.get(path: \"/\")\n", "@http.get(path: \"/\", public: true)\n")?
+    change(file, "@http.get(path: \"/\", body_plan: .Worker)\n", "@http.get(path: \"/\", public: true, body_plan: .Worker)\n")?
     change("$project/app/categories_tests.blood", "assert http.call(.Get, \"/categories\").status == 401", "assert http.call(.Get, \"/categories\").status == 200")?
 }
 
