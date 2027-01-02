@@ -52,7 +52,26 @@ python3 tools/test_cloud.py
 python3 tools/test_docs.py
 ```
 
-To compare performance, measure against a separate checkout of the baseline:
+These take a few seconds and need no compiler. If you changed a module in `packages/`, install the pinned Blood compiler once and run the tests of the modules. It needs Clang 16 or newer (18 or newer on Linux arm64, Apple Clang 17 or newer on a Mac).
+
+```sh
+python3 tools/toolchain.py install .blood-toolchain
+.blood-toolchain/blood check
+.blood-toolchain/blood lint
+.blood-toolchain/blood test
+```
+
+Then run the test that uses what you changed the way a user does:
+
+| You changed | Run |
+|---|---|
+| `packages/` or `skills/` | `python3 tools/test_skill.py .blood-toolchain/blood` |
+| The guide, the template or the generator | `python3 tools/test_guide.py .blood-toolchain/blood` (needs port 8080) |
+| An experiment | The command in its README |
+
+CI runs all of them, and the PostgreSQL tests too, so you do not need a database for a small change.
+
+To compare the startup time of the Python tools, measure against a separate checkout of the baseline:
 
 ```sh
 git worktree add --detach ../blood-boot-base upstream/main
@@ -60,7 +79,7 @@ python3 tools/measure.py --base ../blood-boot-base --suite smoke
 git worktree remove ../blood-boot-base
 ```
 
-The starter measures Python CLI startup only. Add product-specific tests and results for any Blood change, and record the exact compiler version and platform class. See the [benchmark guide](benchmarks/README.md).
+For Blood code, add your own measurement and record the exact compiler version and platform class. See the [benchmark guide](benchmarks/README.md).
 
 ## Write the commit
 
