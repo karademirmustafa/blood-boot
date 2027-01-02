@@ -49,9 +49,13 @@ class Guard:
         await self.app(scope, receive, send)
 
 
+async def keep(connection):
+    """Otherwise each request also resets its connection, which the drivers of the other languages do not do."""
+
+
 @asynccontextmanager
 async def lifespan(app):
-    async with asyncpg.create_pool(os.environ["DATABASE_URL"], min_size=1, max_size=CONNECTIONS) as app.state.db:
+    async with asyncpg.create_pool(os.environ["DATABASE_URL"], min_size=1, max_size=CONNECTIONS, reset=keep) as app.state.db:
         yield
 
 

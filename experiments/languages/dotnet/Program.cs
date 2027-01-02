@@ -29,6 +29,8 @@ await using var db = NpgsqlDataSource.Create(new NpgsqlConnectionStringBuilder
     Host = url.Host, Port = url.Port, Database = url.AbsolutePath[1..],
     Username = Uri.UnescapeDataString(login[0]), Password = Uri.UnescapeDataString(login[1]),
     SslMode = SslMode.Disable, MaxPoolSize = 10, MaxAutoPrepare = 10, AutoPrepareMinUsages = 2,
+    // Otherwise each request also resets its connection, which the drivers of the other languages do not do.
+    NoResetOnClose = true,
 });
 
 var tokens = Environment.GetEnvironmentVariable("API_TOKENS")!.Split(',').Select(entry => entry.Split('=', 2))

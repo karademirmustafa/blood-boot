@@ -1,7 +1,7 @@
 """Check that the same API in several languages behaves like template-postgres, and measure all of them.
 
 Needs Blood, Go, Rust, .NET 10, Node.js 26, Python 3.14, psql and an empty PostgreSQL database in DATABASE_URL.
---measure takes about 15 minutes, --builds about 5. Both need Linux, and the first also wrk."""
+--measure takes about 20 minutes, --builds about 6. Both need Linux, and the first also wrk."""
 import argparse
 import os
 import shutil
@@ -17,7 +17,7 @@ sys.path.insert(0, str(HERE.parent / "spring-boot"))
 import compare as shared  # noqa: E402
 
 ROUNDS = 3
-# .NET needed 8 seconds to reach its full speed, the longest of them.
+# Seconds. .NET needed 6 to reach its full speed.
 WARM = 8
 
 
@@ -61,12 +61,14 @@ def prepare(blood, work):
         "plain Blood": (compile_blood, plain, "app/main.blood", []),
         "Go": (["go", "build", "-o", "notes", "."], work / "go", "main.go", [work / "go-cache"]),
         "Rust": (["cargo", "build", "--release", "--locked", "-q"], rust, "src/main.rs", [rust / "target"]),
+        "Rust, default release profile": (["env", "CARGO_PROFILE_RELEASE_LTO=false", "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16", "cargo", "build", "--release", "--locked", "-q"],
+                                          rust, "src/main.rs", [rust / "target"]),
         ".NET": ([*publish, "-o", "out"], net, "Program.cs", [net / "bin", net / "obj", net / "out"]),
         ".NET native": (native, net, "Program.cs", [net / "bin", net / "obj", net / "native"]),
     }
     python = work / "python/.venv/bin/python"
     # The two .NET builds share a folder, so they run one after the other.
-    steps = [[(command, project)] for name, (command, project, *_) in builds.items() if not name.startswith(".NET")]
+    steps = [[(command, project)] for name, (command, project, *_) in builds.items() if not name.startswith((".NET", "Rust, "))]
     steps += [[(builds[name][0], net) for name in (".NET", ".NET native")],
               [(["npm", "ci", "--no-audit", "--no-fund", "--silent"], work / "node")],
               [(["python3.14", "-m", "venv", ".venv"], work / "python"),
@@ -94,8 +96,8 @@ def time_builds(builds, work):
         environment = shared.downloads_only(project, work) if "Blood" in name else {}
         for folder in delete:
             shutil.rmtree(folder, ignore_errors=True)
-        if ".NET" in name:
-            shared.seconds(["dotnet", "restore", *(["-r", "linux-x64", "-p:PublishAot=true"] if "native" in name else [])], project)
+        if ".NET" in name:  # Its compiler keeps running between builds.
+            shared.seconds(["dotnet", "build-server", "shutdown"], project)
         first, source, edits = shared.seconds(command, project, **environment), project / file, []
         text = source.read_text()
         assert "RETURNING id, text" in text
