@@ -33,6 +33,7 @@ Add address management to an existing customer API. Check validation, permission
 - [Every layer in one app](experiments/layers/README.md) has interceptors, mappers, rules, data access and errors, each in its own file. The [guide](docs/guide/layers.md) lists their names in Spring Boot.
 - [Queries that the compiler checks](experiments/queries/README.md) refuses a wrong column or type, and shows what that costs.
 - [One service calls another](experiments/service-call/README.md) shows time limits, retries and one trace across both.
+- [Traces, logs and metrics in one place](experiments/telemetry/README.md) sends all three to an OpenTelemetry collector and measures the cost.
 - [Kubernetes](experiments/kubernetes/README.md) runs the template and replaces its version under load.
 - [A client in another language](experiments/openapi/README.md) generates one from the service's OpenAPI document.
 - [How long a change takes](experiments/build-latency/README.md) times checks, tests and builds after an edit.

@@ -1,0 +1,60 @@
+/// Greets people by asking another instance of itself for the name, and sends what happened to an OpenTelemetry collector.
+namespace app
+
+@derive(config.Config)
+struct Settings {
+    @config.Config(env: "PORT") port: u16 = 8080,
+    @config.Config(env: "THREADS") threads: u64 = 2,
+    /// Where `/people/{id}` answers, such as `http://people:8080`.
+    @config.Config(env: "PEOPLE_URL") people: str,
+}
+
+@derive(std.Json)
+struct Person { name: str }
+
+@derive(std.Json)
+struct Greeting { text: str }
+
+@derive(http.Api)
+service Api {
+    @http.get(path: "/greetings/{id}")
+    fn greet(id: u64) -> Greeting fails { http.Answered }
+
+    @http.get(path: "/people/{id}")
+    fn person(id: u64) -> Person fails { std.NotFound }
+}
+
+layer Api.Live(people: str): Api needs { http.Client, std.Log } {
+    fn greet(id: u64) -> Greeting fails { http.Answered } {
+        let request = http.ClientRequest.get("$people/people/$id").with_timeout(http.ClientTimeout { total_ms: 1_000 })
+        let person = try { http.Client.execute(request)?.filter_status_ok()?.json<Person>()? } catch {
+            _ => fail http.Answered { answer: http.problem(503u16, "the people service does not answer") }
+        }
+        std.Log.info("greeted", [.Uint("person", id)])
+        Greeting { text: "Hello, ${person.name}" }
+    }
+
+    fn person(id: u64) -> Person fails { std.NotFound } {
+        if id != 1 { fail std.NotFound {} }
+        Person { name: "Ada" }
+    }
+}
+
+fn worker(people: str, run: boot.web.Run, meter: boot.metrics.Meter, outbox: boot.otel.Outbox) needs { http.Client, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    provide { boot.otel.Recorded(outbox), boot.web.Traced, Api.Live(people), Api.Http.App, boot.metrics.Measured(meter), boot.web.Logged, boot.web.Health } {
+        boot.web.serve_thread(run)
+    }
+}
+
+pub fn main() fails { boot.web.ThreadFailed, config.Error, metrics.Error, otel.Error, otel.http.Error, std.Malformed, std.sys.IoError } {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, log.Stderr(.{ format: .Json }), tls.awslc.Sys, tls.awslc.Live, http.DnsLookup, http.Client.Reactor(.{ allow_http: true, allow_private_ips: true }) } {
+        let settings = config.Loader.new().with_env_keys(["PORT", "THREADS", "PEOPLE_URL"]).decode<Settings>()?
+        let meter = boot.metrics.Meter.new()?
+        defer meter.close()
+        let outbox = boot.otel.Outbox.new(boot.otel.Settings.from_env()?)
+        defer outbox.close()
+        boot.otel.sending(outbox, meter.registry) {
+            boot.web.serve_threads("127.0.0.1", settings.port, settings.threads, |run| { worker(settings.people, run, meter, outbox) })?
+        }?
+    }
+}

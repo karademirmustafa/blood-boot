@@ -27,8 +27,8 @@ Blood Boot has no annotations that act at runtime, no reflection and no containe
 | `@Scheduled`, Quartz | `boot.jobs`, on PostgreSQL | [Scheduled jobs](../../experiments/scheduled-jobs/README.md) |
 | Tracing with Micrometer | `boot.web.Logged` and `Traced`. They continue a `traceparent` and write to the log. | [Service call](../../experiments/service-call/README.md) |
 | Actuator `health` and `prometheus` | `boot.web.Health`, `boot.metrics` | [Modules](../../packages/README.md) |
+| OpenTelemetry export (OTLP) | `boot.otel` | [Telemetry](../../experiments/telemetry/README.md) |
 | `@MockitoBean` | Another layer for the same service | [Below](#tests-without-a-database) |
-| OpenTelemetry export (OTLP) | Planned | |
 | `@Cacheable` | Planned | |
 
 Small resources do not need every layer. The [generator](first-api.md#3-add-a-resource) keeps routes, rules and SQL of a resource in one file. Split a resource as shown here when it gets rules of its own.

@@ -90,6 +90,19 @@ jobs:
           persist-credentials: false
       - run: docker build -f experiments/addresses/Dockerfile -t customers .
       - run: python3 experiments/addresses/container.py customers
+  telemetry:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: python3 tools/toolchain.py install .blood-toolchain
+      - name: Take the collector out of its image
+        run: |
+          docker create --name otelcol otel/opentelemetry-collector:0.167.0@sha256:5aa3a4501ec3748a48ec7bc1558ce8803d8250f3f859cd8fbc789f3f771dac83
+          docker cp otelcol:/otelcol otelcol
+      - run: python3 experiments/telemetry/verify.py .blood-toolchain/blood ./otelcol
   kubernetes:
     strategy:
       fail-fast: false

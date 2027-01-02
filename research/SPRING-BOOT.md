@@ -27,6 +27,7 @@ Reviewed on 2027-01-02. The goal is to offer what comparable frameworks offer, e
 | `restclient` | Blood's `http.Client` with time limits and retries, and `boot.web.Traced` |
 | `quartz` | `boot.jobs`, in one of several instances. Effects outside its database transaction can happen twice after a crash. |
 | `micrometer-metrics`, `prometheus` endpoint | `boot.metrics` |
+| `opentelemetry` | `boot.otel`, [tested](../experiments/telemetry/README.md) with the collector |
 | `mappings` endpoint | `boot.describe`, as JSON and OpenAPI |
 | CORS, request log | `boot.web.Cors` and `boot.web.Logged` |
 | Roles (Spring Security, Django) | `boot.auth.user_with_role`, from a setting or the token of an identity provider |
@@ -36,7 +37,7 @@ Reviewed on 2027-01-02. The goal is to offer what comparable frameworks offer, e
 
 ## Core, built first
 
-"Blood has" means that Blood 0.0.30 ships a package for it. Only `http`, `sql`, `jwt`, `crypto`, `schedule`, `config`, `log`, `metrics` and `ratelimit` are in use here already, the others are untried.
+"Blood has" means that Blood 0.0.30 ships a package for it. Only `http`, `sql`, `jwt`, `crypto`, `schedule`, `config`, `log`, `metrics`, `otel` and `ratelimit` are in use here already, the others are untried.
 
 | Feature | Found in | Blood has | Task |
 |---|---|---|---|
@@ -56,7 +57,6 @@ Reviewed on 2027-01-02. The goal is to offer what comparable frameworks offer, e
 | Time limit per request | [ASP.NET Core](https://learn.microsoft.com/en-us/aspnet/core/fundamentals/middleware/?view=aspnetcore-11.0) | Limits for reading and writing. `with_timeout` in the standard library for the work between. | BB-111 |
 | Caller's address behind a proxy | ASP.NET Core | Nothing | BB-112 |
 | Stop calling a failing service | Quarkus, NestJS, Spring Cloud | Parts only, no circuit breaker | BB-074 |
-| Export traces | `opentelemetry`, Quarkus | `otel` | BB-075 |
 | Unchanged answers and lost updates (`ETag`) | [Spring MVC](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-caching.html), Django | `http.check_conditions`. Its use from an `http.App` is unproven. | BB-076 |
 | Safe repeats of a request | [NestJS](https://docs.nestjs.com/reliability/idempotency) | Nothing for a server | BB-114 |
 | Compressed answers | Spring Boot, ASP.NET Core | The algorithms, not for answers | BB-077 |

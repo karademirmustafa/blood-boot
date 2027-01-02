@@ -1,0 +1,118 @@
+namespace boot.otel
+
+/// Runs `body` and meanwhile sends what the layer `Recorded` inside it puts into `outbox`, at least once a second, on a thread of its own.
+/// Sends the rest when `body` ends, for at most a few seconds. The numbers in `registry`, such as `meter.registry` of `boot.metrics`, go out every 15 seconds.
+/// Call it outside `Recorded` and with an `http.Client` that is not wrapped in `boot.web.Traced`, or sending would record itself.
+@inline
+pub fn sending<T>(outbox: Outbox, registry: metrics.Registry, body: () -> T from { body } fails E) -> T needs { http.Client, std.Log, std.sys.Clock, std.sys.Signals, std.tasks.Tasks } fails { std.sys.IoError, E } {
+    // Linux gives a signal to any thread that does not block it, and a new thread blocks what this one does.
+    // Otherwise a SIGTERM could end the process through the sender, before the server has stopped.
+    let held = std.sys.Signals.open([.Int, .Term])?
+    defer held.close() ?? ()
+    outbox.waiting.with_mutex { mut waiting => waiting.done = false }
+    scope {
+        let sender = fork { send(outbox, registry) }
+        defer {
+            outbox.waiting.with_mutex { mut waiting => waiting.done = true }
+            sender.join_ok()
+        }
+        body()?
+    }
+}
+
+priv fn send(outbox: Outbox, registry: metrics.Registry) needs { http.Client, std.Log, std.sys.Clock, std.tasks.Tasks } {
+    let .Some(settings) = outbox.settings else { return }
+    let (spans, logs, numbers) = (otel.http.Exporter.new(settings.traces.clone()), otel.http.Exporter.new(settings.logs.clone()), otel.http.Exporter.new(settings.metrics.clone()))
+    let (begun, sent, measured) = (now(), std.sys.Clock.now(), std.sys.Clock.now())
+    let (failing, dropped) = (false, 0u64)
+    loop {
+        let time = std.sys.Clock.now()
+        let (last, many) = outbox.waiting.with_mutex { mut waiting => (waiting.done, waiting.spans.len() >= MANY || waiting.logs.len() >= MANY) }
+        if !last && time - sent < SEND_EVERY_NS && (!many || failing) {
+            std.tasks.sleep(std.time.millis(PAUSE_MS)) ?? ()
+            continue
+        }
+        sent = time
+        let unsent: u64 = 0
+        let problem: Option<str> = try {
+            if last || time - measured >= METRICS_EVERY_NS {
+                measured = time
+                let all = registry.gather()
+                if !all.is_empty() { let _ = numbers.export_metrics(measurements(settings.resource, all, begun, now()))? }
+            }
+            let (all_spans, all_logs) = outbox.waiting.with_mutex { mut waiting => (std.mem.take(mut waiting.spans), std.mem.take(mut waiting.logs)) }
+            unsent = all_spans.len() + all_logs.len()
+            let at: u64 = 0
+            while at < all_spans.len() {
+                let end = std.num.min(at + BATCH, all_spans.len())
+                let _ = spans.export_spans(settings.resource, all_spans[at..end])?
+                unsent -= end - at
+                at = end
+            }
+            let some: Vec<otel.LogRecord> = []
+            for record in move all_logs {
+                some.push(move record)
+                if some.len() < BATCH && some.len() < unsent { continue }
+                let count = some.len()
+                let _ = logs.export_logs(lines(settings.resource, std.mem.take(mut some)))?
+                unsent -= count
+            }
+            .None
+        } catch {
+            otel.http.Error.Transport { message, .. } => .Some(message),
+            otel.http.Error.InvalidEndpoint | otel.http.Error.UserinfoNotAllowed | otel.http.Error.InvalidHeader | otel.http.Error.InvalidDuration
+                | otel.http.Error.UnsupportedProtocol | otel.http.Error.InvalidQueueCapacity | otel.http.Error.InvalidBatchSize | otel.Error.InvalidTraceId | otel.Error.InvalidSpanId
+                | otel.Error.InvalidTraceState | otel.Error.InvalidBaggage | otel.Error.Proto | otel.Error.Encode | otel.Error.InvalidConfig | otel.Error.Shutdown => .Some("a message could not be built"),
+        }
+        dropped += unsent + outbox.waiting.with_mutex { mut waiting => std.mem.replace(mut waiting.dropped, 0) + if last { waiting.spans.len() + waiting.logs.len() } else { 0 } }
+        // One line when it starts to fail and one when it works again or ends, not one per second.
+        if problem is .Some(reason) && !failing { std.Log.warn("telemetry is not sent", [.Str("error", reason)]) }
+        if problem is .None && failing { std.Log.info("telemetry is sent again", []) }
+        failing = problem is .Some(_)
+        if dropped > 0 && (last || !failing) {
+            std.Log.warn("telemetry was dropped", [.Uint("count", dropped)])
+            dropped = 0
+        }
+        if last { return }
+    }
+}
+
+priv fn lines(resource: otel.Resource, move records: Vec<otel.LogRecord>) -> otel.ExportLogsRequest {
+    otel.ExportLogsRequest { resource_logs: [otel.ResourceLogs { resource: resource.clone(), scope_logs: [otel.ScopeLogs { scope: otel.Scope.new("blood-boot"), log_records: records }] }] }
+}
+
+/// Every number counts from `begun`. The requests of `boot.metrics` get the name that OpenTelemetry defines for them.
+priv fn measurements(resource: otel.Resource, families: [metrics.MetricFamily], begun: u64, at: u64) -> otel.ExportMetricsRequest fails { otel.Error } {
+    let all: Vec<otel.Metric> = []
+    for family in families {
+        let http = family.name == "http_server_request_duration_seconds"
+        let points = [otel.NumberDataPoint { start_time_unix_nano: begun, time_unix_nano: at, value: .Some(.Float(s.value)), attributes: labels(s.labels, false) } for s in family.samples]
+        let data: otel.MetricData = match family.kind {
+            .Counter => .Sum(otel.Sum { data_points: points, aggregation_temporality: .Cumulative, is_monotonic: true }),
+            .Gauge => .Gauge(otel.Gauge { data_points: points }),
+            .Histogram => {
+                let series: Vec<otel.HistogramDataPoint> = []
+                for s in family.histograms {
+                    let point = otel.HistogramDataPoint.from_cumulative(s.snapshot.bounds.view_of(), s.snapshot.cumulative_counts.view_of(), s.snapshot.count, at, .Some(s.snapshot.sum))?
+                    point.start_time_unix_nano = begun
+                    point.attributes = labels(s.labels, http)
+                    series.push(move point)
+                }
+                .Histogram(otel.Histogram { data_points: series, aggregation_temporality: .Cumulative })
+            }
+        }
+        all.push(otel.Metric { name: if http { "http.server.request.duration" } else { family.name.clone() }, description: family.help.clone(), unit: if http { "s" } else { "" }, data })
+    }
+    otel.ExportMetricsRequest { resource_metrics: [otel.ResourceMetrics { resource: resource.clone(), scope_metrics: [otel.ScopeMetrics { scope: otel.Scope.new("blood-boot"), metrics: all }] }] }
+}
+
+priv fn labels(all: [metrics.Label], http: bool) -> Vec<otel.Attribute> {
+    let found: Vec<otel.Attribute> = []
+    for label in all {
+        if http && label.name == "route" && label.value.is_empty() { continue }
+        let key = if http { http_name(label.name) } else { label.name.clone() }
+        let status: Option<i64> = if http && label.name == "status" { try label.value.parse_i64() } else { .None }
+        found.push(match status { .Some(code) => otel.Attribute.int(key, code), .None => otel.Attribute.str(key, label.value) })
+    }
+    found
+}

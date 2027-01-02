@@ -1,0 +1,172 @@
+/// Sends traces, logs and metrics to an OpenTelemetry collector over OTLP.
+namespace boot.otel
+
+/// How many spans and how many log lines wait at most. More are dropped and counted, so that a slow collector cannot fill the memory.
+const MAX_WAITING: u64 = 8192
+/// The most of each in one message.
+const BATCH: u64 = 512
+/// Goes out at once instead of within a second.
+const MANY: u64 = 2048
+const PAUSE_MS: i64 = 20
+const SEND_EVERY_NS: u64 = 1_000_000_000
+const METRICS_EVERY_NS: u64 = 15_000_000_000
+
+/// Where to send, from the variables that OpenTelemetry defines. Nothing is recorded if they name no endpoint.
+pub struct Settings { priv resource: otel.Resource, priv traces: otel.http.Config, priv logs: otel.http.Config, priv metrics: otel.http.Config }
+
+/// Reads `OTEL_EXPORTER_OTLP_ENDPOINT`, such as `http://127.0.0.1:4318`, `OTEL_SERVICE_NAME` and the other standard variables.
+/// `.None` without that endpoint, or with `OTEL_SDK_DISABLED=true`.
+pub fn Settings.from_env() -> Option<Settings> needs { std.sys.Env } fails { otel.Error, otel.http.Error } {
+    if otel.sdk_disabled_from_env() || (std.sys.Env.var("OTEL_EXPORTER_OTLP_ENDPOINT") ?? "").trim().is_empty() { return .None }
+    .Some(Settings { resource: otel.resource_from_env(), traces: signal(.Traces)?, logs: signal(.Logs)?, metrics: signal(.Metrics)? })
+}
+
+priv fn signal(name: otel.http.Signal) -> otel.http.Config needs { std.sys.Env } fails { otel.Error, otel.http.Error } {
+    let config = otel.http.Config.from_env(name)?
+    // At the end, the process waits for the last message.
+    config.timeout = std.time.millis(std.num.min(config.timeout.ns / 1_000_000, 5_000))
+    config
+}
+
+priv struct Waiting { spans: Vec<otel.SpanData>, logs: Vec<otel.LogRecord>, dropped: u64, done: bool }
+
+/// What was recorded and not sent yet. Create one for all threads.
+pub struct Outbox { priv settings: Option<Settings>, priv waiting: std.sync.Shared<std.sync.Mutex<Waiting>> }
+
+pub fn Outbox.new(move settings: Option<Settings>) -> Outbox {
+    Outbox { settings, waiting: std.sync.Shared.new_mutex<Waiting>(Waiting { spans: [], logs: [], dropped: 0, done: false }) }
+}
+
+pub fn Outbox.close(move outbox: Outbox) {
+    let Outbox { waiting, .. } = move outbox
+    waiting.release_mutex()
+}
+
+priv fn Outbox.add_span(outbox: Outbox, move span: otel.SpanData) {
+    outbox.waiting.with_mutex { mut waiting => if waiting.spans.len() < MAX_WAITING { waiting.spans.push(move span) } else { waiting.dropped += 1 } }
+}
+
+priv fn Outbox.add_log(outbox: Outbox, move line: otel.LogRecord) {
+    outbox.waiting.with_mutex { mut waiting => if waiting.logs.len() < MAX_WAITING { waiting.logs.push(move line) } else { waiting.dropped += 1 } }
+}
+
+/// Records every span and log line on their way to the layer on its left, which still writes them.
+/// The spans of `boot.web.Logged` and `boot.web.Traced` get the names that OpenTelemetry defines for HTTP.
+/// A request whose caller decided not to sample it is written, but not sent.
+pub layer Recorded(outbox: Outbox): std.Log needs { std.Log, std.sys.Clock } {
+    let open: std.sync.Mutex<log.SpanTracker> = std.sync.Mutex.new<log.SpanTracker>(log.SpanTracker.new())
+    defer finish(move open)
+
+    fn enabled(level: std.log.Level, target: str) -> bool { std.Log.enabled(level, target) }
+
+    fn emit(level: std.log.Level, target: str, ctx: Option<std.log.SpanContext>, msg: str, fields: [std.log.Field]) {
+        if outbox.settings is .None {
+            std.Log.emit(level, target, ctx, msg, fields)
+            return
+        }
+        let span = if ctx is .Some(_) { ctx } else { open.with { mut spans => spans.current() } }
+        if std.Log.enabled(level, target) { outbox.add_log(line(level, span, msg, std.log.own_fields(fields), now())) }
+        std.Log.emit(level, target, span, msg, fields)
+    }
+
+    fn begin_span(level: std.log.Level, target: str, parent: Option<std.log.SpanContext>, name: str, fields: [std.log.Field]) -> Option<std.log.SpanOpen> {
+        if outbox.settings is .None { return std.Log.begin_span(level, target, parent, name, fields) }
+        let outer = if parent is .Some(_) { parent } else { open.with { mut spans => spans.current() } }
+        let inner: Option<log.SpanTracker.Meta> = match std.Log.begin_span(level, target, outer, name, fields) {
+            .Some(token) => .Some(log.SpanTracker.Meta.from_open(move token)),
+            .None => .None,
+        }
+        let (wall, start) = (std.sys.Clock.wall().ns, std.sys.Clock.now())
+        let ids = if inner is .None { log.SpanTracker.IdGenerator.seeded(now(), start) } else { log.SpanTracker.IdGenerator.monotonic() }
+        let (span, passed_on) = ids.resolve(outer, inner, start)
+        let kept = open.with { mut spans => spans.begin_emitted(span, level, target, name, passed_on, wall, std.log.own_fields(fields)) }
+        if kept || passed_on { .Some(span.to_open()) } else { .None }
+    }
+
+    fn end_span(move token: std.log.SpanOpen, status: std.log.SpanStatus, fields: [std.log.Field]) {
+        if outbox.settings is .None {
+            std.Log.end_span(move token, status, fields)
+            return
+        }
+        let span = log.SpanTracker.Meta.from_open(move token)
+        let (found, passed_on) = open.with { mut spans => spans.leave_emitted(span.ctx) }
+        if found is .Some(active) && span.ctx.is_sampled() {
+            let all = active.fields.clone()
+            for field in move std.log.own_fields(fields) { all.push(move field) }
+            let started = std.num.max(active.start_wall_ns, 0).to_u64()
+            outbox.add_span(finished(active, status, all, started, started + (std.sys.Clock.now() - active.start_ns)))
+        }
+        if passed_on { std.Log.end_span(span.to_open(), status, fields) }
+    }
+}
+
+priv fn finish(move open: std.sync.Mutex<log.SpanTracker>) { let _ = std.sync.Mutex.into_inner<log.SpanTracker>(move open) }
+
+priv fn now() -> u64 needs { std.sys.Clock } { std.num.max(std.sys.Clock.wall().ns, 0).to_u64() }
+
+priv fn finished(active: log.SpanTracker.Active, status: std.log.SpanStatus, fields: [std.log.OwnedField], started: u64, ended: u64) -> otel.SpanData {
+    let (method, route) = (text(fields, "method"), text(fields, "route"))
+    let kind: otel.SpanKind = match (active.name, method) {
+        ("request", .Some(_)) => .Server,
+        ("call", .Some(_)) => .Client,
+        _ => .Internal,
+    }
+    let http = !(kind is .Internal)
+    // For the caller, a 4xx answer is an error too.
+    let refused = kind is .Client && (for f in fields { if f.key == "http_status" && f.value is .Uint(code) && code >= 400 { break true } } else { false })
+    // A route that matched nothing is empty. The name has no path then, because anyone can invent one.
+    let name = if http { "${method ?? ""} ${route ?? ""}".trim() } else { active.name.clone() }
+    otel.SpanData {
+        context: otel.TraceContext { span: active.ctx },
+        parent_span_id: active.parent_id,
+        parent_locality: if active.parent_is_remote { .Remote } else { .Local },
+        name,
+        kind,
+        start_time_unix_nano: started,
+        end_time_unix_nano: ended,
+        attributes: [attribute(f, http) for f in fields if !(http && f.key == "route" && route == .Some(""))],
+        status: match status { .Error => .Error(""), .Ok => if refused { .Error("") } else if http { .Unset } else { .Ok }, .Unset => .Unset },
+        scope: otel.Scope.new("blood-boot"),
+    }
+}
+
+priv fn text(fields: [std.log.OwnedField], key: str) -> Option<str> {
+    for field in fields { if field.key == key && field.value is .Str(value) { return .Some(value.clone()) } }
+    .None
+}
+
+priv fn attribute(field: std.log.OwnedField, http: bool) -> otel.Attribute {
+    let key = if http { http_name(field.key) } else { field.key.clone() }
+    match field.value {
+        .Str(value) => otel.Attribute.str(key, value),
+        .Bool(value) => otel.Attribute.bool(key, value),
+        .Int(value) => otel.Attribute.int(key, value),
+        .Uint(value) => if value <= std.i64.MAX.to_u64() { otel.Attribute.int(key, value.to_i64()) } else { otel.Attribute.str(key, "$value") },
+        .Float(value) => otel.Attribute.float(key, value),
+    }
+}
+
+/// https://opentelemetry.io/docs/specs/semconv/http/
+priv fn http_name(key: str) -> str {
+    match key {
+        "method" => "http.request.method",
+        "route" => "http.route",
+        "http_status" | "status" => "http.response.status_code",
+        "error" => "error.type",
+        _ => key.clone(),
+    }
+}
+
+priv fn line(level: std.log.Level, span: Option<std.log.SpanContext>, msg: str, fields: [std.log.OwnedField], at: u64) -> otel.LogRecord {
+    otel.LogRecord {
+        time_unix_nano: at,
+        observed_time_unix_nano: at,
+        severity_number: otel.SeverityNumber.from_level(level),
+        severity_text: match level { .Trace => "TRACE", .Debug => "DEBUG", .Info => "INFO", .Warn => "WARN", .Error => "ERROR" },
+        body: .Some(.Str(msg.clone())),
+        attributes: [attribute(f, false) for f in fields],
+        flags: match span { .Some(s) => s.flags, .None => 0 },
+        trace_id: match span { .Some(s) => .Some(s.trace_id), .None => .None },
+        span_id: match span { .Some(s) => .Some(s.span_id), .None => .None },
+    }
+}
