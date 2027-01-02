@@ -102,7 +102,8 @@ def check_server(project):
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
-    server = subprocess.Popen([project / "server"], cwd=project, env={**os.environ, "PORT": str(port), "API_TOKENS": "ada=secret"})
+    server = subprocess.Popen([project / "server"], cwd=project, env={**os.environ, "PORT": str(port), "API_TOKENS": "ada=secret",
+                                                                        "WEB_ORIGINS": "https://app.example"})
     try:
         base = f"http://127.0.0.1:{port}"
         for _ in range(50):
@@ -115,6 +116,13 @@ def check_server(project):
         assert status(urllib.request.Request(f"{base}/notes", b'{"text":"milk"}', headers)) == 201
         assert status(urllib.request.Request(f"{base}/notes/1", headers=headers)) == 200
         assert status(f"{base}/notes/1") == 401
+        # A browser asks without a token, and it sends text/plain to any site without asking.
+        asked = {"Origin": "https://app.example", "Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "authorization"}
+        assert status(urllib.request.Request(f"{base}/notes", headers=asked, method="OPTIONS")) == 204
+        assert status(urllib.request.Request(f"{base}/notes/1", headers={**headers, "Origin": "https://app.example"})) == 200
+        foreign = {"Authorization": "Bearer secret", "Content-Type": "text/plain", "Origin": "https://evil.example"}
+        assert status(urllib.request.Request(f"{base}/notes", b'{"text":"evil"}', foreign)) == 403
+        assert status(urllib.request.Request(f"{base}/notes/2", headers=headers)) == 404
         task = b'{"title":"milk","done":false,"minutes":5}'
         assert status(urllib.request.Request(f"{base}/tasks", task, headers)) == 201
         assert status(urllib.request.Request(f"{base}/tasks/1", task, headers, method="PUT")) == 200

@@ -9,7 +9,7 @@ Blood Boot is a set of small, independent modules on top of Blood's own `http` a
 
 | Module | Use it for |
 |---|---|
-| `boot.web` | `serve` with a clean stop, `serve_threads` for several requests at once, and `Health`, which answers `/healthz` |
+| `boot.web` | `serve` with a clean stop, `serve_threads` for several requests at once, `Cors` for web pages on other origins, and `Health`, which answers `/healthz` |
 | `boot.auth` | `Tokens` and `Guard`: bearer tokens, checked before a handler runs |
 | `boot.data` | `stored`, `found` and `text`: database results and input as 404, 409, 422, 500 or 503 |
 
@@ -45,7 +45,9 @@ For several instances, or a database on another machine, copy [template-postgres
 
 Keep the `blood check`, even if you only want the tests: in a project that was never checked, each test after an edit is [several times slower](https://github.com/karademirmustafa/blood-boot/tree/main/experiments/build-latency).
 
-Commit `package.lock`. Settings are environment variables: `HOST`, `PORT`, `DATABASE_PATH` and `API_TOKENS` (`user=token,user=token`).
+Commit `package.lock`. Settings are environment variables: `HOST`, `PORT`, `DATABASE_PATH` `API_TOKENS` (`user=token,user=token`) and `WEB_ORIGINS`.
+
+A web page can call the API only if its origin is in `WEB_ORIGINS`, such as `https://app.example.com,http://localhost:3000`. Every other request with an `Origin` header answers 403 and does not run. That includes pages served from the address of the API itself, so list that too if you have any. Cookies are not supported, so send the token in the `Authorization` header.
 
 ## Add a resource
 
@@ -77,7 +79,7 @@ Work in this order in `app/main.blood`. The compiler names each step you miss.
 
 - Put the caller in the `WHERE` clause. A row of another user must answer 404, like a row that does not exist.
 - Write values into SQL as `$name` or `${expression}` inside `sql"..."`. They become parameters. Never build the text yourself.
-- Keep the layer order `Tokens, Api.Live, Api.Http.App, Guard, Health`. `Guard` must wrap the app, and `Health` must wrap `Guard` so that it stays open.
+- Keep the layer order `Tokens, Api.Live, Api.Http.App, Guard, Cors, Health`. `Guard` must wrap the app, `Cors` must wrap `Guard` because browsers ask for permission without a token, and `Health` must wrap `Guard` so that it stays open.
 - Keep secrets in `std.Redacted<str>`, and never log them or write them into a file in the repository.
 
 ## Deploy
