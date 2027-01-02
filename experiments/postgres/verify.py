@@ -113,6 +113,47 @@ def lock_account():
     return lock
 
 
+def query(statement):
+    return subprocess.run(["psql", os.environ["DATABASE_URL"], "-qAt", "-v", "ON_ERROR_STOP=1", "-c", statement],
+                          check=True, capture_output=True, text=True, timeout=30).stdout.strip()
+
+
+def wait_for(statement, wanted):
+    deadline = time.monotonic() + 10
+    while query(statement) != wanted:
+        assert time.monotonic() < deadline, f"{statement} did not become {wanted}"
+        time.sleep(0.05)
+
+
+def break_migrations(server):
+    """Kill a migration after it created its table, then start three at once. Leaves the database migrated."""
+    schema = "SELECT to_regclass('accounts') IS NOT NULL, (SELECT count(*) FROM schema_migrations)"
+    undo = "DROP TABLE accounts; DELETE FROM schema_migrations"
+    query(undo)
+    # The migration can read this table but waits before it records itself.
+    lock = subprocess.Popen(["psql", os.environ["DATABASE_URL"], "-q"], stdin=subprocess.PIPE, text=True)
+    lock.stdin.write("BEGIN; LOCK TABLE schema_migrations IN SHARE MODE;\n")
+    lock.stdin.flush()
+    wait_for("SELECT count(*) FROM pg_locks WHERE relation = 'schema_migrations'::regclass AND mode = 'ShareLock'", "1")
+    migration = subprocess.Popen([server, "migrate"])
+    waiting = "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE 'INSERT INTO schema_migrations%'"
+    wait_for(waiting, "1")
+    migration.kill()
+    migration.wait()
+    lock.communicate("ROLLBACK;\n", timeout=10)
+    wait_for(waiting, "0")
+    expect("schema after a killed migration", query(schema), "f|0")
+    subprocess.run([server, "migrate"], check=True, timeout=30)
+
+    for _ in range(5):
+        query(undo)
+        rivals = [subprocess.Popen([server, "migrate"], stderr=subprocess.DEVNULL) for _ in range(3)]
+        codes = {rival.wait(timeout=30) for rival in rivals}
+        assert 0 in codes and codes <= {0, 1}, f"exit codes {codes}"
+        expect("schema after three migrations at once", query(schema), "t|1")
+        subprocess.run([server, "migrate"], check=True, timeout=30)
+
+
 def expect(label, seen, wanted):
     assert seen == wanted, f"{label}: expected {wanted}, got {seen}"
 
@@ -126,6 +167,7 @@ def main():
                 ("POST", "/transfers", ["Database", "InvalidTransfer", "NotFound"])])
         for _ in range(2):  # A repeated migration must change nothing.
             subprocess.run([server, "migrate"], check=True, timeout=30)
+        break_migrations(server)
         for wrong in ({"THREADS": "0"}, {"THREADS": "65"}, {"PORT": "0"}):
             refused = subprocess.run([server], env={**os.environ, **wrong}, timeout=10, stderr=subprocess.DEVNULL)
             assert refused.returncode != 0, f"started with {wrong}"
