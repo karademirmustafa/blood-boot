@@ -58,6 +58,10 @@ def create(port):
 
 
 assert docker("inspect", "-f", "{{.Config.User}}", IMAGE).stdout.strip() not in ("", "0", "root")
+copied = docker("create", IMAGE).stdout.strip()
+for name in ("LICENSE", "blood/LICENSE", "blood/THIRD-PARTY-NOTICES.md", "blood/UNICODE-LICENSE.txt"):
+    docker("cp", f"{copied}:/app/licenses/{name}", "-")
+docker("rm", copied)
 try:
     for _ in range(2):  # A repeated migration must change nothing.
         docker("run", "--rm", *LIMITS, IMAGE, "migrate")

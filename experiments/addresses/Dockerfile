@@ -13,6 +13,9 @@ RUN mkdir -p /out/data && BLOOD_CPU=generic /opt/blood/blood build app.main -o /
 FROM gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd
 COPY --from=build /out/server /app/server
 COPY --from=build --chown=nonroot /out/data /app/data
+# The license texts of the code inside the server.
+COPY LICENSE /app/licenses/
+COPY --from=build /opt/blood/LICENSE /opt/blood/THIRD-PARTY-NOTICES.md /opt/blood/UNICODE-LICENSE.txt /app/licenses/blood/
 ENV HOST=0.0.0.0 PORT=8080 DATABASE_PATH=/app/data/customers.db
 EXPOSE 8080
 VOLUME /app/data
