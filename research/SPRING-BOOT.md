@@ -30,7 +30,7 @@ Reviewed on 2027-01-02. We read the [starters](https://docs.spring.io/spring-boo
 
 ## Gaps, most useful first
 
-"Blood has" means that the pinned release ships a package for it. We have not tried these packages with Blood Boot yet.
+"Blood has" means that the pinned release ships a package for it. Only `http`, `jwt`, `schedule`, `config` and `log` are in use here already, the others are untried.
 
 | Feature | Found in | Blood has | Task |
 |---|---|---|---|

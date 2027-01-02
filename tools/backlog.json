@@ -68,7 +68,7 @@
 ["BB-064","Shorten clean builds in CI and containers","Measure where a clean build spends its time, cache what is safe to cache, and record the time before and after."],
 ["BB-065","Diagnose a broken setup","Check the toolchain, settings, database and port in one command, and name a fix for each problem."],
 ["BB-070","Let single routes be public","Mark a route as public in its declaration, keep every other route closed by default, show the difference in OpenAPI, and measure the cost per request."],
-["BB-071","Separate readiness from liveness","Answer not ready while the database is unreachable or a stop has begun, without restarting the instance, and measure how long both changes take to show."],
+["BB-071","Separate readiness from liveness","Answer not ready while the database is unreachable or a stop has begun, without restarting the instance. Limit the time of the check, and measure how soon both changes show."],
 ["BB-072","Cache results in memory","Start from Blood's cache package. Load a missing value once for parallel requests, drop it after a write, and compare reads per second and memory with and without it."],
 ["BB-073","Refuse requests when overloaded","Answer 503 with Retry-After beyond a limit of waiting requests, keep health checks open, and measure latency at twice the possible load."],
 ["BB-074","Stop calling a failing service","Open a circuit after repeated failures, try again carefully, and measure the cost of a call while it is closed and the time saved while it is open."],
