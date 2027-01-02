@@ -60,7 +60,6 @@
 ["BB-099","Split sign-in by provider","Move the tokens of an identity provider out of boot.auth into a package of its own, so that fixed tokens bring no JWT library, and measure build time and binary size."],
 ["BB-073","Refuse requests when overloaded","Answer 503 with Retry-After beyond a limit of waiting requests, keep health checks open, and measure latency at twice the possible load."],
 ["BB-111","Limit the time of a request","End a request after a time set for the app or one route, also while it waits for the database, and measure the cost per request."],
-["BB-112","Know the caller's address behind a proxy","Trust forwarding headers only from listed proxies, use the address to limit requests without a login, and measure the cost per request."],
 ["BB-074","Stop calling a failing service","Open a circuit after repeated failures, try again carefully, and measure the cost of a call while it is closed and the time saved while it is open."],
 ["BB-076","Answer conditional requests","Return 304 for an unchanged resource and 412 when an update would overwrite a newer version, and measure the saved bytes and time."],
 ["BB-114","Repeat a request safely","Store the answer under the key that the client sends, return it for a repeat, handle two at the same time, and measure the cost per write."],

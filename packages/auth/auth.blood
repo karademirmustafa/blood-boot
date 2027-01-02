@@ -139,23 +139,32 @@ priv fn refusal(req: http.Request) -> Option<http.Response> needs { Auth } {
     .Some(http.problem(401u16, "authentication required").with_header("WWW-Authenticate", "Bearer"))
 }
 
-/// How many requests each user has left. Create one for all threads. Another process counts on its own.
-pub struct Limits { priv users: std.sync.Shared<std.sync.Mutex<ratelimit.KeyedLimiter<str>>> }
+/// How many users or addresses have a limit of their own at the same time. Beyond that, new ones share one, so that the memory has an end.
+const COUNTED: u64 = 100_000
+
+/// How many requests each user or address has left. Create one for all threads. Another process counts on its own.
+pub struct Limits { priv counted: std.sync.Shared<std.sync.Mutex<Counted>>, priv burst: u64, priv most: u64 }
+
+priv struct Counted { known: ratelimit.KeyedLimiter<str>, others: ratelimit.KeyedLimiter<str>, cleaned: u64 }
 
 /// A limit of zero would refuse every request.
 @derive(Copy, Eq, Show)
 pub struct InvalidLimit {}
 
-/// Each user can send `burst` requests at once and gets `per_minute` back every minute, evenly spread.
-pub fn Limits.new(per_minute: u64, burst: u64) -> Limits fails { InvalidLimit } {
+/// Each can send `burst` requests at once and gets `per_minute` back every minute, evenly spread.
+pub fn Limits.new(per_minute: u64, burst: u64) -> Limits fails { InvalidLimit } { Limits.sized(per_minute, burst, COUNTED)? }
+
+fn Limits.sized(per_minute: u64, burst: u64, most: u64) -> Limits fails { InvalidLimit } {
     if per_minute == 0 || burst == 0 { fail InvalidLimit {} }
-    let users = ratelimit.KeyedLimiter.new<str>(ratelimit.KeyedConfig { rate: ratelimit.Rate.per_minute(per_minute), burst }) ?? fail InvalidLimit {}
-    Limits { users: std.sync.Shared.new_mutex<ratelimit.KeyedLimiter<str>>(move users) }
+    let config = ratelimit.KeyedConfig { rate: ratelimit.Rate.per_minute(per_minute), burst }
+    let known = ratelimit.KeyedLimiter.new<str>(config) ?? fail InvalidLimit {}
+    let others = ratelimit.KeyedLimiter.new<str>(config) ?? fail InvalidLimit {}
+    Limits { counted: std.sync.Shared.new_mutex<Counted>(Counted { known: move known, others: move others, cleaned: 0 }), burst, most }
 }
 
 pub fn Limits.close(move limits: Limits) {
-    let Limits { users } = move limits
-    users.release_mutex()
+    let Limits { counted, .. } = move limits
+    counted.release_mutex()
 }
 
 /// Answers 429 with `Retry-After` when a user sends too much. `Guard` must wrap it, because a request without a known token passes uncounted.
@@ -164,16 +173,104 @@ pub layer Limited(limits: Limits): http.App needs { http.App, Auth, std.sys.Cloc
 
     fn handle(mut req: http.Request) -> http.Response {
         let caller: Option<str> = try Auth.user(req.header("Authorization"))
-        if caller is .Some(name) {
-            let now = std.sys.Clock.now()
-            // Fails only with a limit on the number of users, which is not set.
-            let decision = limits.users.with_mutex { mut users => users.check(name, now) ?? .Allowed }
-            if decision is .Denied { retry_after_ns } {
-                let seconds = (retry_after_ns - 1) / ratelimit.NS_PER_SEC + 1
-                // Without the second header, a web page on another origin cannot read the first.
-                return http.problem(429u16, "too many requests").with_header("Retry-After", "$seconds").with_header("Access-Control-Expose-Headers", "Retry-After")
+        if caller is .Some(name) && limits.exceeded(name) is .Some(answer) { return answer }
+        http.App.handle(mut req)
+    }
+}
+
+/// Answers 429 like `Limited`, but counts the requests without a known token, by the address of the caller. Put it to the right of `Guard`,
+/// so that a guessed token counts too. Give it `Limits` of its own, and see `address` for `proxies`.
+pub layer LimitedByAddress(limits: Limits, proxies: u64): http.App needs { http.App, Auth, std.sys.Clock } fails { http.RouteConflict } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { http.App.routes(mut b)? }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        let caller: Option<str> = try Auth.user(req.header("Authorization"))
+        // Those without an address share one limit.
+        if caller is .None && limits.exceeded(match address(req, proxies) { .Some(ip) => network(ip), .None => "" }) is .Some(answer) { return answer }
+        http.App.handle(mut req)
+    }
+}
+
+priv fn Limits.exceeded(limits: Limits, key: str) -> Option<http.Response> needs { std.sys.Clock } {
+    let decision = limits.counted.with_mutex { mut counted =>
+        // Read here, so that no thread comes with an earlier time than the last one.
+        let now = std.sys.Clock.now()
+        if counted.known.len() >= limits.most && std.u64.saturating_sub(now, counted.cleaned) >= ratelimit.NS_PER_SEC {
+            // Looks at every entry while all threads wait, so not for each request.
+            let _ = counted.known.retain_recent(now)
+            counted.cleaned = now
+        }
+        // Who has used nothing is new, or could as well be.
+        let shares = counted.known.len() >= limits.most && counted.known.available_tokens(key, now) == limits.burst
+        // Fails only with a limit on the number of keys, which is not set.
+        if shares { counted.others.check("", now) ?? .Allowed } else { counted.known.check(key, now) ?? .Allowed }
+    }
+    let .Denied { retry_after_ns } = decision else { return .None }
+    let seconds = (retry_after_ns - 1) / ratelimit.NS_PER_SEC + 1
+    // Without the second header, a web page on another origin cannot read the first.
+    .Some(http.problem(429u16, "too many requests").with_header("Retry-After", "$seconds").with_header("Access-Control-Expose-Headers", "Retry-After"))
+}
+
+/// One customer usually has a whole /64 of IPv6 and could change the address for every request.
+priv fn network(ip: std.sys.IpAddr) -> str {
+    match ip {
+        .V4(four) => four.text(),
+        .V6(six) => "${six.hi}",
+    }
+}
+
+/// The address of the caller, as the outermost of your proxies saw it. `proxies` is how many of them each request passes, such as 1 for
+/// one load balancer. Each adds the address that it was called from to the end of `X-Forwarded-For`, so everything before those
+/// entries comes from the caller and can be made up.
+///
+/// Blood 0.0.30 does not tell an app who opened the connection. So only the proxies may reach the app. Anyone else could write the
+/// whole header. `.None` if the request passed fewer proxies, such as a health check, or the entry is no address.
+pub fn address(req: http.Request, proxies: u64) -> Option<std.sys.IpAddr> {
+    let head = req.head()
+    let from = head.headers.off.to_u64()
+    forwarded(req.rx.view_range(from, from + head.headers.len.to_u64()), proxies)
+}
+
+/// Works on bytes, because the caller can send some that are no text, in any header.
+fn forwarded(lines: [u8], proxies: u64) -> Option<std.sys.IpAddr> {
+    if proxies == 0 { return .None }
+    let left = proxies
+    // Some proxies add a header of their own instead of writing at the end of the last one.
+    let end = lines.len()
+    while end > 0 {
+        let start = end - 1
+        while start > 0 && lines[start - 1] != '\n' { start -= 1 }
+        let colon = start + FORWARDED.len()
+        if colon < end && lines[colon] == ':' && (http.text(lines, start, colon) ?? "").eq_ignore_ascii_case(FORWARDED) {
+            let last = end
+            while last > colon {
+                let first = last
+                while lines[first - 1] != ',' && first - 1 > colon { first -= 1 }
+                left -= 1
+                if left == 0 { return without_port((http.text(lines, first, last) ?? return .None).trim()) }
+                last = first - 1
             }
         }
-        http.App.handle(mut req)
+        end = start
+    }
+    .None
+}
+
+const FORWARDED: str = "X-Forwarded-For"
+
+/// `203.0.113.7`, `203.0.113.7:4711`, `2001:db8::1` or `[2001:db8::1]:4711`.
+priv fn without_port(entry: str) -> Option<std.sys.IpAddr> {
+    if entry.starts_with("[") { return parsed(entry.split("]")[0].split("[")[1]) }
+    // An IPv6 address without brackets has no port.
+    if entry.contains(".") && !entry.starts_with(":") { return parsed(entry.split(":")[0]) }
+    parsed(entry)
+}
+
+priv fn parsed(text: str) -> Option<std.sys.IpAddr> {
+    match try std.sys.IpAddr.parse(text) {
+        // A proxy that listens for both on one socket writes IPv4 callers as `::ffff:203.0.113.7`.
+        .Ok(.V6(six)) if six.hi == 0 && six.lo >> 32 == 0xffff => .Some(.V4(std.sys.Ipv4Addr.from_bits((six.lo & 0xffff_ffff).to_u32()))),
+        .Ok(ip) => .Some(ip),
+        .Err(_) => .None,
     }
 }
