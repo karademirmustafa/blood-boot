@@ -85,7 +85,7 @@ const TESTS: str = r##"namespace app
 
 test "@title@" {
     provide { @host@ } {
-@pool@        provide { @database@, std.Log.Null@logged@, boot.auth.Tokens(std.Redacted.new("ada=ada-token,bob=bob-token"))@roles@, @layers@Api.Live, Api.Http.App, @guard@, boot.web.Health } {
+@pool@        provide { @database@, std.Log.Null@logged@, boot.auth.Tokens(std.Redacted.new("ada=ada-token,bob=bob-token"))@roles@, @layers@Api.Live, Api.Http.App, @json@@guard@, boot.web.Health } {
 @parents@            let ada = "Authorization: Bearer ada-token\r\nContent-Type: application/json\r\n"
             let bob = "Authorization: Bearer bob-token\r\nContent-Type: application/json\r\n"
             let input = r#"{@input@}"#
@@ -592,6 +592,7 @@ fn add(kind: str, table_name: str, field_args: Vec<str>, writers: Option<str>) n
         ("database", if postgres { "sql.pg.Pooled(pool)" } else { "sql.sqlite.MemoryWith(.{ migrations: migrations() })" }),
         // The same as the app, whose version of Blood Boot may be older.
         ("logged", if !files.any(|f| f.path == "app/main.blood" && f.text.contains("log.Stderr(")) { "" } else if files.any(|f| f.path == "app/main.blood" && f.text.contains("Said, boot.data.Explained")) { ", log.Stderr(.{}), Said, boot.data.Explained" } else if files.any(|f| f.path == "app/main.blood" && f.text.contains("boot.data.Logged")) { ", log.Stderr(.{}), boot.data.Logged" } else { "" }),
+        ("json", if files.any(|f| f.path == "app/main.blood" && f.text.contains("boot.data.BadJson")) { "boot.data.BadJson, " } else { "" }),
         ("guard", if files.any(|f| f.path == "app/main.blood" && f.text.contains("boot.auth.GuardUnlessPublic(")) { "boot.auth.GuardUnlessPublic(Api.Http.contract())" } else { "boot.auth.Guard" }),
         ("whose", if flag { "$ALL_READ, and the role `$role` changes" } else { "that belong to the caller" }),
         ("reader", if flag { "let _ = boot.auth.user(auth)?" } else { "let owner = boot.auth.user(auth)?" }),
