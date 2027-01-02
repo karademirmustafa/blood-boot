@@ -120,3 +120,28 @@ test "a request is logged with its outcome and the caller's trace" {
     let all = lines.with_mutex { mut all => all.clone() }
     assert all == ["$trace SpanStatus.Ok method=GET route=/ http_status=401", "$trace SpanStatus.Error method=POST route= http_status=500"]
 }
+
+/// Stands in for a log in which a request is open.
+layer During(request: std.log.SpanContext): std.Log needs { std.Log } {
+    fn begin_span(level: std.log.Level, target: str, _: Option<std.log.SpanContext>, name: str, fields: [std.log.Field]) -> Option<std.log.SpanOpen> {
+        std.Log.begin_span(level, target, .Some(request), name, fields)
+    }
+    ..
+}
+
+test "a call to another service passes the trace on and is logged without the address" {
+    let trace = "0af7651916cd43dd8448eb211c80319c"
+    let header = "00-$trace-b7ad6b7169203331-01"
+    let lines = std.sync.Shared.new_mutex<Vec<str>>([])
+    defer std.sync.Shared.release_mutex(move lines)
+    provide { Recorder(lines), During(std.log.SpanContext.parse_traceparent(header).get()?), http.Client.Stub(.empty()), Traced } {
+        http.ClientStubCtrl.on_get("/people/1", 503, "{}")
+        assert http.Client.execute(http.ClientRequest.get("http://people/people/1"))?.status == 503
+        let unanswered: Option<http.ClientResponse> = try http.Client.execute(http.ClientRequest.post("http://people/people/2"))
+        assert unanswered is .None
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 2 && sent.all({ request => request.headers.get("traceparent") == .Some(header.clone()) })
+    }
+    let all = lines.with_mutex { mut all => all.clone() }
+    assert all == ["$trace SpanStatus.Error method=GET http_status=503", "$trace SpanStatus.Error method=POST error=RequestError.Transport"]
+}

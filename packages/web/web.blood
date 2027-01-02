@@ -74,6 +74,36 @@ pub layer Logged: http.App needs { http.App, std.Log } fails { http.RouteConflic
     }
 }
 
+/// Logs each call to another service until its headers arrive, and passes the trace on as `traceparent`, which `Logged` continues there.
+/// To the left of `http.Client.Retry`, it does so for each attempt. Writes no address, which can hold personal data.
+/// Does not log a failure while the body is read. Keeps a `traceparent` that the request already has, so do not set one.
+/// Batches of `execute_all` pass through unchanged.
+pub layer Traced: http.Client needs { http.Client, std.Log } {
+    fn open(req: http.ClientRequest) -> http.OpenedResponse fails { http.ClientError } {
+        let span = std.Log.span_at(.Info, "", .None, "call")
+        let outcome: Result<http.OpenedResponse, http.ClientError> = match span.context() {
+            .Some(context) => provide { http.Client.DefaultHeader("traceparent", context.to_traceparent()) } { try http.Client.open(req) }
+            .None => try http.Client.open(req)
+        }
+        match move outcome {
+            .Ok(answer) => {
+                let (status, headers, body) = http.OpenedResponse.into_parts(move answer)
+                span.end_with(if status >= 500 { .Error } else { .Ok }, [.Str("method", req.method.name()), .Uint("http_status", status.to_u64())])
+                http.OpenedResponse.new(status, headers, move body)
+            }
+            .Err(error) => {
+                let reason = match error { .Request { kind, .. } => "$kind", .Response { kind, .. } => "$kind" }
+                // The details after the name can hold the address.
+                let name = reason[0..(reason.find(" ") ?? reason.len())]
+                span.end_with(.Error, [.Str("method", req.method.name()), .Str("error", name)])
+                fail error
+            }
+        }
+    }
+
+    ..
+}
+
 /// Serves until SIGINT or SIGTERM. `host` is an IPv4 address: `127.0.0.1` accepts only this machine, `0.0.0.0` everyone.
 pub fn serve(host: str, port: u16) needs { http.App, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals } fails { std.Malformed, std.sys.IoError, http.RouteConflict } {
     let listener = http.listen_on(std.sys.Ipv4Addr.parse(host)?.bits(), port)?

@@ -9,7 +9,7 @@ Blood Boot is a set of small, independent modules on top of Blood's own `http` a
 
 | Module | Use it for |
 |---|---|
-| `boot.web` | `serve` with a clean stop, `serve_threads` for several requests at once, `Cors` for web pages on other origins, `Logged` for a log of each request, and `Health`, which answers `/healthz` |
+| `boot.web` | `serve` with a clean stop, `serve_threads` for several requests at once, `Cors` for web pages on other origins, `Logged` for a log of each request, `Traced` for calls to other services, and `Health`, which answers `/healthz` |
 | `boot.auth` | `Tokens` and `Guard`: bearer tokens, checked before a handler runs |
 | `boot.data` | `stored`, `found` and `text`: database results and input as 404, 409, 422, 500 or 503. `Problems`: every wrong field in one 422. `Logged`: failed SQL in the log |
 
@@ -85,6 +85,15 @@ Work in this order in `app/main.blood`. The compiler names each step you miss.
 5. Extend `app/main_tests.blood`: the normal case, no token (401), another user (404) and bad input (422).
 
 [This patch](https://github.com/karademirmustafa/blood-boot/blob/main/experiments/addresses/boot.patch) adds a nested resource with list, create, read and delete.
+
+## Call another service
+
+Follow this [example](https://github.com/karademirmustafa/blood-boot/tree/main/experiments/service-call), which a test runs against a slow and a stopped service.
+
+- Use `http.Client` with the layers `boot.web.Traced, http.Client.Retry(...)`, in this order. `Traced` logs each attempt and passes the trace ID on. Do not set `traceparent` yourself, and leave `Traced` out for services you do not run.
+- Set `with_timeout` on each request and `deadline_ms` for all attempts. The defaults wait up to 60 seconds for each attempt, and the thread serves nobody else meanwhile, not even `/healthz`.
+- `Retry` repeats a GET, PUT or DELETE, but not a POST. Keep it so, unless the other service recognizes a repeated request.
+- Answer 503 when the other service does not answer, and do not pass its error text on.
 
 ## Avoid these mistakes
 
