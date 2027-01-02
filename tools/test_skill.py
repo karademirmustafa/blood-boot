@@ -77,8 +77,8 @@ def add_resources(compiler, project):
     assert add("Partner", "partner_api", "quantity:int") == 0
     assert add("OrderLine", "order_lines", "quantity:int:sort", "task:tasks", "note:notes") == 0
     assert add("Category", "categories", "name:text:sort", "--writers", "admin") == 0
-    assert add("Shelf", "shelves", "category:categories", "size:int", "--writers", "shelf-keeper") == 0
-    assert add("Plan", "plans", "category:categories", "title:text") == 0
+    assert add("Shelf", "shelves", "category:categories", "co_owner:text", "size:int", "--writers", "shelf-keeper") == 0
+    assert add("Plan", "plans", "shelf:shelves", "title:text") == 0
     assert add("Step", "steps", "plan:plans", "category:categories:filter", "title:text:sort") == 0
     api = project / "app/api.blood"
     api.write_text(api.read_text() + "\n@derive(Copy, Eq)\nenum Priority { Low, High }\n")
@@ -133,7 +133,7 @@ def add_resources(compiler, project):
     for name, text in before.items():
         (project / "app" / name).write_text(text)
     notes = project / "app/notes.blood"
-    notes.write_text(before["notes.blood"].replace("owner TEXT NOT NULL", "writer TEXT NOT NULL"))
+    notes.write_text(before["notes.blood"].replace("owner TEXT NOT NULL", "writer TEXT NOT NULL") + "// boot.auth.user_with_role(\n")
     changed = files()
     assert add("Photo", "photos", "note:notes") == 2
     assert files() == changed
@@ -167,6 +167,11 @@ def check_removal(compiler, template, folder, url):
     manifest = folder / "app/package.blood"
     manifest.write_text(manifest.read_text().replace(URL, url))
     refused("only resource")
+    api = folder / "app/api.blood"
+    text = api.read_text()
+    api.write_text(text.replace("service Api {\n", 'service Api {\n    @http.get(path: "/version")\n    fn version() -> str\n\n'))
+    refused("needs only `Notes`")
+    api.write_text(text)
     add("Task", "tasks", "title:text")
     one = files()
     add("Link", "links", "note:notes")
@@ -175,15 +180,18 @@ def check_removal(compiler, template, folder, url):
     left = files()
     mark = "        // version: 3 was removed. Databases may have it, so do not use it again.\n"
     assert mark in left["api.blood"] and {**left, "api.blood": left["api.blood"].replace(mark, "")} == one
-    add("Tag", "tags", "name:text")
+    add("Tag", "tags", "name:text", "--writers", "admin")
     assert "Tags.migration(4)," in files()["api.blood"]
+    notes = folder / "app/notes.blood"
+    sample = notes.read_text()
+    notes.write_text(sample + "\nshareable struct Shelf {}\n")
     other = folder / "app/reports/other.blood"
     other.parent.mkdir()
-    for use in ('const MOST: str = "SELECT count(*) FROM notes"', "fn short(note: Note) -> str { note.text }", "fn first() -> sql.Migration { Notes.migration(1) }"):
+    for use in ('const MOST: str = "SELECT count(*) FROM notes"', "fn short(note: Note) -> str { note.text }", "fn first() -> sql.Migration { Notes.migration(1) }", "fn shelf() -> Shelf { Shelf {} }"):
         other.write_text(f"namespace app\n\n{use}\n")
         refused(use)
     shutil.rmtree(other.parent)
-    api = folder / "app/api.blood"
+    notes.write_text(sample)
     text = api.read_text()
     api.write_text(text.replace("Notes.migration(1),\n        ", "Notes.migration(1), "))
     refused("not alone on its line")

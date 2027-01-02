@@ -15,7 +15,7 @@ const RESERVED: str = "add all alter analyse analyze and any array as asc assert
 /// Types and traits that a type of the same name would hide.
 const BUILT_IN: str = "Clone Copy Default Drop Eq Err Fn Hash Map None Ok Option Ord Result Self Set Show Some String Substring Vec"
 
-const SOURCE: str = r#"/// @Service@ that @whose@.
+const SOURCE: str = r#"/// @Service@ @whose@.
 namespace app
 
 @derive(@copy@sql.Row, std.Json)
@@ -176,6 +176,9 @@ const LINK_TESTS: str = r##"            assert http.call(.Get, "/@table@?@link@=
             assert http.call(.Put, "/@table@/1", ada, r#"{@wrong@}"#).status == 404
 "##
 
+/// The script recognizes a table that all users share by this text in its first line.
+const ALL_READ: str = "that everyone who is signed in reads"
+
 /// What a table without an owner has instead. The order matters: the longer texts come first.
 const SHARED: [(str, str); 10] = [
     ("; CREATE INDEX @table@_owner ON @table@(owner, id)", ""),
@@ -184,8 +187,8 @@ const SHARED: [(str, str); 10] = [
     ("(owner, ", "("),
     ("VALUES($$owner, ", "VALUES("),
     ("SELECT $$owner, ", "SELECT "),
-    ("owner TEXT NOT NULL, ", ""),
-    ("owner: str, ", ""),
+    (", owner TEXT NOT NULL", ""),
+    ("{ id: i64, owner: str, ", "{ id: i64, "),
     ("        let mine = boot.query.eq(table.owner, owner)\n", ""),
     (" mine, sort", " sql\"1 = 1\", sort"),
 ]
@@ -301,10 +304,12 @@ fn definition(files: Vec<File>, table: str) -> Option<str> {
     .None
 }
 
+fn has_owner(columns: str) -> bool { columns.split(", ").any(|column| column.trim().starts_with("owner ")) }
+
 /// Whether this script made `table` for all users: no owner, and a role to change it.
 fn is_shared(files: Vec<File>, table: str) -> bool {
     let columns = definition(files, table) ?? ""
-    !columns.contains("owner ") && files.any(|f| f.path == "app/$table.blood" && f.text.contains("boot.auth.user_with_role("))
+    !has_owner(columns) && files.any(|f| f.path == "app/$table.blood" && f.text.contains(ALL_READ) && f.text.contains("boot.auth.user_with_role("))
 }
 
 /// Statements that give a test a row of ada with id 1 and one of bob with id 2 in `table`, and the rows they link to.
@@ -314,7 +319,7 @@ fn rows(files: Vec<File>, table: str, mut done: Vec<str>) -> str fails { Refused
     let columns = definition(files, table) ?? fail Refused { reason: "`$table` is not a type or a table. Use text, int, bool or a table in app/" }
     let text = ""
     let owned = !is_shared(files, table)
-    if owned && !columns.split(", ").any(|column| column.trim().starts_with("owner ")) { fail Refused { reason: "`$table` has no `owner` column, so a link could reach rows of another user" } }
+    if owned && !has_owner(columns) { fail Refused { reason: "`$table` has no `owner` column, so a link could reach rows of another user" } }
     let (names, ada, bob) = if owned { ("owner, ", "'ada', ", "'bob', ") } else { ("", "", "") }
     for column in columns.split(", ") {
         let words = column.trim().split(" ")
@@ -486,7 +491,7 @@ fn add(given: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { Refused, std
         ("host", if postgres { "std.sys.Host, std.tasks.PoolTasks, crypto.awslc.Sys, crypto.awslc.Live, tls.awslc.Sys, tls.awslc.Live" } else { "std.sys.Host" }),
         ("pool", if postgres { "        let pool = test_database(\"$table\")?\n        defer pool.close()\n" } else { "" }),
         ("database", if postgres { "sql.pg.Pooled(pool)" } else { "sql.sqlite.MemoryWith(.{ migrations: migrations() })" }),
-        ("whose", if flag { "everyone who is signed in reads, and the role `$role` changes" } else { "belong to the caller" }),
+        ("whose", if flag { "$ALL_READ, and the role `$role` changes" } else { "that belong to the caller" }),
         ("reader", if flag { "let _ = boot.auth.user(auth)?" } else { "let owner = boot.auth.user(auth)?" }),
         ("writer", if flag { "let _ = boot.auth.user_with_role(auth, \"$role\")?" } else { "let owner = boot.auth.user(auth)?" }),
         ("forbidden", if flag { "boot.auth.Forbidden, " } else { "" }),
