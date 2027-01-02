@@ -11,6 +11,7 @@ Blood Boot is a set of small, independent modules on top of Blood's own `http` a
 |---|---|
 | `boot.web` | `serve` with a clean stop, `serve_threads` for several requests at once, `Cors` for web pages on other origins, `Logged` for a log of each request, `Traced` for calls to other services, and `Health`, which answers `/healthz` |
 | `boot.auth` | `Tokens` and `Guard`: bearer tokens, checked before a handler runs. `Provider`: tokens of an [identity provider](#accept-tokens-of-an-identity-provider). `Limited`: a limit of requests per user, see [Deploy](#deploy) |
+| `boot.describe` | The API as an [OpenAPI document](#describe-the-api-as-openapi) for other languages and tools, or as short JSON |
 | `boot.metrics` | Requests, errors and times by route for Prometheus. See [Deploy](#deploy) |
 | `boot.data` | `stored`, `found` and `text`: database results and input as 404, 409, 422, 500 or 503. `Problems`: every wrong field in one 422. `Logged`: failed SQL in the log |
 
@@ -105,6 +106,28 @@ The templates read fixed tokens from `API_TOKENS`. To let users sign in with a s
 3. Create `boot.auth.Keys` once, and replace `boot.auth.Tokens(...)` with `boot.auth.Provider(...)`. `Guard` and `boot.auth.user` stay as they are. In `main`, replace `boot.auth.InvalidTokens` with `boot.auth.KeysUnavailable`.
 
 Pages must send the access token for your API, not the ID token. The name of the user is the `sub` of the token, so existing rows of `API_TOKENS` users do not belong to them. Run more than one thread if you can, because one waits while the service asks for keys. Tell the user that Blood calls its `jwt` package unaudited and not for production, and let them decide.
+
+## Describe the API as OpenAPI
+
+Other languages can generate a client from an OpenAPI document, and API tools can read it. `boot.describe` is not part of the templates:
+
+1. Add `boot.describe` to `app/package.blood` like `boot.data`, with the path `packages/describe`. Run `blood pkg lock`.
+2. Write `@derive(http.Api, boot.describe.Typed)` on `service Api`, and add `std.JsonSchema` next to `std.Json` on each type in it. The compiler names the types you miss. A query struct needs `std.Json` and `std.JsonSchema` too.
+3. In `main`, put this before the check for unknown commands, and add `boot.describe.Unsupported` to what `main` fails with:
+
+   ```blood
+   if args == ["openapi"] {
+       let document = match try boot.describe.openapi(Api.Http.contract(), Api.types(), "1.0.0") {
+           .Ok(json) => json,
+           .Err(e) => { std.sys.Stdio.eprintln(e.reason); fail e },
+       }
+       std.sys.Stdio.write_out(document)?
+       return
+   }
+   ```
+4. Do step 2 for each service behind `@http.mount` as well, such as those that `add_resource.blood` wrote, and name it here: `Api.types().mounted("/tasks", Tasks.types())`.
+
+`server openapi` then prints the document and needs no settings and no database. Write it again after each change of the API. Read what it [leaves out](https://github.com/karademirmustafa/blood-boot/tree/main/experiments/openapi#limits), such as the body of a 422.
 
 ## Avoid these mistakes
 

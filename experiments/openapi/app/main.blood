@@ -1,0 +1,82 @@
+/// Tasks with an OpenAPI document, from which a client in another language is generated.
+namespace app
+
+@derive(sql.Row, std.Json, std.JsonSchema)
+struct Task { id: i64, title: str, minutes: Option<i64> }
+
+@derive(std.Json, std.JsonSchema)
+struct Task.Input { title: str, minutes: Option<i64> }
+
+@derive(http.Query, std.Json, std.JsonSchema)
+struct Page { limit: i64 = 20, title: Option<str> }
+
+@derive(http.Api, boot.describe.Typed)
+service Tasks {
+    /// The caller's tasks, oldest first.
+    @http.get(path: "/tasks")
+    @http.headers(auth: "Authorization")
+    @http.query_struct(page)
+    fn list_tasks(auth: Option<str>, page: Page) -> Vec<Task> fails { boot.auth.Denied, boot.data.Database }
+
+    @http.post(path: "/tasks", status: 201)
+    @http.headers(auth: "Authorization")
+    @http.body(input)
+    fn create_task(auth: Option<str>, input: Task.Input) -> Task fails { boot.auth.Denied, boot.data.Invalid, boot.data.Database }
+
+    @http.get(path: "/tasks/{id}")
+    @http.headers(auth: "Authorization")
+    fn get_task(auth: Option<str>, id: i64) -> Task fails { boot.auth.Denied, std.NotFound, boot.data.Database }
+
+    @http.delete(path: "/tasks/{id}", status: 204)
+    @http.headers(auth: "Authorization")
+    fn delete_task(auth: Option<str>, id: i64) fails { boot.auth.Denied, std.NotFound, boot.data.Database }
+}
+
+layer Tasks.Live: Tasks needs { boot.auth.Auth, sql.Db, std.Log } {
+    fn list_tasks(auth: Option<str>, page: Page) -> Vec<Task> fails { boot.auth.Denied, boot.data.Database } {
+        let owner = boot.auth.user(auth)?
+        let Page { limit, title } = page
+        boot.data.stored(try sql"SELECT id, title, minutes FROM tasks WHERE owner = $owner AND ($title IS NULL OR title = $title) ORDER BY id LIMIT $limit".query_as<Task>())?
+    }
+
+    fn create_task(auth: Option<str>, input: Task.Input) -> Task fails { boot.auth.Denied, boot.data.Invalid, boot.data.Database } {
+        let owner = boot.auth.user(auth)?
+        let title = boot.data.text(input.title, 200)?
+        let minutes = input.minutes
+        boot.data.stored(try sql"INSERT INTO tasks(owner, title, minutes) VALUES($owner, $title, $minutes) RETURNING id, title, minutes".returning_one<Task>())?
+    }
+
+    fn get_task(auth: Option<str>, id: i64) -> Task fails { boot.auth.Denied, std.NotFound, boot.data.Database } {
+        let owner = boot.auth.user(auth)?
+        boot.data.found(try sql"SELECT id, title, minutes FROM tasks WHERE id = $id AND owner = $owner".query_opt<Task>())?
+    }
+
+    fn delete_task(auth: Option<str>, id: i64) fails { boot.auth.Denied, std.NotFound, boot.data.Database } {
+        let owner = boot.auth.user(auth)?
+        if boot.data.stored(try sql"DELETE FROM tasks WHERE id = $id AND owner = $owner".exec())? == 0 { fail std.NotFound {} }
+    }
+}
+
+@derive(Copy)
+struct UnknownCommand {}
+
+/// `app openapi` prints the document. `app <port> <file>` serves and creates the database in a new file.
+pub fn main() fails { UnknownCommand, std.Malformed, std.Overflow, boot.auth.InvalidTokens, boot.describe.Unsupported, std.sys.IoError, http.RouteConflict, sql.Error } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args == ["openapi"] {
+            let document = match try boot.describe.openapi(Tasks.Http.contract(), Tasks.types(), "1.0.0") {
+                .Ok(json) => json,
+                .Err(e) => { std.sys.Stdio.eprintln(e.reason); fail e },
+            }
+            std.sys.Stdio.write_out(document)?
+            return
+        }
+        if args.len() != 2 { fail UnknownCommand {} }
+        let port = std.num.parse_u64(args[0])?.to_u16()
+        provide { std.Log.Null, log.Stderr(.{}), sql.sqlite.Open(args[1], .{}), boot.data.Logged, boot.auth.Tokens(std.Redacted.new("ada=ada-token,bob=bob-token")) } {
+            sql"CREATE TABLE tasks(id INTEGER PRIMARY KEY, owner TEXT NOT NULL, title TEXT NOT NULL, minutes INTEGER)".exec()?
+            provide { Tasks.Live, Tasks.Http.App, boot.auth.Guard } { boot.web.serve("127.0.0.1", port)? }
+        }
+    }
+}

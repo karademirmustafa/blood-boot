@@ -1,0 +1,210 @@
+namespace boot.describe
+
+/// `reason` names the operation and what is wrong with it.
+@derive(Eq, Show)
+pub struct Unsupported { pub reason: str }
+
+const NO_TYPES: str = "has no types. Add those of a mounted service with `mounted`"
+
+fn unsupported(e: http.EndpointContract, why: str) -> Unsupported { Unsupported { reason: "${e.method.name()} ${e.path} $why" } }
+
+/// `contract` as an OpenAPI 3.1 document for `version` of the service.
+/// An `Authorization` header becomes a bearer token, and a query struct one parameter per field.
+/// Operations of a mounted service get its name in front, such as `Tasks_list`, because each name may occur once.
+/// Every operation also has a `default` response, because Blood itself can refuse a request.
+pub fn openapi(contract: http.ApiContract, types: Types, version: str) -> str fails { Unsupported } {
+    let paths = std.json.object()
+    let done: Vec<str> = []
+    let ids: Vec<str> = []
+    for first in contract.endpoints {
+        if done.contains(first.path) { continue }
+        done.push(first.path.clone())
+        let methods = std.json.object()
+        for e in contract.endpoints {
+            if e.path == first.path { methods.push(method(e)?, operation(e, types, mut ids)?) }
+        }
+        paths.push(first.path, std.json.ObjectBuilder.finish(move methods))
+    }
+    let schemas = std.json.object()
+    let named: Vec<str> = []
+    push_schemas(types, mut named, mut schemas)
+    let bearer = object([("type", string("http")), ("scheme", string("bearer"))])
+    std.json.encode(object([
+        ("openapi", string("3.1.0")),
+        ("info", object([("title", string(contract.name)), ("version", string(version))])),
+        ("paths", std.json.ObjectBuilder.finish(move paths)),
+        ("components", object([
+            ("schemas", std.json.ObjectBuilder.finish(move schemas)),
+            ("securitySchemes", object([("bearer", bearer)])),
+        ])),
+    ]))
+}
+
+fn push_schemas(types: Types, mut named: Vec<str>, mut out: std.json.ObjectBuilder) {
+    for o in types.operations {
+        for t in o.types {
+            if t.name.len() == 0 || named.contains(t.name) { continue }
+            named.push(t.name.clone())
+            out.push(t.name, t.schema)
+        }
+    }
+    for m in types.mounted { push_schemas(m.types, mut named, mut out) }
+}
+
+fn method(e: http.EndpointContract) -> str fails { Unsupported } {
+    match e.method {
+        .Connect | .Query => fail unsupported(e, "has a method that OpenAPI 3.1 does not know"),
+        _ => e.method.name().lower(),
+    }
+}
+
+fn operation(e: http.EndpointContract, types: Types, mut ids: Vec<str>) -> std.json.Value fails { Unsupported } {
+    let op = std.json.object()
+    let (id, known) = find(types, e, e.path) ?? fail unsupported(e, NO_TYPES)
+    if ids.contains(id) { fail unsupported(e, "shares the name $id with another operation") }
+    op.push("operationId", string(id))
+    ids.push(id)
+    if e.summary.len() > 0 { op.push("summary", string(e.summary)) }
+    let parameters: Vec<std.json.Value> = []
+    for p in e.params {
+        if p.wildcard { fail unsupported(e, "has a wildcard, which OpenAPI does not know") }
+        match p.location {
+            .Header if p.wire_name.lower() == "authorization" => op.push("security", list([object([("bearer", list([]))])])),
+            .Body => op.push("requestBody", body("application/json", schema(p.type_name, type_of(e, known, p.name)?))),
+            .Form => op.push("requestBody", body("application/x-www-form-urlencoded", schema(p.type_name, type_of(e, known, p.name)?))),
+            // With `@http.body` or `@http.form` beside it, that one says more.
+            .RawBody => if !e.params.any({ q => q.location is .Body | .Form }) { op.push("requestBody", body("application/octet-stream", object([]))) },
+            _ => push_parameters(mut parameters, p, type_of(e, known, p.name)?),
+        }
+    }
+    // The contract leaves out what stands in the path of a mount. The service that mounts checks it.
+    for piece in e.path.split("{") {
+        let cut = piece.split_once("}") ?? continue
+        if !e.params.any({ p => p.location is .Path && p.wire_name == cut.before }) {
+            parameters.push(parameter(cut.before, .Path, std.JsonSchema.json_schema<str>(), true))
+        }
+    }
+    op.push("parameters", list(move parameters))
+    op.push("responses", responses(e, known)?)
+    std.json.ObjectBuilder.finish(move op)
+}
+
+/// `path` is the rest of the path below the mounts passed so far.
+fn find(types: Types, e: http.EndpointContract, path: str) -> Option<(str, view Operation)> {
+    for i in 0..types.mounted.len() {
+        let prefix = types.mounted[i].path
+        if path != prefix && !path.starts_with("$prefix/") { continue }
+        if find(types.mounted[i].types, e, path[prefix.len()..]) is .Some(found) {
+            let (id, operation) = found
+            return .Some((if id == e.operation { "${types.mounted[i].types.service}_$id" } else { id }, operation))
+        }
+    }
+    for i in 0..types.operations.len() {
+        if types.operations[i].name == e.operation { return .Some((e.operation.clone(), types.operations[i])) }
+    }
+    .None
+}
+
+fn type_of(e: http.EndpointContract, known: Operation, input: str) -> view Type fails { Unsupported } {
+    for i in 0..known.types.len() { if known.types[i].input == input { return known.types[i] } }
+    fail unsupported(e, NO_TYPES)
+}
+
+fn push_parameters(mut out: Vec<std.json.Value>, p: http.ParamContract, t: Type) {
+    if p.location is .Query && t.schema.get_view("properties") is .Some(.Object { keys, values }) {
+        for i in 0..keys.len() {
+            out.push(parameter(keys.get(i), p.location, without_null(values.get(i)), is_required(t.schema, keys.get(i))))
+        }
+        return
+    }
+    out.push(parameter(p.wire_name, p.location, schema(inside(p.type_name, "Option<") ?? p.type_name.clone(), t), p.required))
+}
+
+fn parameter(name: str, location: http.ParamIn, move schema: std.json.Value, required: bool) -> std.json.Value {
+    object([("name", string(name)), ("in", string(place(location))), ("required", .Bool { value: required }), ("schema", schema)])
+}
+
+/// A parameter is missing or has a value. It is never `null`.
+fn without_null(schema: std.json.Value) -> std.json.Value {
+    let .Object { keys, values } = schema else { return schema.clone() }
+    let out = std.json.object()
+    for i in 0..keys.len() {
+        let value = match values.get(i) {
+            .List { items } if keys.get(i) == "type" && items.len() == 2 => items.get(0).clone(),
+            other => other.clone(),
+        }
+        out.push(keys.get(i), value)
+    }
+    std.json.ObjectBuilder.finish(move out)
+}
+
+fn is_required(schema: std.json.Value, field: str) -> bool {
+    let .Some(.List { items }) = schema.get_view("required") else { return false }
+    for i in 0..items.len() {
+        if items.get(i) is .Str { value } && value == field { return true }
+    }
+    false
+}
+
+fn responses(e: http.EndpointContract, known: Operation) -> std.json.Value fails { Unsupported } {
+    // Sorted, because the compiler does not promise an order.
+    let failures = known.failures.clone()
+    failures.sort()
+    let statuses: Vec<(u16, str)> = []
+    for i in 0..failures.len() {
+        let (status, name) = failures[i].clone()
+        if i > 0 && failures[i - 1] == failures[i] { continue }
+        if i > 0 && failures[i - 1].0 == status {
+            let last = statuses.len() - 1
+            statuses[last].1 = "${statuses[last].1}, $name"
+        } else {
+            statuses.push((status, name))
+        }
+    }
+    let out = std.json.object()
+    if e.response_type != "Response" { out.push("${e.status}", success(e, known)?) }
+    for (status, names) in statuses { out.push("$status", object([("description", string(names))])) }
+    out.push("default", object([("description", string("Any other answer"))]))
+    std.json.ObjectBuilder.finish(move out)
+}
+
+fn success(e: http.EndpointContract, known: Operation) -> std.json.Value fails { Unsupported } {
+    let description = string(http.reason(e.status))
+    let output = inside(e.response_type, "With<") ?? e.response_type.clone()
+    if output == "()" { return object([("description", description)]) }
+    let (media, shape) = match output {
+        "Vec<u8>" => ("application/octet-stream", object([])),
+        "str" => ("text/plain", object([("type", string("string"))])),
+        _ => ("application/json", schema(output, type_of(e, known, "")?)),
+    }
+    object([("description", description), ("content", content(media, move shape))])
+}
+
+fn body(media: str, move schema: std.json.Value) -> std.json.Value {
+    object([("required", .Bool { value: true }), ("content", content(media, move schema))])
+}
+
+fn content(media: str, move schema: std.json.Value) -> std.json.Value { object([(media.clone(), object([("schema", schema)]))]) }
+
+/// `t` inside the lists and options that `name` has around it.
+fn schema(name: str, t: Type) -> std.json.Value {
+    if inside(name, "Vec<") is .Some(item) { return object([("type", string("array")), ("items", schema(item, t))]) }
+    if inside(name, "Option<") is .Some(item) { return object([("anyOf", list([schema(item, t), object([("type", string("null"))])]))]) }
+    if t.name.len() > 0 { object([("$$ref", string("#/components/schemas/${t.name}"))]) } else { t.schema.clone() }
+}
+
+/// `Note` for `Vec<Note>` and `Vec<`.
+fn inside(name: str, wrapper: str) -> Option<str> {
+    if !name.starts_with(wrapper) { return .None }
+    .Some(name[wrapper.len()..name.len() - 1].clone())
+}
+
+fn string(value: str) -> std.json.Value { .Str { value: value.clone() } }
+
+fn object(fields: Vec<(str, std.json.Value)>) -> std.json.Value {
+    let out = std.json.object()
+    for (key, value) in fields { out.push(key, value) }
+    std.json.ObjectBuilder.finish(move out)
+}
+
+fn list(move items: Vec<std.json.Value>) -> std.json.Value { .List { items: items.items } }

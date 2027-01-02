@@ -1,0 +1,119 @@
+namespace boot.describe
+
+@derive(std.Json, std.JsonSchema)
+struct Item { text: str, due: Option<i64> }
+
+@derive(std.Json, std.JsonSchema)
+struct Item.Input { text: str }
+
+@derive(Copy, http.Query, std.Json, std.JsonSchema)
+struct Box.Input { size: u8 }
+
+@derive(Copy, http.Query, std.Json, std.JsonSchema)
+struct Filter { limit: i64 = 20, after: Option<i64>, kind: bool }
+
+@derive(Copy)
+enum Mixed { Busy, Closed, Full, Held { seconds: u32 } }
+
+impl http.Status for Mixed {
+    fn status(e: Self) -> u16 { match e { .Busy | .Full => 503, .Closed => 404, .Held { .. } => 423 } }
+}
+
+@derive(http.Api, Typed)
+service Items {
+    /// The caller's items.
+    @http.get(path: "/items")
+    @http.headers(auth: "Authorization", tenant: "X-Tenant")
+    @http.query_struct(filter)
+    fn list_items(auth: Option<str>, tenant: Option<str>, filter: Filter) -> Vec<Item>
+
+    @http.put(path: "/items/{id}", status: 204)
+    @http.body(item)
+    fn replace_item(id: i64, item: Item.Input) fails { std.NotFound, http.Answered, Mixed }
+
+    @http.post(path: "/boxes", status: 201)
+    @http.form(box)
+    fn add_box(box: Box.Input) -> Option<Vec<Item>>
+
+    @http.get(path: "/text")
+    fn read_text() -> http.With<str>
+
+    @http.get(path: "/raw")
+    fn read_raw() -> http.Response
+}
+
+@derive(http.Api, Typed)
+service Files {
+    @http.get(path: "/files/*path")
+    fn read_file(path: str) -> str
+}
+
+/// Has an operation with the same name as one of the service it mounts.
+@derive(http.Api, Typed)
+@http.Api(prefix: "/v1")
+service Outer {
+    @http.mount(path: "/teams/{team}")
+    fn inner(team: i64, mut at: http.At<Items.Http.Routes>) -> http.Response
+
+    @http.get(path: "/list")
+    fn list_items() -> str
+}
+
+/// The JSON of the document below `path`.
+fn part(path: [str]) -> str fails { Unsupported, std.json.Bad, std.NotFound } {
+    let found = std.json.Value.parse(openapi(Items.Http.contract(), Items.types(), "1.2.0")?)?
+    for key in path { found = found.get(key)? }
+    std.json.encode(found)
+}
+
+test "inputs become parameters, a bearer token and a body" {
+    assert part(["paths", "/items", "get", "summary"])? == "\"The caller's items.\""
+    assert part(["paths", "/items", "get", "security"])? == r##"[{"bearer":[]}]"##
+    assert part(["paths", "/items", "get", "parameters"])? == std.text.join([
+        r##"[{"name":"X-Tenant","in":"header","required":false,"schema":{"type":"string"}}"##,
+        r##"{"name":"limit","in":"query","required":false,"schema":{"type":"integer","default":20}}"##,
+        r##"{"name":"after","in":"query","required":false,"schema":{"type":"integer"}}"##,
+        r##"{"name":"kind","in":"query","required":true,"schema":{"type":"boolean"}}]"##,
+    ], ",")
+    assert part(["paths", "/boxes", "post", "requestBody"])? == r##"{"required":true,"content":{"application/x-www-form-urlencoded":{"schema":{"$ref":"#/components/schemas/Box.Input"}}}}"##
+}
+
+test "two types with the same short name stay apart" {
+    assert part(["paths", "/items/{id}", "put", "requestBody", "content", "application/json", "schema"])? == r##"{"$ref":"#/components/schemas/Item.Input"}"##
+    assert part(["components", "schemas", "Item.Input", "properties"])? == r##"{"text":{"type":"string"}}"##
+    assert part(["components", "schemas", "Box.Input", "properties"])? == r##"{"size":{"type":"integer","minimum":0,"maximum":255}}"##
+}
+
+test "answers have the type of the operation and the statuses of its failures" {
+    assert part(["paths", "/items", "get", "responses", "200", "content"])? == r##"{"application/json":{"schema":{"type":"array","items":{"$ref":"#/components/schemas/Item"}}}}"##
+    assert part(["paths", "/boxes", "post", "responses", "201", "content", "application/json", "schema", "anyOf"])? == r##"[{"type":"array","items":{"$ref":"#/components/schemas/Item"}},{"type":"null"}]"##
+    assert part(["paths", "/text", "get", "responses", "200", "content"])? == r##"{"text/plain":{"schema":{"type":"string"}}}"##
+    assert part(["paths", "/raw", "get", "responses"])? == r##"{"default":{"description":"Any other answer"}}"##
+    assert part(["paths", "/items/{id}", "put", "responses"])? == std.text.join([
+        r##"{"204":{"description":"No Content"}"##,
+        r##""404":{"description":"Mixed, NotFound"}"##,
+        r##""503":{"description":"Mixed"}"##,
+        r##""default":{"description":"Any other answer"}}"##,
+    ], ",")
+}
+
+test "operations of a mounted service keep their types and get a name of their own" {
+    let types = Outer.types().mounted("/v1/teams/{team}", Items.types())
+    let paths = std.json.Value.parse(openapi(Outer.Http.contract(), types, "1")?)?.get("paths")?
+    let inner = paths.get("/v1/teams/{team}/boxes")?.get("post")?
+    assert std.json.encode(inner.get("operationId")?) == "\"Items_add_box\""
+    assert std.json.encode(inner.get("parameters")?) == r##"[{"name":"team","in":"path","required":true,"schema":{"type":"string"}}]"##
+    let own = paths.get("/v1/list")?.get("get")?
+    assert std.json.encode(own.get("operationId")?) == "\"list_items\""
+    assert std.json.encode(own.get("responses")?.get("200")?.get("content")?) == r##"{"text/plain":{"schema":{"type":"string"}}}"##
+}
+
+test "what cannot be described is refused by name" {
+    assert reason(Files.Http.contract(), Files.types()) == "GET /files/*path has a wildcard, which OpenAPI does not know"
+    assert reason(Outer.Http.contract(), Outer.types()) == "GET /v1/teams/{team}/items has no types. Add those of a mounted service with `mounted`"
+    assert reason(Files.Http.contract(), Items.types()) == "GET /files/*path has no types. Add those of a mounted service with `mounted`"
+}
+
+fn reason(contract: http.ApiContract, types: Types) -> str {
+    match try openapi(contract, types, "1") { .Ok(_) => "", .Err(e) => e.reason.clone() }
+}
