@@ -6,6 +6,7 @@ import contextlib
 import json
 import os
 import re
+import resource
 import shutil
 import signal
 import socket
@@ -151,6 +152,51 @@ def check_log(project):
             assert "method=POST route=/notes http_status=500" in end, log
 
 
+def exchange(port, data):
+    """The status line for raw bytes. The server may answer and close before it has read them all."""
+    with socket.create_connection(("127.0.0.1", port), timeout=5) as client:
+        with contextlib.suppress(ConnectionError):
+            client.sendall(data)
+        return client.recv(4096).split(b"\r\n")[0]
+
+
+def check_limits(project):
+    """Oversized requests are refused, and clients that never finish theirs must not stop the others."""
+    with serving(project, stderr=subprocess.DEVNULL, preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_NOFILE, (100, 100))) as (_, base):
+        port = int(base.rsplit(":", 1)[1])
+        post = b"POST /notes HTTP/1.1\r\nHost: x\r\n"
+        assert b" 413 " in exchange(port, post + b"Content-Length: 1048577\r\n\r\n")
+        chunk = b"10000\r\n" + b"a" * 65536 + b"\r\n"
+        assert b" 413 " in exchange(port, post + b"Transfer-Encoding: chunked\r\n\r\n" + chunk * 17)
+        assert b" 431 " in exchange(port, post + b"X-Long: " + b"a" * 20000 + b"\r\n\r\n")
+        assert b" 431 " in exchange(port, post + b"X-A: b\r\n" * 32 + b"\r\n")
+        # Within the limits, the login refuses these.
+        assert b" 401 " in exchange(port, post + b"X-A: b\r\n" * 31 + b"\r\n")
+        assert b" 401 " in exchange(port, post + b"Content-Length: 1048576\r\n\r\n" + b"a" * 1048576)
+        slow = []
+        for _ in range(50):
+            slow.append(socket.create_connection(("127.0.0.1", port), timeout=5))
+            slow[-1].sendall(post)
+        assert status(f"{base}/healthz") == 200
+        # More connections than the limit for open files block everyone, until they end. Linux lets new ones wait, macOS resets them.
+        for _ in range(60):
+            slow.append(socket.create_connection(("127.0.0.1", port), timeout=5))
+        try:
+            status(f"{base}/healthz")
+            raise AssertionError("expected no answer")
+        except OSError:
+            pass
+        for client in slow:
+            client.close()
+        for _ in range(50):
+            with contextlib.suppress(ConnectionError, urllib.error.URLError):
+                assert status(f"{base}/healthz") == 200
+                break
+            time.sleep(0.1)
+        else:
+            raise AssertionError("the server did not recover")
+
+
 def check_server(project):
     with serving(project) as (server, base):
         headers = {"Authorization": "Bearer secret", "Content-Type": "application/json"}
@@ -202,6 +248,7 @@ def main(compiler, template):
         check_log(project)
         run(project / "server", "migrate", cwd=project)
         check_server(project)
+        check_limits(project)
         if "postgres" in template.name:
             test_tls.check(project / "server")
     print(f"The skill's {template.name} and the resources added to it work as a project of their own")
