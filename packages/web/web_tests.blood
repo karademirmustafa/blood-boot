@@ -84,6 +84,11 @@ test "an instance is ready while its check passes and no stop has begun" {
         run.ready_until.store(std.sys.Clock.now() + 1, .Release)
         assert status(run, "/readyz") == 200
         assert status(run, "/") == 401
+        // The next check is overdue.
+        std.sys.Clock.Test.advance(std.time.nanos(1))
+        assert status(run, "/readyz") == 503
+        run.ready_until.store(std.sys.Clock.now() + 1, .Release)
+        assert status(run, "/readyz") == 200
         run.leaving.store(true, .Release)
         assert status(run, "/readyz") == 503
         ended(move run)?

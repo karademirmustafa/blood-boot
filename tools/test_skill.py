@@ -292,6 +292,12 @@ def check_ready(project):
         assert status(urllib.request.Request(f"{base}/notes", headers={"Authorization": "Bearer secret"})) == 200
         assert server.wait(timeout=10) == 0
         assert 2.5 < time.monotonic() - begun < 5
+    with serving(project, {"STOP_DELAY": "60"}) as (server, base):
+        server.send_signal(signal.SIGTERM)
+        while status(f"{base}/readyz") != 503:
+            time.sleep(0.02)
+        server.send_signal(signal.SIGTERM)
+        assert server.wait(timeout=10) == 0
     print("Seconds until /readyz showed the start, cut, back, silent, back and stop:", *(f"{t:.1f}" for t in times))
 
 

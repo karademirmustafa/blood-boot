@@ -171,7 +171,8 @@ const CHECK_COUNTS_NS: u64 = 4_000_000_000
 
 /// Like `serve_threads`, for an instance behind something that asks `/readyz` before it sends requests. Needs the layer `Ready`.
 /// `check` says whether the instance can work, such as whether its database answers. It runs every second on a thread of its own, so
-/// that asking is cheap and never waits. It should end within 2 seconds, for example through `with_timeout`. A change is logged.
+/// asking does not run it. A change is logged. It should end within 2 seconds, for example through `with_timeout`.
+/// The stop waits for a running check, so one that never ends keeps the process from ending.
 /// After a signal, it goes on serving for `stop_delay` seconds, while `/readyz` already answers 503. A second signal ends that wait.
 pub fn serve_checked(host: str, port: u16, threads: u64, stop_delay: u64, check: || -> bool from {}, worker: |Run| -> () from {}) needs { std.Log, std.sys.Clock, std.sys.Net, std.sys.Signals, std.tasks.Tasks } fails { ThreadFailed, std.Malformed, std.sys.IoError } {
     let signals = std.sys.Signals.open([.Int, .Term])?
