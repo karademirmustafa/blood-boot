@@ -10,6 +10,7 @@ struct Task { key: str, title: str, outcome: str }
 
 fn read_tasks(root: str) -> Vec<Task> needs { std.sys.Fs } fails { Refused, std.sys.IoError, std.Malformed } {
     let rows = read_json(std.path.join(root, "tools/backlog.json"))?
+    if entries(rows).any({ row => row.len() != 3 }) { fail Refused { reason: "tools/backlog.json: each task is a key, a title and an outcome" } }
     [Task { key: cell(row, 0), title: cell(row, 1), outcome: cell(row, 2) } for row in entries(rows)]
 }
 
@@ -78,7 +79,8 @@ fn github(args: Vec<str>) -> std.json.Value needs { std.sys.Process } fails { Re
     std.json.Value.parse(done.stdout) catch { _ => fail Refused { reason: "GitHub did not answer with JSON" } }
 }
 
-fn fill_queue(tasks: Vec<Task>, apply: bool) needs { std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { Refused, std.sys.IoError } {
+fn fill_queue(tasks: Vec<Task>, apply: bool) needs { std.sys.Env, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { Refused, std.sys.IoError } {
+    if apply && std.sys.Env.var("BLOOD_BOOT_QUEUE_ENABLED") != .Some("true") { fail Refused { reason: "Only the workflow opens issues" } }
     let problems = task_problems(tasks)
     if !problems.is_empty() { fail Refused { reason: std.text.join(problems, "\n") } }
     let items: Vec<std.json.Value> = []

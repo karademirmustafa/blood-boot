@@ -1,8 +1,8 @@
-/// The checks of this repository that need no build: messages, agent files, documentation and the task list.
+/// The checks of the repository itself: messages, agent files, documentation, the task list and the compiler.
 /// Run it in this directory: ../../.blood-toolchain/blood run -- --help
 namespace boot.checks
 
-/// Checks of the repository that need no build
+/// Checks of the repository itself
 @derive(cli.Command)
 @cli.Command(name: "checks")
 enum Command {

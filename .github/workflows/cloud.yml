@@ -55,6 +55,8 @@ jobs:
               if path.startswith(('.','tools/','AGENTS.md','CLAUDE.md','docs/REVIEW.md','version.txt','CHANGELOG.md')) or path.endswith(('.key','.pem','.p12')):
                   raise SystemExit('Sensitive change requires manual review')
           PY
+          # Git does not see the compiler, so the agent could have changed it.
+          rm -rf .blood-toolchain && sh tools/install-blood.sh .blood-toolchain
           (cd tools/checks && ../../.blood-toolchain/blood run -- files)
           git diff --cached > "$RUNNER_TEMP/changes"
           test "$(wc -c < "$RUNNER_TEMP/changes")" -lt 90000

@@ -25,6 +25,7 @@ jobs:
         working-directory: tools/checks
         env:
           GH_TOKEN: ${{ github.token }}
+          BLOOD_BOOT_QUEUE_ENABLED: ${{ vars.BLOOD_BOOT_QUEUE_ENABLED }}
         run: |
           set -o pipefail
           ../../.blood-toolchain/blood run -- queue --apply | tee -a "$GITHUB_STEP_SUMMARY"

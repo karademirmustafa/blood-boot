@@ -4,6 +4,8 @@ namespace boot.checks
 const PIN: str = "tools/toolchain.json"
 const HOSTS: [str; 3] = ["linux-x86_64", "linux-arm64", "macos-arm64"]
 const UPSTREAM: str = "https://github.com/anomalyco/blood"
+/// The modules and the probe must name it.
+const NAMED: [str; 2] = ["workspace.blood", "experiments/toolchain/package.blood"]
 /// Moskito's example keeps its own version.
 const OWN_VERSION: str = "experiments/addresses/moskito/"
 
@@ -14,6 +16,7 @@ fn pin_problems(root: str, files: Vec<str>) -> Vec<str> needs { std.sys.Fs } fai
     for file in files {
         if file.starts_with(OWN_VERSION) { continue }
         let text = std.sys.Fs.read_text(std.path.join(root, file))?
+        if NAMED.any({ name => name == file }) && !text.contains("toolchain: \"") { problems.push("$file must need the compiler of $PIN") }
         // Not every package names a version. cli/templates.blood names it once for each template.
         if text.split("toolchain: \"").len() != text.split("toolchain: \"$version\"").len() { problems.push("$file needs another compiler than $PIN") }
     }

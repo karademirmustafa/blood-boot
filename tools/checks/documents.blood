@@ -43,7 +43,7 @@ fn parts(text: str) -> (Vec<str>, Vec<Block>) {
     (prose, blocks)
 }
 
-fn ends_link(b: u8) -> bool { b == 41 || b == 62 || b == 32 || b == 9 }
+fn ends_link(b: u8) -> bool { b == 41 || b == 62 || b == 32 || b == 9 || b == 13 }
 
 /// Until a space or the end of the link.
 fn target(text: str) -> str {

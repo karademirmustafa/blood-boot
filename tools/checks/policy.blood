@@ -21,7 +21,7 @@ fn first_word(text: str) -> str {
 
 /// A signature can be wrapped, so each line is read with the next three.
 fn is_signed(text: str) -> bool {
-    let lines = text.lower().replace("\t", " ").replace("\r", " ").replace("\u{a0}", " ").split("\n")
+    let lines = text.lower().replace("\u{a0}", " ").split("\n").map { line => std.text.join(line.split_whitespace(), " ") }
     for i in 0..lines.len() { if is_signature(std.text.join(lines.slice(i, std.num.min(i + 4, lines.len())), " ")) { return true } }
     false
 }
@@ -81,6 +81,7 @@ fn agent_files(root: str) -> Vec<str> needs { std.sys.Fs } fails { Refused, std.
     if !std.sys.Fs.read_text(std.path.join(root, ".aider.conf.yml"))?.split("\n").contains("read: AGENTS.md") { problems.push(".aider.conf.yml must read AGENTS.md") }
     let attribution = member(read_json(std.path.join(root, ".claude/settings.json"))?, ["attribution"])
     if attribution.len() != 2 || ["commit", "pr"].any({ key => text_at(attribution, key) != .Some("") }) { problems.push(".claude/settings.json must have an empty attribution for commit and pr, and nothing else") }
+    if !std.sys.Fs.read_text(std.path.join(root, ".claude/agents/blood-reviewer.md"))?.contains("docs/REVIEW.md") { problems.push(".claude/agents/blood-reviewer.md must name docs/REVIEW.md") }
     problems
 }
 

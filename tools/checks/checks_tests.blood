@@ -27,22 +27,23 @@ fn named(problems: Vec<str>, word: u64) -> str { std.text.join([problem.split(" 
 
 test "agent files and the compiler have one source" {
     provide { std.sys.MemFs } {
-        let files: Vec<str> = ["workspace.blood", "cli/package.blood", "tools/checks/package.blood", "experiments/addresses/moskito/workspace.blood"]
+        let files: Vec<str> = ["workspace.blood", "cli/package.blood", "tools/checks/package.blood", "experiments/toolchain/package.blood", "experiments/addresses/moskito/workspace.blood"]
         let zeros = std.text.repeat("0", 64)
         for (path, text) in [
             ("r/CLAUDE.md", "@AGENTS.md\n"), ("r/.gemini/settings.json", "{\"context\": {\"fileName\": [\"AGENTS.md\"]}}"), ("r/.aider.conf.yml", "read: AGENTS.md\n"),
             ("r/.claude/settings.json", "{\"attribution\": {\"commit\": \"\", \"pr\": \"\"}}"),
+            ("r/.claude/agents/blood-reviewer.md", "Follow docs/REVIEW.md"), ("r/experiments/toolchain/package.blood", "toolchain: \"1.2.3\""),
             ("r/workspace.blood", "toolchain: \"1.2.3\""), ("r/cli/package.blood", "toolchain: \"1.2.3\""), ("r/tools/checks/package.blood", "name: \"x\""), ("r/experiments/addresses/moskito/workspace.blood", "toolchain: \"1.0.0\""),
             ("r/tools/toolchain.json", "{\"version\": \"1.2.3\", \"source\": \"https://x/v1.2.3/\", \"tag_commit\": \"${zeros[0..40]}\", \"sha256\": {\"linux-x86_64\": \"$zeros\", \"linux-arm64\": \"$zeros\", \"macos-arm64\": \"$zeros\"}}"),
         ] { put(path, text)? }
         assert agent_files("r")?.is_empty() && pin_problems("r", files)?.is_empty()
         for (path, text) in [
             ("r/CLAUDE.md", "My own rules"), ("r/.gemini/settings.json", "{\"context\": {\"fileName\": [\"GEMINI.md\", \"AGENTS.md\"]}}"), ("r/.aider.conf.yml", "# read: AGENTS.md\n"),
-            ("r/.claude/settings.json", "{\"attribution\": {\"commit\": \"\", \"pr\": \"\", \"session\": true}}"), ("r/cli/package.blood", "toolchain: \"1.2.4\""),
+            ("r/.claude/settings.json", "{\"attribution\": {\"commit\": \"\", \"pr\": \"\", \"session\": true}}"), ("r/.claude/agents/blood-reviewer.md", "My own rules"), ("r/workspace.blood", ""), ("r/cli/package.blood", "toolchain: \"1.2.4\""),
             ("r/tools/toolchain.json", "{\"version\": \"1.2.3\", \"source\": \"https://x/v1.2.4/\", \"tag_commit\": \"main\", \"sha256\": {\"linux-x86_64\": \"$zeros\", \"linux-arm64\": \"${zeros[1..]}\"}}"),
         ] { put(path, text)? }
-        assert named(agent_files("r")?, 0) == "CLAUDE.md .gemini/settings.json .aider.conf.yml .claude/settings.json"
-        assert named(pin_problems("r", files)?, 0) == "cli/package.blood tools/toolchain.json: tools/toolchain.json: tools/toolchain.json: tools/toolchain.json:"
+        assert named(agent_files("r")?, 0) == "CLAUDE.md .gemini/settings.json .aider.conf.yml .claude/settings.json .claude/agents/blood-reviewer.md"
+        assert named(pin_problems("r", files)?, 0) == "workspace.blood cli/package.blood tools/toolchain.json: tools/toolchain.json: tools/toolchain.json: tools/toolchain.json:"
     }
 }
 
@@ -52,7 +53,7 @@ test "links lead to files and headings" {
         put("r/docs/b.md", "# One `two`, three!\n## Same\n## Same\n## A [link](x.md) in it ##\n```sh\n# not a heading\n```\n")?
         let own = "${OWN}blob/main/"
         let good = "[a](docs/b.md#one-two-three) [b](docs/b.md#same-1) [l](docs/b.md#a-link-in-it) [c](#top) [![d](docs)](docs) [e](https://example.com/x) `[f](gone)`\n[^1]: See this\n"
-        put("r/a.md", "# Top\n$good```\n[g](gone)\n```\n- x\n  ```\n  [i](gone)\n  ```\n[h](${own}docs/b.md#same)\n[j]: docs/b.md\n")?
+        put("r/a.md", "# Top\n$good```\n[g](gone)\n```\n- x\n  ```\n  [i](gone)\n  ```\n[h](${own}docs/b.md#same)\n[j]: docs/b.md\r\n")?
         assert broken("r", ["a.md", "docs/b.md"])?.filter { problem => !problem.contains("x.md") }.is_empty()
         let wrong: Vec<str> = ["gone.md", "docs/b.md#not-a-heading", "#nowhere", "../outside.md", "${own}gone.md", "${own}docs/b.md#gone"]
         put("r/a.md", "# Top\n${std.text.join(["[![x](docs)]($link)" for link in wrong], "\n")}\n[y]: gone-too.md\n```x``` [z](gone-three.md)\n```sh\n[u](gone-four.md)\n")?
