@@ -2,7 +2,7 @@
 
 [TASK.md](TASK.md) adds addresses to an existing customer API. We solved it with plain Blood, with [Moskito](https://github.com/DarthBenro008/moskito) and with Blood Boot. [acceptance.py](acceptance.py) checks each one over real sockets and knows nothing about the code.
 
-**Result** · All three pass. As a new project comes, Blood Boot serves 3.3 times the reads and 2.9 times the writes of Moskito. Once Moskito runs its handlers without worker threads, it is ahead: 23% on reads and 10% on writes with request logs on both sides. The lead comes from the SQLite package of its older compiler, not from its HTTP engine.
+**Result** · All three pass. With default settings, Blood Boot serves 2.6 times the reads and 2.3 times the writes of Moskito. Moskito's default uses 16 worker threads so that a slow handler delays nobody, and Blood Boot's does not. Without those threads Moskito is ahead, by 26% on reads and 5% on writes. Cheaper queries in the older Blood release it uses account for most of its lead on reads without request logs.
 
 ## Results
 
@@ -11,26 +11,26 @@
 | | Reads per second | Writes per second | Read p99 | Peak memory |
 |---|---|---|---|---|
 | **With request logs** | | | | |
-| Blood Boot, like a new project | 37,735 (36,181 to 37,764) | 21,453 (20,795 to 22,034) | 1.4 ms | 13.3 MB |
-| Moskito, like a new project | 11,293 (10,375 to 11,668) | 7,409 (6,908 to 7,873) | 6.0 ms | 16.1 MB |
-| Moskito, `workers: 0` | 46,549 (46,040 to 46,640) | 23,547 (22,779 to 23,587) | 0.9 ms | 16.0 MB |
+| Blood Boot, like a new project | 36,871 (32,859 to 38,123) | 22,418 (19,553 to 22,499) | 1.8 ms | 13.5 MB |
+| Moskito, like a new project | 14,269 (13,234 to 14,581) | 9,586 (9,160 to 9,700) | 3.7 ms | 16.7 MB |
+| Moskito, `workers: 0` | 46,373 (45,910 to 46,524) | 23,496 (23,484 to 24,063) | 1.0 ms | 16.1 MB |
 | **Without request logs** | | | | |
-| Blood Boot | 41,737 (39,012 to 41,941) | 22,187 (22,075 to 22,635) | 1.1 ms | 13.6 MB |
-| Blood Boot, `readers: 1` | 49,246 (48,643 to 49,591) | 20,785 (20,410 to 20,867) | 1.0 ms | 13.4 MB |
-| Moskito, `workers: 0` | 49,044 (48,513 to 49,050) | 24,338 (23,960 to 25,403) | 0.9 ms | 16.3 MB |
-| Plain Blood | 26,880 (26,782 to 27,914) | 16,523 (16,434 to 16,875) | 1.9 ms | 11.9 MB |
+| Blood Boot | 41,364 (41,359 to 41,645) | 23,833 (23,094 to 23,877) | 1.2 ms | 13.9 MB |
+| Blood Boot, `readers: 1` | 48,242 (46,478 to 48,659) | 20,661 (20,398 to 20,912) | 1.0 ms | 13.4 MB |
+| Moskito, `workers: 0` | 49,115 (49,040 to 49,166) | 24,639 (23,669 to 24,787) | 0.9 ms | 16.2 MB |
+| Plain Blood | 26,927 (26,556 to 26,984) | 17,242 (17,203 to 17,467) | 1.8 ms | 11.9 MB |
 
 - **Worker threads:** Moskito passes each request to one of 16 workers by default, so that a slow handler delays nobody else. `workers: 0` gives that up. Blood Boot's `serve` also handles one request at a time. `boot.web.serve_threads` is our answer to slow handlers and is not measured here.
-- **Why Moskito leads on reads:** each read makes two queries. One query without HTTP ([query.blood](query.blood)) costs 7.7 µs of CPU with the packages of Blood 0.0.30 and 6.0 µs with those of 0.0.25, which Moskito uses. Two times 1.7 µs is about the whole difference between the two servers. Moskito could not be built with 0.0.30.
-- **`readers: 1`:** gives reads a connection of their own. Reads are then level, and writes become 6% slower here and 12% in [earlier runs](../../docs/decisions/0001-independent-framework.md#what-a-database-read-costs). We keep the default. We also tried it in Moskito by hand: reads stayed the same and writes fell by almost half.
+- **Why tuned Moskito leads on reads:** without logs, a read takes 24.2 µs in Blood Boot and 20.4 µs in Moskito. Each read makes two queries, and one query without HTTP ([query.blood](query.blood)) costs 7.7 µs of CPU with Blood 0.0.30 and its packages, and 6.1 µs with Blood 0.0.25, which Moskito uses. That covers 3.2 of the 3.8 µs. Moskito could not be built with 0.0.30, so we cannot test this directly. With logs the gap is 5.5 µs, and we did not look into the rest of it or into writes.
+- **`readers: 1`:** gives reads a connection of their own. Reads are then almost level, and writes become 13% slower. We keep the default. We also tried it in Moskito by hand, in 5 rounds: reads went from 48,951 to 47,183 and writes from 24,458 to 13,634.
 
 | | Plain Blood | Blood Boot | Moskito |
 |---|---|---|---|
 | Compiler | 0.0.30 | 0.0.30 | 0.0.25 |
 | Starting app, lines | 114 | 76 | 188 |
 | Lines added for the task | 69 | 53 | 88 |
-| Check after an edit | 0.08 s | 0.08 s | 0.10 s |
-| Build after an edit | 2.4 s | 2.5 s | 5.4 s |
+| Check after an edit | 0.09 s | 0.08 s | 0.09 s |
+| Build after an edit | 1.2 s | 1.3 s | 4.4 s |
 | Binary | 5.3 MB | 5.4 MB | 6.5 MB |
 
 What limits these numbers:
@@ -46,15 +46,15 @@ What limits these numbers:
 | Goal | What we saw |
 |---|---|
 | Fast, verified development | The compiler answers in about 0.1 s in every version. Moskito adds generators, `explain` and API checks. We rewrote the address code it generated, which had no per-owner access, nested routes or trimming and limits bytes instead of characters. |
-| Safe defaults | Our first plain and prototype versions answered a malformed body before they checked the token. The `Guard` in Moskito had this right from the start. The acceptance checks now cover it. |
-| Performance | Without request logs, the prototype reaches 85% of the reads and 91% of the writes of tuned Moskito without an engine of its own. |
-| Easy deployment | Each version is one binary that links only to glibc and reads its settings from environment variables. The prototype and Moskito apply migrations with a separate command, which is safer with several instances. The prototype also has a [container](#container). |
-| Independent scaling | Each API runs without a web frontend. SQLite ties all three to one host. The prototype also runs as [two instances on PostgreSQL](#two-instances-on-postgresql). |
+| Safe defaults | Our first versions in plain Blood and Blood Boot answered a malformed body before they checked the token. The `Guard` in Moskito had this right from the start. The acceptance checks now cover it. |
+| Performance | Without request logs, Blood Boot reaches 84% of the reads and 97% of the writes of tuned Moskito without an engine of its own. |
+| Easy deployment | Each version is one binary that links only to glibc and reads its settings from environment variables. Blood Boot and Moskito apply migrations with a separate command, which is safer with several instances. Blood Boot also has a [container](#container). |
+| Independent scaling | Each API runs without a web frontend. SQLite ties all three to one host. Blood Boot also runs as [two instances on PostgreSQL](#two-instances-on-postgresql). |
 | AI-native | Not measured. It needs repeated agent runs with token counts. |
 
 ## Container
 
-One image serves the starting version of the prototype and updates its database. It runs without root or a shell, and works with a read-only file system.
+One image serves the starting version of Blood Boot's app and updates its database. It runs without root or a shell, and works with a read-only file system.
 
 ```sh
 docker build -f experiments/addresses/Dockerfile -t customers .
@@ -71,7 +71,7 @@ Docker's default security profile blocks `io_uring`, so the server falls back to
 
 ## Two instances on PostgreSQL
 
-The prototype passes the same acceptance checks as two instances on one PostgreSQL 16 database, with each request going to the other instance than the one before. That includes the upgrade from the starting version, a restart and a clean stop of both.
+The Blood Boot app passes the same acceptance checks as two instances on one PostgreSQL 16 database, with each request going to the other instance than the one before. That includes the upgrade from the starting version, a restart and a clean stop of both.
 
 [postgres.patch](postgres.patch) changes the dependencies, settings and start of the app, and `run.py` replaces the types of its id columns and takes the workspace and lock files from the [PostgreSQL example](../postgres/README.md). The handlers and their queries stay as they are. We did not measure this version. Use a new, empty database for each run.
 
@@ -91,7 +91,7 @@ python3 experiments/addresses/run.py .blood-toolchain/blood
 To include Moskito, build its CLI at [`df63ca4`](https://github.com/DarthBenro008/moskito/tree/df63ca43a578967bf6e4227321d16d0eda8e6b8b), run `moskito new sample` and pass that folder with Blood 0.0.25. `--measure` adds the timings and needs Linux and `wrk`.
 
 ```sh
-python3 experiments/addresses/run.py .blood-toolchain/blood --moskito sample path/to/blood-0.0.25 --measure
+python3 experiments/addresses/run.py .blood-toolchain/blood --moskito sample path/to/blood-0.0.25 --measure --seconds 4
 ```
 
 `run.py` adds the modules from [packages](../../packages/README.md) to `boot/`, so that folder does not build alone. Each folder holds the starting version and its patch of the same name holds the solution. `moskito/` and `moskito.patch` contain code generated by Moskito under its [MIT license](moskito/LICENSE).

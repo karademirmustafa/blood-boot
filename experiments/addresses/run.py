@@ -29,7 +29,7 @@ VARIANTS = {
     "boot-logged": [  # Like the template of the skill.
         ("std.Log.Null, boot.auth.Tokens", "boot.auth.Tokens"),
         (f"provide {{ {OPEN} }}", f"provide {{ std.Log.Null, log.Stderr(.{{}}), {OPEN}, boot.data.Logged }}"),
-        ("boot.auth.Guard, boot.web.Health", "boot.auth.Guard, boot.web.Logged, boot.web.Health"),
+        ("boot.auth.Guard, boot.web.Health", "boot.auth.Guard, boot.web.Cors([]), boot.web.Logged, boot.web.Health"),
     ],
     "boot-readers": [(OPEN, READERS)],
     "moskito-logged": [NO_WORKERS],
@@ -192,6 +192,7 @@ def main():
         with ThreadPoolExecutor(2) as pool:
             ready = {name: pool.submit(prepare, name, Path(tmp), os.path.abspath(compiler), vendor)
                      for name, (compiler, vendor) in chosen.items()}
+        # The pool has finished here, so no build disturbs the timings.
         for name, future in ready.items():
             project, base, server = future.result()
             acceptance.accept(str(server), str(base), app(name)[2], 2 if args.postgres else 1)
