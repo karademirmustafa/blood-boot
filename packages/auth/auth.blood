@@ -8,21 +8,69 @@ impl http.Status for Denied {
     fn status(_: Self) -> u16 { 401 }
 }
 
-pub shareable service Auth { fn user(header: Option<str>) -> str fails { Denied } }
+/// The caller is known, but may not do this.
+@derive(Copy, Eq, Show)
+pub struct Forbidden {}
+
+impl http.Status for Forbidden {
+    fn status(_: Self) -> u16 { 403 }
+}
+
+pub shareable service Auth {
+    fn user(header: Option<str>) -> str fails { Denied }
+    fn user_with_role(header: Option<str>, role: str) -> str fails { Denied, Forbidden }
+}
 
 pub fn user(header: Option<str>) -> str needs { Auth } fails { Denied } { Auth.user(header)? }
 
-/// Bearer tokens written as `user=token,user=token`. Anything else stops the start.
+/// The name of the caller, who must have `role`.
+pub fn user_with_role(header: Option<str>, role: str) -> str needs { Auth } fails { Denied, Forbidden } { Auth.user_with_role(header, role)? }
+
+/// A role setting has an entry without a name or a role.
+@derive(Copy, Eq, Show)
+pub struct InvalidRoles {}
+
+/// Reads `user=role,user=role`. A user can appear several times. An empty text gives nobody a role.
+pub fn roles(list: str) -> Vec<(str, str)> fails { InvalidRoles } {
+    let found: Vec<(str, str)> = []
+    if list.trim().is_empty() { return found }
+    for entry in list.split(",") {
+        let pair = entry.split_once("=") ?? fail InvalidRoles {}
+        let (name, role) = (pair.before.trim(), pair.after.trim())
+        if name.is_empty() || role.is_empty() || role.contains("=") { fail InvalidRoles {} }
+        found.push((name, role))
+    }
+    found
+}
+
+/// Gives users the roles that `roles` read, next to those of the layer that checks the token.
+pub layer Roles(granted: Vec<(str, str)>): Auth needs { Auth } {
+    fn user(header: Option<str>) -> str fails { Denied } { Auth.user(header)? }
+
+    fn user_with_role(header: Option<str>, role: str) -> str fails { Denied, Forbidden } {
+        let name = Auth.user(header)?
+        if granted.any(|entry| entry.0 == name && entry.1 == role) { name } else { Auth.user_with_role(header, role)? }
+    }
+}
+
+/// Bearer tokens written as `user=token,user=token`. Anything else stops the start. `Roles` gives their users roles.
 pub layer Tokens(tokens: std.Redacted<str>): Auth fails { InvalidTokens } {
     let users: Vec<(str, std.Redacted<str>)> = parse(tokens)?
 
-    fn user(header: Option<str>) -> str fails { Denied } {
-        let given = bearer(header)?
-        for i in 0..users.len() {
-            if users[i].1.eq_str(given) { return users[i].0.clone() }
-        }
-        fail Denied.Unknown
+    fn user(header: Option<str>) -> str fails { Denied } { known(users, header)? }
+
+    fn user_with_role(header: Option<str>, _role: str) -> str fails { Denied, Forbidden } {
+        let _ = known(users, header)?
+        fail Forbidden {}
     }
+}
+
+priv fn known(users: Vec<(str, std.Redacted<str>)>, header: Option<str>) -> str fails { Denied } {
+    let given = bearer(header)?
+    for i in 0..users.len() {
+        if users[i].1.eq_str(given) { return users[i].0.clone() }
+    }
+    fail Denied.Unknown
 }
 
 priv fn bearer(header: Option<str>) -> str fails { Denied } {

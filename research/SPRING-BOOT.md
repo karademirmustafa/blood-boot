@@ -29,6 +29,7 @@ Reviewed on 2027-01-02. The goal is to offer what comparable frameworks offer, e
 | `micrometer-metrics`, `prometheus` endpoint | `boot.metrics` |
 | `mappings` endpoint | `boot.describe`, as JSON and OpenAPI |
 | CORS, request log | `boot.web.Cors` and `boot.web.Logged` |
+| Roles (Spring Security, Django) | `boot.auth.user_with_role`, from a setting or the token of an identity provider |
 | Limit of requests per user (Quarkus, Laravel, ASP.NET Core) | `boot.auth.Limited`, per instance |
 | `test` | Blood's tests call the app without a socket, each on an empty database |
 | Executable jar, AOT cache, native image | One native binary. There is no JVM to start or warm up. |
@@ -43,7 +44,7 @@ Reviewed on 2027-01-02. The goal is to offer what comparable frameworks offer, e
 | Changes that break clients | [Moskito](MOSKITO.md) | Nothing | BB-054 |
 | Requests without a running server | [Moskito](MOSKITO.md) | Tests that call the app | BB-058 |
 | Pending migrations shown before they run | Django, Laravel | Nothing | BB-059 |
-| Roles | Spring Security, Django | `jwt` | BB-060 |
+| A start without the sample, and tables that all users share | Our own trial of the guide | Nothing | BB-100, BB-101 |
 | Security headers | Spring Security, Django | Nothing | BB-061 |
 | Durable background work | Laravel queues, NestJS, Django tasks | `schedule` for retries | BB-062 |
 | Rules declared on fields | Bean Validation, NestJS, Laravel | Nothing | BB-110 |

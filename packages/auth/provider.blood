@@ -75,16 +75,49 @@ priv fn Keys.renew(keys: Keys, missing: bool) needs { http.Client, std.Log, std.
 
 /// Accepts access tokens that an identity provider signed with RS256 for this `audience`. The name of the user is `sub`.
 /// Asks the provider only for its keys, so a token works until it expires, also after a logout.
-pub layer Provider(keys: Keys, issuer: str, audience: str): Auth needs { http.Client, crypto.Crypto, std.Log, std.sys.Clock } {
-    fn user(header: Option<str>) -> str fails { Denied } {
+/// `roles` is where the token lists the roles of the user, such as `["roles"]` or `["realm_access", "roles"]`.
+/// The place holds a list of texts, or one text with spaces between the roles, like `scope`.
+pub layer Provider(keys: Keys, issuer: str, audience: str, roles: Vec<str>): Auth needs { http.Client, crypto.Crypto, std.Log, std.sys.Clock } {
+    fn user(header: Option<str>) -> str fails { Denied } { accepted(keys, bearer(header)?, issuer, audience)? }
+
+    fn user_with_role(header: Option<str>, role: str) -> str fails { Denied, Forbidden } {
         let token = bearer(header)?
-        keys.renew(false)
-        let reason = try { return checked(keys, token, issuer, audience)? } catch {
-            UnknownKey {} => "UnknownKey",
-            error => "$error",
+        let name = accepted(keys, token, issuer, audience)?
+        if lists(token, roles, role) { name } else { fail Forbidden {} }
+    }
+}
+
+priv fn accepted(keys: Keys, token: str, issuer: str, audience: str) -> str needs { http.Client, crypto.Crypto, std.Log, std.sys.Clock } fails { Denied } {
+    keys.renew(false)
+    let reason = try { return checked(keys, token, issuer, audience)? } catch {
+        UnknownKey {} => "UnknownKey",
+        error => "$error",
+    }
+    std.Log.info("token refused", [.Str("error", reason)])
+    fail Denied.Unknown
+}
+
+/// Reads the claims without checking them. Only for a token that was accepted.
+priv fn lists(token: str, place: Vec<str>, role: str) -> bool {
+    let parts = token.split(".")
+    if parts.len() != 3 || place.is_empty() { return false }
+    let found = try {
+        let claims = std.json.decode_value_bytes(std.enc.base64_decode_vec(parts[1], .UrlNoPad)?, 16)?
+        for key in place { claims = claims.get(key)? }
+        claims
+    } catch {
+        // Another provider, or a user without roles.
+        std.NotFound {} => return false,
+        std.Malformed { .. } => return false,
+        std.json.Bad { .. } => return false,
+    }
+    match found {
+        .Str { value } => value.split(" ").any(|one| one == role),
+        .List { items } => {
+            for i in 0..items.len() { if items.get(i) is .Str { value } && value == role { return true } }
+            false
         }
-        std.Log.info("token refused", [.Str("error", reason)])
-        fail Denied.Unknown
+        _ => false,
     }
 }
 

@@ -21,10 +21,16 @@ service Api {
     @http.get(path: "/me")
     @http.headers(auth: "Authorization")
     fn me(auth: Option<str>) -> Caller fails { boot.auth.Denied }
+
+    @http.get(path: "/admin")
+    @http.headers(auth: "Authorization")
+    fn admin(auth: Option<str>) -> Caller fails { boot.auth.Denied, boot.auth.Forbidden }
 }
 
 layer Api.Live: Api needs { boot.auth.Auth } {
     fn me(auth: Option<str>) -> Caller fails { boot.auth.Denied } { Caller { name: boot.auth.user(auth)? } }
+
+    fn admin(auth: Option<str>) -> Caller fails { boot.auth.Denied, boot.auth.Forbidden } { Caller { name: boot.auth.user_with_role(auth, "admin")? } }
 }
 
 fn worker(run: boot.web.Run) needs { boot.auth.Auth, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock } {
@@ -37,7 +43,7 @@ pub fn main() fails { boot.auth.KeysUnavailable, boot.web.ThreadFailed, config.E
         let settings = config.Loader.new().with_env_keys(["PORT", "THREADS", "OIDC_ISSUER", "OIDC_AUDIENCE", "OIDC_KEYS_URL"]).decode<Settings>()?
         let keys = boot.auth.Keys.load(settings.keys_url)?
         defer keys.close()
-        provide { boot.auth.Provider(keys, settings.issuer, settings.audience) } {
+        provide { boot.auth.Provider(keys, settings.issuer, settings.audience, ["realm_access", "roles"]) } {
             boot.web.serve_threads("127.0.0.1", settings.port, settings.threads, |run| { worker(run) })?
         }
     }

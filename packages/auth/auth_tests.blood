@@ -79,3 +79,30 @@ test "a limit that refuses everything is refused" {
     }
     assert refused == 2
 }
+
+/// 200, or the status of the failure.
+fn as_admin(header: Option<str>) -> u16 needs { Auth } {
+    try { let _ = user_with_role(header, "admin")?; 200 } catch { Denied.Unknown => 401, Forbidden {} => 403 }
+}
+
+test "only a user with the role passes" {
+    let tokens = "ada=one,grace=two"
+    provide { Tokens(std.Redacted.new(tokens)) } {
+        assert as_admin(.Some("Bearer one")) == 403
+        provide { Roles(roles("grace=reader, ada=admin,ada=reader")?) } {
+            assert as_admin(.Some("Bearer one")) == 200
+            assert as_admin(.Some("Bearer two")) == 403
+            assert as_admin(.Some("Bearer three")) == 401
+            assert as_admin(.None) == 401
+            assert caller(.Some("Bearer two")) == .Some("grace")
+        }
+    }
+}
+
+test "a role setting with a mistake is refused" {
+    assert roles(" ")?.is_empty()
+    for wrong in ["ada", "ada=", "=admin", "ada=admin,", "ada=admin=reader"] {
+        let read: Option<Vec<(str, str)>> = try roles(wrong)
+        assert read is .None
+    }
+}
