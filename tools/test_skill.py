@@ -238,6 +238,15 @@ def check_server(project):
         assert server.wait(timeout=10) == 0
 
 
+def rebuild_notes(project):
+    """SQLite changes some tables only by building a new one while foreign keys are off."""
+    main, last = project / "app/main.blood", "OrderLines.migration(4),\n"
+    text = main.read_text()
+    assert text.count(last) == 1
+    main.write_text(text.replace(last, last + """        sql.Migration { version: 5, name: "rebuild_notes", up: "PRAGMA foreign_keys = OFF; CREATE TABLE new_notes(id INTEGER PRIMARY KEY, owner TEXT NOT NULL, text TEXT NOT NULL); INSERT INTO new_notes SELECT * FROM notes; DROP TABLE notes; ALTER TABLE new_notes RENAME TO notes" },
+"""))
+
+
 def main(compiler, template):
     version = json.loads((ROOT / "tools/toolchain.json").read_text())["version"]
     assert re.findall(r'toolchain: "(.+?)"', (template / "workspace.blood").read_text()) == [version]
@@ -250,6 +259,8 @@ def main(compiler, template):
         assert text.count(URL) == 3
         manifest.write_text(text.replace(URL, source.as_uri()))
         add_resources(compiler, project)
+        if "postgres" not in template.name:
+            rebuild_notes(project)
         for command in (["pkg", "lock"], ["check"], ["lint"], ["test"], ["build", "--dev", "app.main", "-o", "server"]):
             run(compiler, *command, cwd=project)
         if "postgres" in template.name:

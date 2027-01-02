@@ -42,8 +42,7 @@ pub fn migrate(migrations: [sql.Migration]) -> u64 needs { sql.Db } fails { sql.
     for i in 0..migrations.len() {
         count += match try migrate_alone(migrations[0..i + 1]) {
             .Ok(applied) => applied
-            // SQLite cannot turn off foreign keys inside a transaction, so such a migration runs without the lock.
-            .Err(.Transaction) if sqlite => sql.migrate(migrations[0..i + 1])?
+            .Err(.Transaction) if sqlite => migrate_unlocked(migrations[0..i + 1])?
             .Err(e) => fail e
         }
     }
@@ -60,6 +59,13 @@ priv fn migrate_alone(migrations: [sql.Migration]) -> u64 needs { sql.Db } fails
             sql.migrate(migrations)?
         }
     })?
+}
+
+/// SQLite cannot turn off foreign keys inside a transaction, so such a migration cannot wait for the
+/// lock. If it fails, another process may have applied it, and then nothing is left to do.
+priv fn migrate_unlocked(migrations: [sql.Migration]) -> u64 needs { sql.Db } fails { sql.Error } {
+    let error = match try sql.migrate(migrations) { .Ok(applied) => return applied, .Err(e) => e }
+    match try migrate_alone(migrations) { .Ok(applied) => applied, .Err(_) => fail error }
 }
 
 /// Writes failed statements to `std.Log`, because the caller learns only the status.
