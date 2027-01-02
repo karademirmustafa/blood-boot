@@ -103,7 +103,8 @@ fn take_text(owner: str, id: i64, from: i64) -> Option<Note> needs { sql.Db } fa
 "###),
         ("Dockerfile", r###"# docker build -t my-api .
 # docker run -v my-api:/app/data my-api migrate
-# docker run -v my-api:/app/data -e API_TOKENS=ada=secret -p 127.0.0.1:8080:8080 --restart unless-stopped my-api
+# docker run -v my-api:/app/data -v /etc/my-api:/run/secrets:ro -e API_TOKENS_FILE=/run/secrets/tokens -p 127.0.0.1:8080:8080 --restart unless-stopped my-api
+# /etc/my-api/tokens holds ada=secret, and user 65532 must be able to read it. `docker inspect` shows a variable, but not what is in a file.
 FROM ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09 AS build
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates clang curl git lld
 RUN case $(uname -m) in \
@@ -154,19 +155,22 @@ fn migrations() -> Vec<sql.Migration> {
         ("app/main.blood", r###"/// Settings, and how the app starts.
 namespace app
 
+/// Every setting of the app. A variable that is not listed here is ignored.
+const NAMES: [str; 6] = ["DATABASE_PATH", "HOST", "PORT", "API_TOKENS", "API_ROLES", "WEB_ORIGINS"]
+
 @derive(config.Config)
 struct Settings {
-    @config.Config(env: "HOST") host: str = "127.0.0.1",
-    @config.Config(env: "PORT") port: u16 = 8080,
-    @config.Config(env: "API_TOKENS") tokens: std.Redacted<str>,
+    @config.Config(key: "HOST") host: str = "127.0.0.1",
+    @config.Config(key: "PORT") port: u16 = 8080,
+    @config.Config(key: "API_TOKENS") tokens: std.Redacted<str>,
     /// Who may do more than others, such as `ada=admin,bob=editor`.
-    @config.Config(env: "API_ROLES") roles: str = "",
+    @config.Config(key: "API_ROLES") roles: str = "",
     /// Origins of the web pages that may call the API, such as `https://app.example.com`.
-    @config.Config(env: "WEB_ORIGINS") web_origins: str = "",
+    @config.Config(key: "WEB_ORIGINS") web_origins: str = "",
 }
 
 @derive(config.Config)
-struct Storage { @config.Config(env: "DATABASE_PATH") path: str = "app.db" }
+struct Storage { @config.Config(key: "DATABASE_PATH") path: str = "app.db" }
 
 @derive(Copy)
 struct UnknownCommand {}
@@ -176,7 +180,8 @@ pub fn main() fails { UnknownCommand, boot.data.Pending, boot.auth.InvalidTokens
     provide { std.sys.Host } {
         let args = std.os.args()
         if args.len() > 0 && args != ["migrate"] && args != ["pending"] { fail UnknownCommand {} }
-        let storage = config.Loader.new().with_env_keys(["DATABASE_PATH"]).decode<Storage>()?
+        let found = boot.settings.read(NAMES)?
+        let storage = boot.settings.decode<Storage>(found)?
         provide { std.Log.Null, log.Stderr(.{}), sql.sqlite.Open(storage.path, .{}), boot.data.Logged } {
             if args == ["pending"] {
                 std.sys.Stdio.write_out(boot.data.plan(boot.data.pending(migrations())?))?
@@ -187,7 +192,7 @@ pub fn main() fails { UnknownCommand, boot.data.Pending, boot.auth.InvalidTokens
                 return
             }
             boot.data.migrated(migrations())?
-            let settings = config.Loader.new().with_env_keys(["HOST", "PORT", "API_TOKENS", "API_ROLES", "WEB_ORIGINS"]).decode<Settings>()?
+            let settings = boot.settings.decode<Settings>(found)?
             provide { boot.auth.Tokens(settings.tokens.clone()), boot.auth.Roles(boot.auth.roles(settings.roles)?), Notes.Live, Api.Live, Api.Http.App, boot.data.BadJson, boot.auth.GuardUnlessPublic(Api.Http.contract()), boot.web.Cors(boot.web.origins(settings.web_origins)?), boot.web.Secured, boot.web.Logged, boot.web.Health } {
                 boot.web.serve(settings.host, settings.port)?
             }
@@ -311,6 +316,7 @@ Package {
         Dep { name: "boot.auth", source: .Git { url: "https://github.com/karademirmustafa/blood-boot.git", branch: "main", path: "packages/auth" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "boot.data", source: .Git { url: "https://github.com/karademirmustafa/blood-boot.git", branch: "main", path: "packages/data" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "boot.query", source: .Git { url: "https://github.com/karademirmustafa/blood-boot.git", branch: "main", path: "packages/query" }, caps: [.Clock] }
+        Dep { name: "boot.settings", source: .Git { url: "https://github.com/karademirmustafa/blood-boot.git", branch: "main", path: "packages/settings" }, caps: [.Env, .Fs, .Stdio] }
         Dep { name: "boot.web", source: .Git { url: "https://github.com/karademirmustafa/blood-boot.git", branch: "main", path: "packages/web" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "config", source: .Blood, caps: [.Env, .Fs] }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
@@ -467,9 +473,10 @@ fn take_text(owner: str, id: i64, from: i64) -> Option<Note> needs { sql.Db } fa
         ("CLAUDE.md", r###"@AGENTS.md
 "###),
         ("Dockerfile", r###"# docker build -t my-api .
-# docker run --env-file .env my-api migrate
-# docker run --env-file .env -p 127.0.0.1:8080:8080 --restart unless-stopped --stop-timeout 30 my-api
-# .env holds DATABASE_URL and API_TOKENS. A stop waits for STOP_DELAY and then up to 15 seconds for the requests that run.
+# docker run -v /etc/my-api:/run/secrets:ro -e DATABASE_URL_FILE=/run/secrets/database_url my-api migrate
+# docker run -v /etc/my-api:/run/secrets:ro -e DATABASE_URL_FILE=/run/secrets/database_url -e API_TOKENS_FILE=/run/secrets/tokens -p 127.0.0.1:8080:8080 --restart unless-stopped --stop-timeout 30 my-api
+# /etc/my-api holds both files, and user 65532 must be able to read them. `docker inspect` shows a variable, but not what is in a file.
+# A stop waits for STOP_DELAY and then up to 15 seconds for the requests that run.
 FROM ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09 AS build
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates clang curl git lld
 RUN case $(uname -m) in \
@@ -521,25 +528,25 @@ namespace app
 
 @derive(config.Config)
 struct Storage {
-    @config.Config(env: "DATABASE_URL") url: std.Redacted<str>,
+    @config.Config(key: "DATABASE_URL") url: std.Redacted<str>,
     /// Certificates to trust instead of those of the system, as PEM.
-    @config.Config(env: "DATABASE_CA_FILE") ca_file: Option<str>,
-    @config.Config(env: "THREADS") threads: u64 = 10,
+    @config.Config(key: "DATABASE_CA_FILE") ca_file: Option<str>,
+    @config.Config(key: "THREADS") threads: u64 = 10,
 }
 
 @derive(Copy)
 struct SslModeIsNotSet {}
 
 /// Only a server ends slow queries, because a migration may take longer.
-fn open_database(storage: Storage, serving: bool) -> sql.pg.Pool needs { std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, crypto.Crypto, tls.Tls } fails { SslModeIsNotSet, std.sys.IoError, tls.Error, pg.Error, sql.Error } {
-    let database = pg.Config.from_url(storage.url.expose())?
+fn open_database(storage: Storage, serving: bool) -> sql.pg.Pool needs { std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Stdio, crypto.Crypto, tls.Tls } fails { SslModeIsNotSet, std.sys.IoError, tls.Error, pg.Error, sql.Error } {
+    let database = pg.Config.from_url(storage.url.expose()) catch { error => fail explained(move error) }
     // Without `sslmode`, the driver would accept an unencrypted connection when the server offers no other.
     if database.sslmode == .Prefer { fail SslModeIsNotSet {} }
     let roots = match storage.ca_file {
         .Some(path) => tls.TrustStore.from_pem(std.sys.Fs.read(path)?.view_of())?
         .None => if database.sslmode == .Disable { tls.TrustStore.new() } else { tls.TrustStore.system()? }
     }
-    let pooler = behind_pooler(database, roots.clone())?
+    let pooler = behind_pooler(database, roots.clone()) catch { error => fail explained(move error) }
     // A pooler refuses such options. There, set the limit with `ALTER ROLE`.
     if serving && !pooler && !database.options.contains("statement_timeout") { database.options = "${database.options} -c statement_timeout=10s" }
     let pool = sql.pg.PoolConfig.from_pg(database)
@@ -549,6 +556,19 @@ fn open_database(storage: Storage, serving: bool) -> sql.pg.Pool needs { std.sys
     // could then run in place of another's, without an error.
     if pooler { pool.stmt_cache = .Off }
     sql.pg.Pool.open_with_roots(pool, roots)?
+}
+
+/// Says why the app does not start, because `main` itself only shows the name of a failure.
+fn explained(move error: pg.Error) -> pg.Error needs { std.sys.Stdio } {
+    let reason = match error {
+        // The driver can repeat a part of the address, which holds the password.
+        .Config(_) => "it is not like postgres://user:password@host/database?sslmode=verify-full, with / @ # ? in the password as %2F %40 %23 %3F",
+        .Server(answer) => answer.message.clone(),
+        .Io(text) | .Tls(text) | .Auth(text) | .Protocol(text) => text.clone(),
+        _ => "the connection failed",
+    }
+    std.sys.Stdio.eprintln("DATABASE_URL: $reason")
+    error
 }
 
 /// What PostgreSQL says about a statement that it does not understand. Only then does a message have a position in the SQL text.
@@ -608,18 +628,21 @@ fn test_database(name: str) -> sql.pg.Pool needs { std.sys.Env, std.sys.Fs, std.
         ("app/main.blood", r###"/// Settings, and how the app starts.
 namespace app
 
+/// Every setting of the app. A variable that is not listed here is ignored.
+const NAMES: [str; 9] = ["DATABASE_URL", "DATABASE_CA_FILE", "HOST", "PORT", "THREADS", "STOP_DELAY", "API_TOKENS", "API_ROLES", "WEB_ORIGINS"]
+
 @derive(config.Config)
 struct Settings {
-    @config.Config(env: "HOST") host: str = "127.0.0.1",
-    @config.Config(env: "PORT") port: u16 = 8080,
-    @config.Config(env: "THREADS") threads: u64 = 10,
+    @config.Config(key: "HOST") host: str = "127.0.0.1",
+    @config.Config(key: "PORT") port: u16 = 8080,
+    @config.Config(key: "THREADS") threads: u64 = 10,
     /// Seconds to go on serving after SIGTERM, until a load balancer has seen that `/readyz` answers 503.
-    @config.Config(env: "STOP_DELAY") stop_delay: u64 = 0,
-    @config.Config(env: "API_TOKENS") tokens: std.Redacted<str>,
+    @config.Config(key: "STOP_DELAY") stop_delay: u64 = 0,
+    @config.Config(key: "API_TOKENS") tokens: std.Redacted<str>,
     /// Who may do more than others, such as `ada=admin,bob=editor`.
-    @config.Config(env: "API_ROLES") roles: str = "",
+    @config.Config(key: "API_ROLES") roles: str = "",
     /// Origins of the web pages that may call the API, such as `https://app.example.com`.
-    @config.Config(env: "WEB_ORIGINS") web_origins: str = "",
+    @config.Config(key: "WEB_ORIGINS") web_origins: str = "",
 }
 
 /// Each thread runs this, and all of them share the pool.
@@ -635,7 +658,8 @@ pub fn main() fails { UnknownCommand, boot.data.Pending, SslModeIsNotSet, tls.Er
     provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, log.Stderr(.{}), crypto.awslc.Sys, crypto.awslc.Live, tls.awslc.Sys, tls.awslc.Live } {
         let args = std.os.args()
         if args.len() > 0 && args != ["migrate"] && args != ["pending"] { fail UnknownCommand {} }
-        let storage = config.Loader.new().with_env_keys(["DATABASE_URL", "DATABASE_CA_FILE", "THREADS"]).decode<Storage>()?
+        let found = boot.settings.read(NAMES)?
+        let storage = boot.settings.decode<Storage>(found)?
         let pool = open_database(storage, args.is_empty())?
         defer pool.close()
         provide { sql.pg.Pooled(pool), Said, boot.data.Explained } {
@@ -649,7 +673,7 @@ pub fn main() fails { UnknownCommand, boot.data.Pending, SslModeIsNotSet, tls.Er
             }
             boot.data.migrated(migrations())?
         }
-        let settings = config.Loader.new().with_env_keys(["HOST", "PORT", "THREADS", "STOP_DELAY", "API_TOKENS", "API_ROLES", "WEB_ORIGINS"]).decode<Settings>()?
+        let settings = boot.settings.decode<Settings>(found)?
         let origins = boot.web.origins(settings.web_origins)?
         provide { boot.auth.Tokens(settings.tokens.clone()), boot.auth.Roles(boot.auth.roles(settings.roles)?) } {
             boot.web.serve_checked(settings.host, settings.port, settings.threads, settings.stop_delay, || answers(pool), |run| {
@@ -777,6 +801,7 @@ Package {
         Dep { name: "boot.auth", source: .Git { url: "https://github.com/karademirmustafa/blood-boot.git", branch: "main", path: "packages/auth" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "boot.data", source: .Git { url: "https://github.com/karademirmustafa/blood-boot.git", branch: "main", path: "packages/data" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "boot.query", source: .Git { url: "https://github.com/karademirmustafa/blood-boot.git", branch: "main", path: "packages/query" }, caps: [.Clock] }
+        Dep { name: "boot.settings", source: .Git { url: "https://github.com/karademirmustafa/blood-boot.git", branch: "main", path: "packages/settings" }, caps: [.Env, .Fs, .Stdio] }
         Dep { name: "boot.web", source: .Git { url: "https://github.com/karademirmustafa/blood-boot.git", branch: "main", path: "packages/web" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "config", source: .Blood, caps: [.Env, .Fs] }
         Dep { name: "crypto", source: .Blood }

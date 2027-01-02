@@ -73,6 +73,8 @@ Press Ctrl-C to stop the server.
 
 While you work on the app, `boot dev` does these steps for you: it builds, migrates and starts the app, and does so again after each save. If that fails, the last version goes on answering, or is started again. Requests need the token `dev`, unless you set `API_TOKENS`.
 
+From version 0.1.0 on, a file `.env` in the project can hold the line `API_TOKENS=ada=secret`, and `./server` is enough. Git ignores that file.
+
 ## 3. Add a resource
 
 Give a type, a table and its fields:

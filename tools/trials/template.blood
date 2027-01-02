@@ -27,7 +27,7 @@ fn Trial.project(t: Trial, name: str) -> str needs { std.sys.Env, std.sys.Fs, st
     if t.postgres { args.push("--postgres") }
     let _ = must(t.folder, t.tool, args)?
     let manifest = std.sys.Fs.read_text("$project/app/package.blood")?
-    expect("the four modules come from this checkout", !manifest.contains(URL) && manifest.split(source).len() == 5)?
+    expect("the five modules come from this checkout", !manifest.contains(URL) && manifest.split(source).len() == 6)?
     project
 }
 
@@ -50,6 +50,7 @@ fn try_template(folder: str, postgres: bool) needs { std.sys.Clock, std.sys.Env,
     for words in ["check", "lint", "test", "build --dev app.main -o server"] { blood(project, words)? }
     if postgres { try_wrong_addresses(project)? }
     t.waiting(project)?
+    t.settings(project)?
     t.log(project)?
     try_server(project)?
     try_limits(project)?
@@ -173,6 +174,22 @@ fn Trial.resources(t: Trial, project: str) needs { std.sys.Env, std.sys.Fs, std.
 /// Changes the database behind the back of the server.
 fn Trial.statement(t: Trial, project: str, text: str) needs { std.sys.Env, std.sys.Process, std.sys.Stdio } fails { Refused } {
     let _ = if t.postgres { must(project, "sh", ["-c", "psql -qXv ON_ERROR_STOP=1 \"$$DATABASE_URL\" -c \"$$0\"", text.clone()])? } else { must(project, "sqlite3", ["app.db", text.clone()])? }
+}
+
+/// A start that fails names the setting, and never shows its value.
+fn Trial.settings(t: Trial, project: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Refused, std.sys.IoError } {
+    let cases: Vec<(str, str, str)> = [("API_TOKENS_FILE", "zq7/none", "API_TOKENS_FILE: "), ("PORT", "zq7", "PORT: ")]
+    if t.postgres {
+        cases.push(("DATABASE_URL", "postgres://zq7/zq7@localhost/x", "DATABASE_URL: it is not like"))
+        cases.push(("DATABASE_URL", "postgres://app:a@zq7@127.0.0.1:1/x?sslmode=disable", "DATABASE_URL: it is not like"))
+        cases.push(("DATABASE_URL", "postgres://zq7:zq7@127.0.0.1:1/x?sslmode=disable", "DATABASE_URL: "))
+    }
+    for (name, value, reason) in cases {
+        let refused = output(project, "$project/server", [], [(name.clone(), value.clone())])?
+        expect("the server names $name without its value, not ${refused.stderr}", code_of(refused) != 0 && !refused.timed_out && refused.stderr.contains(reason) && !refused.stderr.contains("zq7"))?
+    }
+    let missing = output(project, "$project/server", [])?
+    expect("the server asks for a token, not ${missing.stderr}", code_of(missing) != 0 && missing.stderr.contains("API_TOKENS: missing"))?
 }
 
 /// Migrations at the same time wait for each other, on SQLite also beyond its timeout of 5 seconds.

@@ -1,6 +1,7 @@
 # docker build -t my-api .
 # docker run -v my-api:/app/data my-api migrate
-# docker run -v my-api:/app/data -e API_TOKENS=ada=secret -p 127.0.0.1:8080:8080 --restart unless-stopped my-api
+# docker run -v my-api:/app/data -v /etc/my-api:/run/secrets:ro -e API_TOKENS_FILE=/run/secrets/tokens -p 127.0.0.1:8080:8080 --restart unless-stopped my-api
+# /etc/my-api/tokens holds ada=secret, and user 65532 must be able to read it. `docker inspect` shows a variable, but not what is in a file.
 FROM ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09 AS build
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates clang curl git lld
 RUN case $(uname -m) in \

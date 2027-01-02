@@ -8,17 +8,31 @@ test "the known token is only for an app without a token of its own, and only on
         ("", "settings.toml", "# API_TOKENS comes from the environment", 8080, known.to_vec()),
         ("", "settings.production.toml", "API_TOKENS = \"ada=secret\"", 8080, known.to_vec()),
         ("API_TOKENS", "", "", 8080, [("PORT", "8080")].to_vec()),
-        ("", ".env", "API_TOKENS=ada=secret", 8080, known.to_vec()),
+        ("", ".env", "API_TOKENS=ada=secret", 8080, [("PORT", "8080")].to_vec()),
+        ("", ".env", "export PORT='9000'\nAPI_TOKENS=ada=secret", 9000, [("PORT", "9000")].to_vec()),
+        ("API_TOKENS_FILE", "", "", 8080, [("PORT", "8080")].to_vec()),
+        ("PORT_FILE", "x", "9001\n", 9001, [("PORT", "9001"), ("API_TOKENS", "dev=dev"), ("HOST", "127.0.0.1")].to_vec()),
         ("", "settings.toml", "PORT = 9000 # mine\nAPI_TOKENS = \"ada=secret\"", 9000, [("PORT", "9000")].to_vec()),
     ] {
         provide { std.sys.MemFs, std.sys.Env.Test } {
             std.sys.Fs.make_dir_all("app")?
             std.sys.write_text("app/main.blood", "env: \"API_TOKENS\"")?
+            std.sys.write_text("app/package.blood", "name: \"boot.settings\"")?
             if !variable.is_empty() { std.sys.Env.Test.set(variable, "x") }
             if !file.is_empty() { std.sys.write_text(file, text)? }
             let found = settings()?
             assert found.0 == port && found.1 == own
         }
+    }
+}
+
+test "a broken .env is named without what it holds" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        std.sys.Fs.make_dir_all("app")?
+        std.sys.write_text("app/package.blood", "name: \"boot.settings\"")?
+        std.sys.write_text(".env", "DATABASE_URL=\"secret")?
+        let broken = try { let _ = settings()?; "" } catch { Refused { reason } => reason }
+        assert broken.contains(".env") && !broken.contains("secret")
     }
 }
 

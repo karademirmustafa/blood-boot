@@ -1,0 +1,113 @@
+/// Lists the packages of a project, for tools that look for known vulnerabilities and licenses.
+namespace boot.cli
+
+@derive(std.Json)
+struct Bom { bomFormat: str, specVersion: str, version: i64, metadata: Bom.Metadata, components: Vec<Bom.Component>, dependencies: Vec<Bom.Link> }
+
+@derive(std.Json)
+struct Bom.Metadata { component: Bom.Component }
+
+@derive(std.Json)
+struct Bom.Component {
+    @std.Json(rename: "type")
+    kind: str,
+    @std.Json(rename: "bom-ref")
+    id: str,
+    name: str,
+    @std.Json(omit_empty: true)
+    version: Option<str> = .None,
+    @std.Json(omit_empty: true)
+    purl: Option<str> = .None,
+    @std.Json(omit_empty: true)
+    licenses: Vec<Bom.Choice> = [],
+}
+
+@derive(std.Json)
+struct Bom.Choice { expression: str }
+
+@derive(std.Json)
+struct Bom.Link {
+    @std.Json(rename: "ref")
+    id: str,
+    dependsOn: Vec<str>,
+}
+
+/// One entry of `package.lock`.
+struct Locked { name: str, url: str, commit: str, tag: Option<str>, path: str, deps: Vec<str> }
+
+/// What the package `via` links, which `package.lock` does not name. From `metadata.json` in Blood's cache, for the Blood version `LINKED_BY`.
+const LINKED: [(str, str, str, str); 3] = [
+    ("crypto.awslc", "aws-lc", "5.19.0", "pkg:github/aws/aws-lc@v5.19.0"),
+    ("crypto.awslc", "argon2", "20190702", "pkg:github/p-h-c/phc-winner-argon2@20190702"),
+    ("tls.awslc", "aws-lc", "5.19.0", "pkg:github/aws/aws-lc@v5.19.0"),
+]
+
+const LINKED_BY: str = "0.0.30"
+
+/// Both are under the MIT license. Of others, the lock does not say it.
+const KNOWN: [str; 2] = ["https://github.com/anomalyco/blood.git", "https://github.com/karademirmustafa/blood-"]
+
+fn first(text: str, key: str) -> str { quoted(text, key).get(0) ?? "" }
+
+/// The texts in quotes on the first line that starts with `key`.
+fn quoted(text: str, key: str) -> Vec<str> {
+    for line in text.split("\n") {
+        if line.trim().starts_with("$key: ") {
+            let parts = line.split("\"")
+            return [parts[i].clone() for i in 0..parts.len() if i % 2 == 1]
+        }
+    }
+    []
+}
+
+fn locked(lock: str) -> Vec<Locked> fails { Refused } {
+    let entries = lock.split("LockedDep {")
+    let found: Vec<Locked> = []
+    for i in 1..entries.len() {
+        let entry = entries[i]
+        let (name, url, commit, ref) = (first(entry, "name"), first(entry, "url"), first(entry, "commit"), first(entry, "ref"))
+        if name.is_empty() || commit.is_empty() { fail Refused { reason: "package.lock has an entry without a name or a commit, so the list would not be complete" } }
+        let tag: Option<str> = if ref.starts_with("refs/tags/") { .Some(ref[10..ref.len()].clone()) } else { .None }
+        found.push(Locked { name, url, commit, tag, path: first(entry, "path"), deps: quoted(entry, "deps") })
+    }
+    found
+}
+
+fn bom(manifest: str, workspace: str, lock: str) -> Bom fails { Refused } {
+    let packages = locked(lock)?
+    let compiler = quoted(workspace, "toolchain").get(0) ?? fail Refused { reason: "workspace.blood names no `toolchain`, so the version of Blood is not known" }
+    let app = quoted(manifest, "name").get(0) ?? "app"
+    let components: Vec<Bom.Component> = [Bom.Component { kind: "framework", id: "blood", name: "blood", version: .Some(compiler.clone()), purl: .Some("pkg:github/anomalyco/blood@v$compiler"), licenses: [Bom.Choice { expression: "MIT" }] }]
+    let links: Vec<Bom.Link> = [Bom.Link { id: app.clone(), dependsOn: ["blood"] }]
+    for package in packages {
+        // Only the packages that a manifest names have a tag. The others come from the same commit.
+        let version = package.tag.clone() ?? package.commit.clone()
+        for other in packages { if package.tag is .None && other.commit == package.commit && other.tag is .Some(tag) { version = tag.clone() } }
+        let source = package.url.replace("https://github.com/", "").lower()
+        if source.ends_with(".git") { source = source[..source.len() - 4].clone() }
+        components.push(Bom.Component {
+            kind: "library", id: package.name.clone(), name: package.name.clone(), version: .Some(version.clone()),
+            purl: if package.url.starts_with("https://github.com/") { .Some("pkg:github/$source@$version${if package.path.is_empty() { "" } else { "#${package.path}" }}") } else { .None },
+            licenses: if KNOWN.any(|url| package.url.starts_with(url)) { [Bom.Choice { expression: "MIT" }] } else { [] },
+        })
+        let needed = package.deps.clone()
+        for (via, name, version, purl) in LINKED {
+            if via != package.name { continue }
+            if compiler != LINKED_BY { fail Refused { reason: "This `boot` knows what $via links only for Blood $LINKED_BY, not $compiler. Use the `boot` of your modules' version" } }
+            needed.push(name.clone())
+            if !components.any(|known| known.id == name) { components.push(Bom.Component { kind: "library", id: name.clone(), name: name.clone(), version: .Some(version.clone()), purl: .Some(purl.clone()) }) }
+        }
+        links.push(Bom.Link { id: package.name.clone(), dependsOn: needed })
+        if manifest.contains("Dep { name: \"${package.name}\"") { links[0].dependsOn.push(package.name.clone()) }
+    }
+    Bom { bomFormat: "CycloneDX", specVersion: "1.6", version: 1, metadata: Bom.Metadata { component: Bom.Component { kind: "application", id: app.clone(), name: app } }, components, dependencies: links }
+}
+
+/// Writes it to standard output, always the same for the same files.
+fn list_packages() needs { std.sys.Fs, std.sys.Stdio } fails { Refused, std.sys.IoError, std.Malformed } {
+    for name in ["app/package.blood", "workspace.blood", "package.lock"] {
+        if !std.sys.Fs.exists(name)? { fail Refused { reason: "$name is missing. Run this in the project's folder, after `blood pkg lock`" } }
+    }
+    let list = bom(std.sys.Fs.read_text("app/package.blood")?, std.sys.Fs.read_text("workspace.blood")?, std.sys.Fs.read_text("package.lock")?)?
+    std.sys.Stdio.write_out("${std.json.encode(list)}\n")?
+}

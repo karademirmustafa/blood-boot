@@ -40,7 +40,7 @@ jobs:
           cd "$trial"
           ./boot new my-api --modules "$source"
           ./boot new my-postgres-api --postgres --modules "$source"
-          test "$(grep -c "refs/tags/v$version" my-api/package.lock)" = 4
+          test "$(grep -c "refs/tags/v$version" my-api/package.lock)" = 5
           cd my-api
           ../boot add Task tasks title:text minutes:int
           blood test
@@ -83,7 +83,9 @@ jobs:
     timeout-minutes: 5
     permissions:
       actions: read
+      attestations: write
       contents: write
+      id-token: write
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -96,8 +98,16 @@ jobs:
           tags=$(git ls-remote --tags origin "refs/tags/v$version")
           test -z "$tags"
           if gh release view "v$version" >/dev/null 2>&1; then exit 1; fi
-          gh run download "$GITHUB_RUN_ID" --name release --dir dist
           awk -v heading="## $version" '/^## /{ on = ($0 == heading); next } on' CHANGELOG.md > notes.md
           test -s notes.md
+          gh run download "$GITHUB_RUN_ID" --name release --dir dist
+      # A public record that this workflow built the archives from this commit. It stays, so the checks come first.
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-checksums: dist/SHA256SUMS
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(cat version.txt)
           case $version in *-*) set -- --prerelease ;; esac
           gh release create "v$version" dist/* --draft "$@" --target "$GITHUB_SHA" --title "Blood Boot v$version" --notes-file notes.md

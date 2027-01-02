@@ -2,7 +2,7 @@
 
 An experimental backend framework for [Blood](https://github.com/anomalyco/blood), built from independent modules, that helps people and coding agents change an API with fewer mistakes and less context.
 
-**Status** · Preview. [0.1.0-alpha.1](CHANGELOG.md) is the first version to build your own projects on. Names may still change before 0.1.0.
+**Status** · Preview. [0.1.0-alpha.1](CHANGELOG.md) is the first version to build your own projects on. Names may still change before 0.1.0. [What a version promises](docs/VERSIONS.md) from then on.
 
 ## Goals
 
@@ -23,6 +23,7 @@ Add address management to an existing customer API. Check validation, permission
 - [Developer experience](docs/EXPERIENCE.md) describes the first five minutes.
 - [Blood Boot and Moskito](research/MOSKITO.md) lists which features each one has, and what we are missing.
 - [Features of other frameworks and Blood Boot](research/SPRING-BOOT.md) lists what exists, what comes first, what follows as an extra and what we leave out.
+- [Use in a company](research/COMPANIES.md) says what a company would find today, what is missing and what speaks against it.
 - [One task, three ways](experiments/addresses/README.md) compares plain Blood, Blood Boot and Moskito.
 - [The same API in Spring Boot](experiments/spring-boot/README.md) compares start, memory, speed, builds and image size.
 - [What a change costs a coding agent](experiments/agent-tokens/README.md) counts tokens for three tasks, here and in Spring Boot.

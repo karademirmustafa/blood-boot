@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `boot bom` lists the packages of a project as CycloneDX.
+- New projects read settings from `.env` and secrets from mounted files, such as `API_TOKENS_FILE=/run/secrets/tokens`. If one is missing or has the wrong type, the server names it without its value. A project from before needs [these steps](https://github.com/karademirmustafa/blood-boot/blob/main/skills/blood-boot/references/settings-files.md#a-project-from-before).
+
 ### Move a project from 0.1.0-alpha.1
 
 Commit your project first. Then:

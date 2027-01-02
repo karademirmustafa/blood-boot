@@ -39,6 +39,8 @@ enum Command {
     },
     @cli.Command(help: "Run the app, and after each save rebuild, migrate and restart it")
     Dev,
+    @cli.Command(help: "List the packages in the project with versions and licenses, as CycloneDX JSON")
+    Bom,
 }
 
 struct Refused { reason: str }
@@ -59,6 +61,7 @@ fn run(command: Command) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fa
         .Remove { table } => remove(table)?,
         // `main` has run it.
         .Dev => {},
+        .Bom => list_packages()?,
     }
 }
 
