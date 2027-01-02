@@ -35,7 +35,7 @@
 
 What limits these numbers:
 
-- All Moskito rows also add request IDs and security headers. Blood Boot adds a request ID only with logs, and no security headers yet.
+- All Moskito rows also add request IDs and security headers. Blood Boot adds a request ID only with logs, and no security headers, which the templates add since this measurement.
 - Blood Boot's log has two lines per request, Moskito's one. Both went to `/dev/null`.
 - Plain Blood uses `http.serve_on_signals`, the documented way to stop cleanly. Blood Boot uses `http.serve_on` with `io_uring`. That choice explains its lead, and a plain app can make it too. [Decision 1](../../docs/decisions/0001-independent-framework.md) has the details.
 - The load generator shares the CPU with the server, and results on this machine differ by up to 30% between runs. Compare only rows of one run. An earlier run on the same day gave 3.3 and 2.9 times instead of 2.6 and 2.3, so read those ratios as roughly two to three times.

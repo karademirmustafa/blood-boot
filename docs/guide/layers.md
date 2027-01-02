@@ -73,7 +73,7 @@ layer NeedsClient: http.App needs { http.App } fails { http.RouteConflict } {
 }
 ```
 
-`boot.auth.Guard`, `boot.web.Cors` and `boot.web.Logged` are built the same way.
+`boot.auth.Guard`, `boot.web.Cors`, `boot.web.Secured` and `boot.web.Logged` are built the same way.
 
 ## Roles
 

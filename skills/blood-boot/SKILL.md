@@ -9,7 +9,7 @@ Blood Boot is a set of small, independent modules on top of Blood's own `http` a
 
 | Module | Use it for |
 |---|---|
-| `boot.web` | `serve` with a clean stop, `serve_threads` for several requests at once, `serve_checked` and `Ready` for `/readyz`, which says whether the instance [should get requests](#deploy), `Cors` for web pages on other origins, `Logged` for a log of each request, `Traced` for calls to other services, and `Health`, which answers `/healthz` |
+| `boot.web` | `serve` with a clean stop, `serve_threads` for several requests at once, `serve_checked` and `Ready` for `/readyz`, which says whether the instance [should get requests](#deploy), `Cors` for web pages on other origins, `Secured` for security headers, `Logged` for a log of each request, `Traced` for calls to other services, and `Health`, which answers `/healthz` |
 | `boot.auth` | `Tokens` and `GuardUnlessPublic`: bearer tokens, checked before a handler runs, except for operations that are [open to everyone](#open-an-operation-to-everyone). `Provider`: tokens of an [identity provider](#accept-tokens-of-an-identity-provider). `user_with_role` and `Roles`: what only some users [may do](#allow-something-only-to-some-users). `Limited`: a limit of requests per user, see [Deploy](#deploy) |
 | `boot.describe` | The API as an [OpenAPI document](#describe-the-api-as-openapi) for other languages and tools, or as short JSON |
 | `boot.query` | SQL conditions whose column and value must fit together, for filters that vary, and lists that a request can sort. See this [example](https://github.com/karademirmustafa/blood-boot/tree/main/experiments/queries) |
@@ -59,6 +59,8 @@ In a fresh clone, run `blood check` once even if you only want the tests. Until 
 Commit `package.lock`. Settings are environment variables: `HOST`, `PORT`, `DATABASE_PATH`, `API_TOKENS` (`user=token,user=token`), `API_ROLES` (`user=role,user=role`) and `WEB_ORIGINS`.
 
 A web page can call the API only if its origin is in `WEB_ORIGINS`, such as `https://app.example.com,http://localhost:3000`. A request with any other `Origin` answers 403 and does not run, except for `/healthz`. That includes pages served from the address of the API itself, so list that too if you have any. `Cors` does not replace a login: browsers send no `Origin` with links and images, so never change data in a GET. Cookies are not supported, so send the token in the `Authorization` header.
+
+Every answer carries `Cache-Control: no-store`, `X-Content-Type-Options: nosniff` and a `Content-Security-Policy` that allows nothing, except `/healthz`, `/readyz` and what the server itself refuses, such as a 413. A handler that sets one of them itself wins. Do that for an answer that a cache may keep, and for an HTML page, which the policy would leave without styles and scripts. Let the proxy that ends TLS send `Strict-Transport-Security`. In a project from before, add `boot.web.Secured` between `Cors` and `Logged`.
 
 ## Add a resource
 
@@ -235,7 +237,7 @@ Other languages can generate a client from an OpenAPI document, and API tools ca
 
 - Put the caller in the `WHERE` clause. A row of another user must answer 404, like a row that does not exist.
 - Write values into SQL as `$name` or `${expression}` inside `sql"..."`. They become parameters. Never build the text yourself.
-- Keep the layer order `Tokens, Notes.Live, Api.Live, Api.Http.App, GuardUnlessPublic, Cors, Logged, Health`. The guard must wrap the app, `Cors` must wrap the guard because browsers ask for permission without a token, and `Health` must wrap the guard so that it stays open.
+- Keep the layer order `Tokens, Notes.Live, Api.Live, Api.Http.App, GuardUnlessPublic, Cors, Secured, Logged, Health`. The guard must wrap the app, `Cors` must wrap the guard because browsers ask for permission without a token, `Secured` must wrap `Cors` so that a refused origin gets the headers too, and `Health` must wrap the guard so that it stays open.
 - After a 500 or 503, read the log on standard error. The `span` of a line is the `X-Request-Id` of the answer, so search for that. `boot.data.Logged` names the error and the SQL, without its parameters. It does write what stands in the SQL text itself, so keep secrets out of migrations. `stored` and `found` log a row that does not fit its struct, or is missing where the query needs one, without the SQL. Other errors of your own code are not logged, such as a wrong number of parameters.
 - Keep secrets in `std.Redacted<str>`, and never log them or write them into a file in the repository.
 
@@ -256,7 +258,7 @@ The result is one binary. Run `server migrate` once per release, before the new 
 - Metrics: `boot.metrics` counts and times requests for Prometheus and is not part of the templates.
   1. Add `boot.metrics` to `app/package.blood` like `boot.data`, with the path `packages/metrics`, and `Dep { name: "metrics", source: .Blood }`. Run `blood pkg lock`.
   2. In `main`, create `let meter = boot.metrics.Meter.new()?` once, close it with `defer meter.close()`, and add `metrics.Error` to what `main` fails with. All threads share it. In `template-postgres`, pass it to `worker` like `pool`: one meter per thread would show a different part of the requests each time.
-  3. Order the layers `Api.Http.App, boot.metrics.Page(meter), GuardUnlessPublic, Cors, Logged, boot.metrics.Measured(meter), Health`. Then `/metrics` needs a token, and requests that the guard or `Cors` refuses count too.
+  3. Order the layers `Api.Http.App, boot.metrics.Page(meter), GuardUnlessPublic, Cors, Secured, Logged, boot.metrics.Measured(meter), Health`. Then `/metrics` needs a token, and requests that the guard or `Cors` refuses count too.
 
   Every valid token can read `/metrics`. Each instance counts only its own requests and starts at zero. The time is that of the handler and the layers inside `Measured`, without waiting for a busy thread, receiving or sending. `/healthz` and requests that the server itself refuses, such as 413 and 431, are missing.
 

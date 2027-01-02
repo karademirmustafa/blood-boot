@@ -45,6 +45,33 @@ test "only pages on a listed origin reach the app" {
     }
 }
 
+layer Cached: http.App {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { b.add(.Get, "/", 0)? }
+    fn handle(mut req: http.Request) -> http.Response { http.Response.text(200, "kept").with_header("cache-control", "max-age=60") }
+}
+
+test "answers carry security headers, and the app can set its own" {
+    provide { Closed, Secured } {
+        let refused = http.call(.Get, "/")
+        assert refused.status == 401
+        assert refused.header("Cache-Control") == .Some("no-store")
+        assert refused.header("Content-Security-Policy") == .Some("default-src 'none'; frame-ancestors 'none'")
+        assert refused.header("X-Content-Type-Options") == .Some("nosniff")
+    }
+    // A refused origin does not reach the app. So `Secured` has to wrap `Cors`.
+    provide { Closed, Cors([]), Secured } {
+        let foreign = http.call(.Get, "/", "Origin: https://app.example\r\n", "")
+        assert foreign.status == 403
+        assert foreign.header("Cache-Control") == .Some("no-store")
+    }
+    provide { Cached, Secured } {
+        let kept = http.call(.Get, "/")
+        assert kept.headers.split("ache-").len() == 2
+        assert kept.header("Cache-Control") == .Some("max-age=60")
+        assert kept.header("X-Content-Type-Options") == .Some("nosniff")
+    }
+}
+
 test "an empty list lets no page in" {
     provide { Closed, Cors([]) } {
         assert http.call(.Get, "/", "Origin: https://app.example\r\n", "").status == 403

@@ -4,7 +4,7 @@ Each folder is its own Blood package that depends only on official ones. Use one
 
 | Module | What it gives you |
 |---|---|
-| [`boot.web`](web/web.blood) | `serve` with a clean stop, `serve_threads` for several requests at once, `serve_checked` with `Ready`, which answers 503 at `/readyz` while the database is away or a stop has begun, `Cors`, which lets web pages on listed origins in and refuses requests with any other `Origin`, `Logged`, which logs each request, `Traced`, which does the same for calls to other services and passes the ID on, and `Health`, which answers `/healthz`. |
+| [`boot.web`](web/web.blood) | `serve` with a clean stop, `serve_threads` for several requests at once, `serve_checked` with `Ready`, which answers 503 at `/readyz` while the database is away or a stop has begun, `Cors`, which lets web pages on listed origins in and refuses requests with any other `Origin`, `Secured`, which adds security headers, `Logged`, which logs each request, `Traced`, which does the same for calls to other services and passes the ID on, and `Health`, which answers `/healthz`. |
 | [`boot.auth`](auth/auth.blood) | `Tokens` names the caller of a bearer token. `Guard` refuses everyone else before the handler runs or the body is parsed. `GuardUnlessPublic` lets everyone use the operations that say `public: true`. The server still receives the body first, up to 1 MB. `Provider` accepts the tokens of an identity provider instead ([example](../experiments/identity-provider/README.md)). `user_with_role` answers 403 to a caller without the role. Roles come from a setting with `Roles`, or from the token of the provider ([example](../experiments/layers/app/api.blood)). `Limited` answers 429 when one user sends too many requests. |
 | [`boot.describe`](describe/describe.blood) | `json` prints the routes, inputs, types and declared errors of an API, so an agent can learn it without reading the source. `openapi` writes the same as an [OpenAPI](https://spec.openapis.org/oas/v3.1.0.html) 3.1 document with the fields of every type ([example](../experiments/openapi/README.md)). |
 | [`boot.metrics`](metrics/metrics.blood) | `Measured` counts and times requests by method, route and status. `Page` shows the numbers at `/metrics` in the format of [Prometheus](https://prometheus.io/docs/instrumenting/exposition_formats/). |
@@ -16,7 +16,7 @@ Each folder is its own Blood package that depends only on official ones. Use one
 Layers wrap from left to right, so the health check stays open, browsers can ask for permission, and everything else needs a token:
 
 ```blood
-provide { boot.auth.Tokens(tokens), Api.Live, Api.Http.App, boot.auth.Guard, boot.web.Cors(boot.web.origins("https://app.example.com")?), boot.web.Logged, boot.web.Health } {
+provide { boot.auth.Tokens(tokens), Api.Live, Api.Http.App, boot.auth.Guard, boot.web.Cors(boot.web.origins("https://app.example.com")?), boot.web.Secured, boot.web.Logged, boot.web.Health } {
     boot.web.serve("127.0.0.1", 8080)?
 }
 ```
