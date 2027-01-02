@@ -17,6 +17,7 @@ import tempfile
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -90,13 +91,13 @@ def check_removal(tool, compiler, project, source, options):
 
 
 @contextlib.contextmanager
-def serving(project, **options):
+def serving(project, more={}, **options):
     """The server and its address, once it answers."""
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
     settings = {"PORT": str(port), "API_TOKENS": "ada=secret,bob=other", "API_ROLES": "ada=admin", "WEB_ORIGINS": "https://app.example"}
-    server = subprocess.Popen([project / "server"], cwd=project, env={**os.environ, **settings}, **options)
+    server = subprocess.Popen([project / "server"], cwd=project, env={**os.environ, **settings, **more}, **options)
     try:
         base = f"http://127.0.0.1:{port}"
         for _ in range(50):
@@ -230,6 +231,78 @@ def check_server(project):
         assert server.wait(timeout=10) == 0
 
 
+class Link:
+    """Passes connections on to PostgreSQL. It can cut them, or go silent like a network that loses packets."""
+    def __init__(self, host, port):
+        self.target, self.state, self.open = (host, port), "up", []
+        self.listener = socket.create_server(("127.0.0.1", 0))
+        self.port = self.listener.getsockname()[1]
+        threading.Thread(target=self.accept, daemon=True).start()
+
+    def accept(self):
+        while True:
+            client = self.listener.accept()[0]
+            self.open.append(client)
+            if self.state == "down":
+                client.close()
+                continue
+            server = socket.create_connection(self.target)
+            self.open.append(server)
+            for source, sink in ((client, server), (server, client)):
+                threading.Thread(target=self.copy, args=(source, sink), daemon=True).start()
+
+    def copy(self, source, sink):
+        with contextlib.suppress(OSError):
+            while data := source.recv(65536):
+                if self.state != "silent":
+                    sink.sendall(data)
+            sink.shutdown(socket.SHUT_WR)
+
+    def set(self, state):
+        self.state = state
+        # A silent network loses nothing that arrives later, so end those connections when it is back.
+        if state != "silent":
+            for end in self.open:
+                with contextlib.suppress(OSError):
+                    end.shutdown(socket.SHUT_RDWR)
+            self.open.clear()
+
+
+def wait_ready(base, code):
+    """The seconds until /readyz answers `code`."""
+    begun = time.monotonic()
+    while status(f"{base}/readyz") != code:
+        assert time.monotonic() - begun < 15, f"/readyz does not answer {code}"
+        time.sleep(0.02)
+    return time.monotonic() - begun
+
+
+def check_ready(project):
+    """/readyz follows the database and a stop, while /healthz and the other requests go on."""
+    url = urllib.parse.urlsplit(os.environ["DATABASE_URL"])
+    link = Link(url.hostname, url.port or 5432)
+    through = url._replace(netloc=f"{url.username}:{url.password}@127.0.0.1:{link.port}").geturl()
+    with serving(project, {"DATABASE_URL": through, "STOP_DELAY": "3"}) as (server, base):
+        times = [wait_ready(base, 200)]
+        for state, code in (("down", 503), ("up", 200), ("silent", 503), ("up", 200)):
+            link.set(state)
+            times.append(wait_ready(base, code))
+            assert status(f"{base}/healthz") == 200
+        server.send_signal(signal.SIGTERM)
+        begun = time.monotonic()
+        times.append(wait_ready(base, 503))
+        assert status(urllib.request.Request(f"{base}/notes", headers={"Authorization": "Bearer secret"})) == 200
+        assert server.wait(timeout=10) == 0
+        assert 2.5 < time.monotonic() - begun < 5
+    with serving(project, {"STOP_DELAY": "60"}) as (server, base):
+        wait_ready(base, 200)
+        server.send_signal(signal.SIGTERM)
+        wait_ready(base, 503)
+        server.send_signal(signal.SIGTERM)
+        assert server.wait(timeout=10) == 0
+    print("Seconds until /readyz showed the start, cut, back, silent, back and stop:", *(f"{t:.1f}" for t in times))
+
+
 def open_list(project):
     """Lets everyone read the list of categories, as SKILL.md says."""
     for name, old, new in (
@@ -304,6 +377,7 @@ def main(compiler, template):
         if "postgres" in template.name:
             test_tls.check(project / "server")
             test_pooler.check(project / "server")
+            check_ready(project)
         else:
             check_unreadable(project)
     print(f"The skill's {template.name} and the resources added to it work as a project of their own")

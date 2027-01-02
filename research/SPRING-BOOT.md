@@ -30,6 +30,7 @@ Reviewed on 2027-01-02. The goal is to offer what comparable frameworks offer, e
 | `opentelemetry` | `boot.otel`, [tested](../experiments/telemetry/README.md) with the collector |
 | `mappings` endpoint | `boot.describe`, as JSON and OpenAPI |
 | Public routes beside protected ones (Spring Security, ASP.NET Core) | `public: true` in the declaration, with `boot.auth.GuardUnlessPublic` |
+| Readiness that checks the database (`health`, ASP.NET Core), and a stop that waits for the load balancer | `boot.web.serve_checked` and `Ready`, in the PostgreSQL template |
 | CORS, request log | `boot.web.Cors` and `boot.web.Logged` |
 | Roles (Spring Security, Django) | `boot.auth.user_with_role`, from a setting or the token of an identity provider. The generator writes tables that all read and one role changes. |
 | Limit of requests per user (Quarkus, Laravel, ASP.NET Core) | `boot.auth.Limited`, per instance |
@@ -50,7 +51,6 @@ Reviewed on 2027-01-02. The goal is to offer what comparable frameworks offer, e
 | Durable background work | Laravel queues, NestJS, Django tasks | `schedule` for retries | BB-062 |
 | Rules declared on fields | Bean Validation, NestJS, Laravel | Nothing | BB-110 |
 | Fixed tokens without the package for an identity provider | Our addition | `jwt`, which both share today | BB-099 |
-| Readiness that checks the database | `health` endpoint, ASP.NET Core | Nothing | BB-071 |
 | Cached results | Spring Boot, Laravel, Django | `cache` | BB-072 |
 | Refuse work when overloaded | Quarkus, [Spring](https://docs.spring.io/spring-framework/reference/core/resilience.html) | `http.OffloadGate`, which limits work in flight, and an overload answer | BB-073 |
 | Time limit per request | [ASP.NET Core](https://learn.microsoft.com/en-us/aspnet/core/fundamentals/middleware/?view=aspnetcore-11.0) | Limits for reading and writing. `with_timeout` in the standard library for the work between. | BB-111 |

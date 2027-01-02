@@ -27,7 +27,7 @@ Blood Boot has no annotations that act at runtime, no reflection and no containe
 | `RestClient`, `@HttpExchange` | `http.Client`, or the client that `@derive(http.Api)` writes | [Service call](../../experiments/service-call/README.md) |
 | `@Scheduled`, Quartz | `boot.jobs`, on PostgreSQL | [Scheduled jobs](../../experiments/scheduled-jobs/README.md) |
 | Tracing with Micrometer | `boot.web.Logged` and `Traced`. They continue a `traceparent` and write to the log. | [Service call](../../experiments/service-call/README.md) |
-| Actuator `health` and `prometheus` | `boot.web.Health`, `boot.metrics` | [Modules](../../packages/README.md) |
+| Actuator `health` and `prometheus` | `boot.web.Health` and `Ready`, `boot.metrics` | [Modules](../../packages/README.md) |
 | OpenTelemetry export (OTLP) | `boot.otel` | [Telemetry](../../experiments/telemetry/README.md) |
 | `@MockitoBean` | Another layer for the same service | [Below](#tests-without-a-database) |
 | `@Cacheable` | Planned | |

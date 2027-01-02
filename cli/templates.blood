@@ -250,6 +250,14 @@ fn open_database(storage: Storage) -> sql.pg.Pool needs { std.sys.Fs, std.sys.Ne
     sql.pg.Pool.open_with_roots(pool, roots)?
 }
 
+/// For `/readyz`. Without `boot.data.Logged`, or an outage would fill the log.
+fn answers(pool: sql.pg.Pool) -> bool needs { std.tasks.Tasks, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, crypto.Crypto, tls.Tls } {
+    provide { sql.pg.Pooled(pool) } {
+        let answer: Option<i64> = try { with_timeout(std.time.millis(2000)) { sql"SELECT 1::bigint".scalar<i64>()? } }
+        answer is .Some(_)
+    }
+}
+
 /// A connection pooler reports a process ID that is not the one of the server.
 fn behind_pooler(database: pg.Config, move roots: tls.TrustStore) -> bool needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, crypto.Crypto, tls.Tls } fails { pg.Error } {
     let server = pg.connect_with_roots(database, roots)?
@@ -293,6 +301,8 @@ struct Settings {
     @config.Config(env: "HOST") host: str = "127.0.0.1",
     @config.Config(env: "PORT") port: u16 = 8080,
     @config.Config(env: "THREADS") threads: u64 = 4,
+    /// Seconds to go on serving after SIGTERM, until a load balancer has seen that `/readyz` answers 503.
+    @config.Config(env: "STOP_DELAY") stop_delay: u64 = 0,
     @config.Config(env: "API_TOKENS") tokens: std.Redacted<str>,
     /// Who may do more than others, such as `ada=admin,bob=editor`.
     @config.Config(env: "API_ROLES") roles: str = "",
@@ -302,7 +312,7 @@ struct Settings {
 
 /// Each thread runs this, and all of them share the pool.
 fn worker(pool: sql.pg.Pool, origins: Vec<str>, run: boot.web.Run) needs { boot.auth.Auth, std.Log, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, crypto.Crypto, tls.Tls } {
-    provide { sql.pg.Pooled(pool), boot.data.Logged, Notes.Live, Api.Live, Api.Http.App, boot.auth.GuardUnlessPublic(Api.Http.contract()), boot.web.Cors(origins), boot.web.Logged, boot.web.Health } { boot.web.serve_thread(run) }
+    provide { sql.pg.Pooled(pool), boot.data.Logged, Notes.Live, Api.Live, Api.Http.App, boot.auth.GuardUnlessPublic(Api.Http.contract()), boot.web.Cors(origins), boot.web.Logged, boot.web.Ready(run), boot.web.Health } { boot.web.serve_thread(run) }
 }
 
 @derive(Copy)
@@ -320,10 +330,10 @@ pub fn main() fails { UnknownCommand, SslModeIsNotSet, tls.Error, pg.Error, boot
             provide { sql.pg.Pooled(pool), boot.data.Logged } { let _ = boot.data.migrate(migrations())? }
             return
         }
-        let settings = config.Loader.new().with_env_keys(["HOST", "PORT", "THREADS", "API_TOKENS", "API_ROLES", "WEB_ORIGINS"]).decode<Settings>()?
+        let settings = config.Loader.new().with_env_keys(["HOST", "PORT", "THREADS", "STOP_DELAY", "API_TOKENS", "API_ROLES", "WEB_ORIGINS"]).decode<Settings>()?
         let origins = boot.web.origins(settings.web_origins)?
         provide { boot.auth.Tokens(settings.tokens.clone()), boot.auth.Roles(boot.auth.roles(settings.roles)?) } {
-            boot.web.serve_threads(settings.host, settings.port, settings.threads, |run| {
+            boot.web.serve_checked(settings.host, settings.port, settings.threads, settings.stop_delay, || answers(pool), |run| {
                 worker(pool, origins, run)
             })?
         }
