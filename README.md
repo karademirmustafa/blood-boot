@@ -22,6 +22,7 @@ Add address management to an existing customer API. Check validation, permission
 - [Usage guide](docs/guide/README.md) explains what each part is for and builds a first API.
 - [Developer experience](docs/EXPERIENCE.md) describes the first five minutes.
 - [Blood Boot and Moskito](research/MOSKITO.md) lists which features each one has, and what we are missing.
+- [Spring Boot features and Blood Boot](research/SPRING-BOOT.md) lists what exists, what is planned and what we leave out.
 - [One task, three ways](experiments/addresses/README.md) compares plain Blood, Moskito and a prototype.
 - [Two instances, one PostgreSQL](experiments/postgres/README.md) shows several copies of one app on one database.
 - [Change a table while both versions serve](experiments/schema-change/README.md) adds a required column without a failed request.
