@@ -72,7 +72,7 @@ pub fn main() fails { UnknownCommand, boot.auth.InvalidTokens, boot.web.InvalidO
                 return
             }
             let settings = config.Loader.new().with_env_keys(["HOST", "PORT", "API_TOKENS", "WEB_ORIGINS"]).decode<Settings>()?
-            provide { boot.auth.Tokens(settings.tokens.clone()), Api.Live, Api.Http.App, boot.auth.Guard, boot.web.Cors(boot.web.origins(settings.web_origins)?), boot.web.Health } {
+            provide { boot.auth.Tokens(settings.tokens.clone()), Api.Live, Api.Http.App, boot.auth.Guard, boot.web.Cors(boot.web.origins(settings.web_origins)?), boot.web.Logged, boot.web.Health } {
                 boot.web.serve(settings.host, settings.port)?
             }
         }

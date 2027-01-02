@@ -47,6 +47,29 @@ pub layer Cors(allowed: Vec<str>): http.App needs { http.App } fails { http.Rout
         if req.cors_preflight(policy) is .Some(answer) { return answer }
         let answer = http.App.handle(mut req)
         req.apply_cors(mut answer, policy)
+        // `CorsConfig` has no setting for this. Without it, a page cannot show the ID that `Logged` adds.
+        if req.header("Origin") is .Some(_) {
+            let own = match answer.header("Access-Control-Expose-Headers") { .Some(names) => "$names, ", .None => "" }
+            answer = answer.with_header("Access-Control-Expose-Headers", "${own}X-Request-Id")
+        }
+        answer
+    }
+}
+
+/// Opens a span in `std.Log` for each request, so that everything it logs on its own thread carries the same ID.
+/// The caller gets that ID as `X-Request-Id`, and a `traceparent` of the caller is continued.
+/// Writes the route and not the path, which can hold personal data. The route is empty if none matches.
+pub layer Logged: http.App needs { http.App, std.Log } fails { http.RouteConflict } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { http.App.routes(mut b)? }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        let caller: Option<std.log.SpanContext> = match req.header("traceparent") { .Some(value) => std.log.SpanContext.parse_traceparent(value), .None => .None }
+        let span = std.Log.span_at(.Info, "", caller, "request")
+        let answer = http.App.handle(mut req)
+        let method = req.method().name()
+        let route = match req.route_pattern() { .Some(pattern) => pattern.to_owned(), .None => "" }
+        if span.context() is .Some(context) { answer = answer.with_header("X-Request-Id", context.span_id.to_hex()) }
+        span.end_with(if answer.status >= 500 { .Error } else { .Ok }, [.Str("method", method), .Str("route", route), .Uint("http_status", answer.status.to_u64())])
         answer
     }
 }

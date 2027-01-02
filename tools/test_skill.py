@@ -12,6 +12,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -121,14 +122,33 @@ def serving(project, **options):
         server.kill()
 
 
+def refused_id(request):
+    try:
+        urllib.request.urlopen(request, timeout=5)
+    except urllib.error.HTTPError as error:
+        assert error.code == 500
+        return error.headers["X-Request-Id"]
+    raise AssertionError("expected 500")
+
+
 def check_log(project):
-    """Without tables a request fails. The log must name the statement, but not what the user sent."""
+    """Without tables requests fail. The log must name the route and the statement under the ID of each, but not what the user sent."""
     with serving(project, stderr=subprocess.PIPE, text=True) as (server, base):
         headers = {"Authorization": "Bearer secret", "Content-Type": "application/json"}
-        assert status(urllib.request.Request(f"{base}/notes", b'{"text":"milk"}', headers)) == 500
+        ids = []
+        request = urllib.request.Request(f"{base}/notes", b'{"text":"milk"}', headers)
+        threads = [threading.Thread(target=lambda: ids.append(refused_id(request))) for _ in range(20)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
         server.send_signal(signal.SIGTERM)
         log = server.communicate(timeout=10)[1]
-        assert "database failure" in log and "INSERT INTO notes" in log and "milk" not in log, log
+        assert len(set(ids)) == 20 and "milk" not in log and "secret" not in log, log
+        for request_id in ids:
+            _, failure, end = (line for line in log.splitlines() if f"span={request_id}" in line)
+            assert "database failure" in failure and "INSERT INTO notes" in failure, log
+            assert "method=POST route=/notes http_status=500" in end, log
 
 
 def check_server(project):

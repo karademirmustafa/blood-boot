@@ -9,7 +9,7 @@ Blood Boot is a set of small, independent modules on top of Blood's own `http` a
 
 | Module | Use it for |
 |---|---|
-| `boot.web` | `serve` with a clean stop, `serve_threads` for several requests at once, `Cors` for web pages on other origins, and `Health`, which answers `/healthz` |
+| `boot.web` | `serve` with a clean stop, `serve_threads` for several requests at once, `Cors` for web pages on other origins, `Logged` for a log of each request, and `Health`, which answers `/healthz` |
 | `boot.auth` | `Tokens` and `Guard`: bearer tokens, checked before a handler runs |
 | `boot.data` | `stored`, `found` and `text`: database results and input as 404, 409, 422, 500 or 503. `Problems`: every wrong field in one 422. `Logged`: failed SQL in the log |
 
@@ -90,8 +90,8 @@ Work in this order in `app/main.blood`. The compiler names each step you miss.
 
 - Put the caller in the `WHERE` clause. A row of another user must answer 404, like a row that does not exist.
 - Write values into SQL as `$name` or `${expression}` inside `sql"..."`. They become parameters. Never build the text yourself.
-- Keep the layer order `Tokens, Api.Live, Api.Http.App, Guard, Cors, Health`. `Guard` must wrap the app, `Cors` must wrap `Guard` because browsers ask for permission without a token, and `Health` must wrap `Guard` so that it stays open.
-- After a 500 or 503, read the log on standard error. `Logged` names the error and the SQL, without its parameters. It does write what stands in the SQL text itself, so keep secrets out of migrations. Errors outside the database call are not logged, such as a row that does not fit its struct.
+- Keep the layer order `Tokens, Api.Live, Api.Http.App, Guard, Cors, Logged, Health`. `Guard` must wrap the app, `Cors` must wrap `Guard` because browsers ask for permission without a token, and `Health` must wrap `Guard` so that it stays open.
+- After a 500 or 503, read the log on standard error. The `span` of a line is the `X-Request-Id` of the answer, so search for that. `boot.data.Logged` names the error and the SQL, without its parameters. It does write what stands in the SQL text itself, so keep secrets out of migrations. Errors outside the database call are not logged, such as a row that does not fit its struct.
 - Keep secrets in `std.Redacted<str>`, and never log them or write them into a file in the repository.
 
 ## Deploy
@@ -101,6 +101,7 @@ The result is one binary. Run `server migrate` once per release, before the new 
 - Container: adapt this [Dockerfile](https://github.com/karademirmustafa/blood-boot/blob/main/experiments/addresses/Dockerfile).
 - Several instances: start from `template-postgres`. It uses `boot.web.serve_threads`, because `serve` handles one request at a time and would wait for the database. Read the [limits](https://github.com/karademirmustafa/blood-boot/tree/main/experiments/postgres#limits) first. End `DATABASE_URL` with `?sslmode=verify-full`, which encrypts the connection and checks the certificate and the host name. The address needs a host name instead of an IP address, and the server TLS 1.3. If the provider signs with an authority of its own, save its certificate as a PEM file and name it in `DATABASE_CA_FILE` (`TEST_DATABASE_CA_FILE` for the tests). Use `?sslmode=disable` only for a database on the same machine. The app does not start without a choice.
 - New version without lost requests: start the new instance, send new requests to it, wait longer than the slowest request takes, then stop the old one with SIGTERM. It finishes what it is working on, but resets connections it has not read yet. In Kubernetes, a `preStop` sleep can provide the wait and counts towards the termination grace period.
+- Log: two lines per request on standard error, also for callers without a token. Let the platform rotate them. `log.Stderr(.{ format: .Json })` writes JSON with the trace ID of a caller's `traceparent`. Do not use `X-Request-Id` as a secret.
 
 ## Finish
 
