@@ -23,6 +23,7 @@ Add address management to an existing customer API. Check validation, permission
 - [Developer experience](docs/EXPERIENCE.md) describes the first five minutes.
 - [One task, three ways](experiments/addresses/README.md) compares plain Blood, Moskito and a prototype.
 - [Two instances, one PostgreSQL](experiments/postgres/README.md) shows several copies of one app on one database.
+- [Change a table while both versions serve](experiments/schema-change/README.md) adds a required column without a failed request.
 - [One service calls another](experiments/service-call/README.md) shows time limits, retries and one trace across both.
 - [How long a change takes](experiments/build-latency/README.md) times checks, tests and builds after an edit.
 - [Which code a change breaks](experiments/change-impact/README.md) compares the compiler's list of users with what really breaks.
