@@ -189,6 +189,7 @@ test "a released program pins the modules of its version" {
             assert pin(text, "main") == text
             // blood-rules has versions of its own. The modules name the same branch, or their commits could differ.
             assert !pinned.contains("blood-boot.git\", branch:")
+            assert !pinned.contains("blood-rules.git\", tag: \"v1.2.3\"")
             if path == "app/package.blood" { assert pinned.split("blood-boot.git\", tag: \"v1.2.3\", path: \"packages/").len() == 5 }
         }
     }
