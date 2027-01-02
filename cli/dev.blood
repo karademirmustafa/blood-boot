@@ -49,7 +49,9 @@ fn follow() needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys
         let Running { server, .. } = move running
         for left in move server { (move left).abort() }
     }
-    if !(finishes("blood", ["-V"], [], []) ?? false) { fail Refused { reason: "`blood` could not start. Put it on the PATH" } }
+    let compiler = finishes("blood", ["-V"], [], []) ?? false
+    if std.tasks.scope_cancelled() { return }
+    if !compiler { fail Refused { reason: "`blood` could not start. Put it on the PATH" } }
     let seen = snapshot()
     loop {
         let began = std.time.Timer.start()
@@ -96,14 +98,13 @@ fn settings() -> (u16, Vec<(str, str)>) needs { std.sys.Env, std.sys.Fs } fails 
     (port.to_u16(), own)
 }
 
-/// From the environment, or from a file as `boot.settings` reads it. `<name>_FILE` names a file with a secret, which nobody has to see here.
+/// From the environment, or from the files that `boot.settings` reads.
 fn setting(name: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
     if std.sys.Env.var_non_empty(name) is .Some(value) { return .Some(value) }
-    if std.sys.Env.var_non_empty("${name}_FILE") is .Some(path) { return .Some(path) }
-    for path in [".env", "settings.${std.sys.Env.var_non_empty("APP_ENV") ?? ""}.toml", "settings.toml"] {
+    for path in ["settings.${std.sys.Env.var_non_empty("APP_ENV") ?? ""}.toml", "settings.toml"] {
         for line in (std.sys.Fs.read_text(path) ?? "").split("\n") {
             let parts = line.split("#")[0].splitn("=", 2)
-            if parts.len() == 2 && (parts[0].trim() == name || parts[0].trim() == "${name}_FILE") { return .Some(parts[1].trim().replace("\"", "")) }
+            if parts.len() == 2 && parts[0].trim() == name { return .Some(parts[1].trim().replace("\"", "")) }
         }
     }
     .None

@@ -8,8 +8,7 @@ test "the known token is only for an app without a token of its own, and only on
         ("", "settings.toml", "# API_TOKENS comes from the environment", 8080, known.to_vec()),
         ("", "settings.production.toml", "API_TOKENS = \"ada=secret\"", 8080, known.to_vec()),
         ("API_TOKENS", "", "", 8080, [("PORT", "8080")].to_vec()),
-        ("API_TOKENS_FILE", "", "", 8080, [("PORT", "8080")].to_vec()),
-        ("", ".env", "PORT=9000\nAPI_TOKENS=ada=secret", 9000, [("PORT", "9000")].to_vec()),
+        ("", ".env", "API_TOKENS=ada=secret", 8080, known.to_vec()),
         ("", "settings.toml", "PORT = 9000 # mine\nAPI_TOKENS = \"ada=secret\"", 9000, [("PORT", "9000")].to_vec()),
     ] {
         provide { std.sys.MemFs, std.sys.Env.Test } {
