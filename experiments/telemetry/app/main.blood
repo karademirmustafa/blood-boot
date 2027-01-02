@@ -17,10 +17,10 @@ struct Greeting { text: str }
 
 @derive(http.Api)
 service Api {
-    @http.get(path: "/greetings/{id}")
+    @http.get(path: "/greetings/{id}", body_plan: .Worker)
     fn greet(id: u64) -> Greeting fails { http.Answered }
 
-    @http.get(path: "/people/{id}")
+    @http.get(path: "/people/{id}", body_plan: .Worker)
     fn person(id: u64) -> Person fails { std.NotFound }
 }
 

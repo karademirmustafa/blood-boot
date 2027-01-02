@@ -81,26 +81,26 @@ struct Note.Input {
 
 @derive(http.Api)
 service Notes {
-    @http.get(path: "/")
+    @http.get(path: "/", body_plan: .Worker)
     @http.headers(auth: "Authorization")
     @http.query_params(after)
     fn list(auth: Option<str>, after: Option<i64>) -> Vec<Note> fails { boot.auth.Denied, boot.data.Database }
 
-    @http.post(path: "/", status: 201)
+    @http.post(path: "/", status: 201, body_plan: .Worker)
     @http.headers(auth: "Authorization")
     @http.body(input)
     fn create(auth: Option<str>, input: Note.Input) -> Note fails { boot.auth.Denied, http.Answered, boot.data.Database }
 
-    @http.get(path: "/{id}")
+    @http.get(path: "/{id}", body_plan: .Worker)
     @http.headers(auth: "Authorization")
     fn get(auth: Option<str>, id: i64) -> Note fails { boot.auth.Denied, std.NotFound, boot.data.Database }
 
-    @http.put(path: "/{id}")
+    @http.put(path: "/{id}", body_plan: .Worker)
     @http.headers(auth: "Authorization")
     @http.body(input)
     fn update(auth: Option<str>, id: i64, input: Note.Input) -> Note fails { boot.auth.Denied, std.NotFound, http.Answered, boot.data.Database }
 
-    @http.delete(path: "/{id}", status: 204)
+    @http.delete(path: "/{id}", status: 204, body_plan: .Worker)
     @http.headers(auth: "Authorization")
     fn delete(auth: Option<str>, id: i64) fails { boot.auth.Denied, std.NotFound, boot.data.Database }
 }
@@ -237,12 +237,14 @@ struct Storage {
     @config.Config(env: "DATABASE_URL") url: std.Redacted<str>,
     /// Certificates to trust instead of those of the system, as PEM.
     @config.Config(env: "DATABASE_CA_FILE") ca_file: Option<str>,
+    @config.Config(env: "THREADS") threads: u64 = 10,
 }
 
 @derive(Copy)
 struct SslModeIsNotSet {}
 
-fn open_database(storage: Storage) -> sql.pg.Pool needs { std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, crypto.Crypto, tls.Tls } fails { SslModeIsNotSet, std.sys.IoError, tls.Error, pg.Error, sql.Error } {
+/// Only a server ends slow queries, because a migration may take longer.
+fn open_database(storage: Storage, serving: bool) -> sql.pg.Pool needs { std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, crypto.Crypto, tls.Tls } fails { SslModeIsNotSet, std.sys.IoError, tls.Error, pg.Error, sql.Error } {
     let database = pg.Config.from_url(storage.url.expose())?
     // Without `sslmode`, the driver would accept an unencrypted connection when the server offers no other.
     if database.sslmode == .Prefer { fail SslModeIsNotSet {} }
@@ -250,10 +252,15 @@ fn open_database(storage: Storage) -> sql.pg.Pool needs { std.sys.Fs, std.sys.Ne
         .Some(path) => tls.TrustStore.from_pem(std.sys.Fs.read(path)?.view_of())?
         .None => if database.sslmode == .Disable { tls.TrustStore.new() } else { tls.TrustStore.system()? }
     }
+    let pooler = behind_pooler(database, roots.clone())?
+    // A pooler refuses such options. There, set the limit with `ALTER ROLE`.
+    if serving && !pooler && !database.options.contains("statement_timeout") { database.options = "${database.options} -c statement_timeout=10s" }
     let pool = sql.pg.PoolConfig.from_pg(database)
+    // One for `/readyz`, or slow queries in every thread would look like an outage.
+    pool.max_size = storage.threads + 1
     // A pooler can hand one server connection to several clients. A statement that one of them prepared
     // could then run in place of another's, without an error.
-    if behind_pooler(database, roots.clone())? { pool.stmt_cache = .Off }
+    if pooler { pool.stmt_cache = .Off }
     sql.pg.Pool.open_with_roots(pool, roots)?
 }
 
@@ -298,10 +305,10 @@ fn test_database(name: str) -> sql.pg.Pool needs { std.sys.Env, std.sys.Fs, std.
     let url = std.sys.Env.var("TEST_DATABASE_URL") ?? fail TestDatabaseUrlIsNotSet {}
     let ca_file = std.sys.Env.var("TEST_DATABASE_CA_FILE")
     let place = "$url${if url.contains("?") { "&" } else { "?" }}options=-c%20search_path%3Dtest_$name"
-    let setup = open_database(Storage { url: std.Redacted.new(url), ca_file: ca_file.clone() })?
+    let setup = open_database(Storage { url: std.Redacted.new(url), ca_file: ca_file.clone() }, false)?
     defer setup.close()
     provide { sql.pg.Pooled(setup) } { sql.exec_script("DROP SCHEMA IF EXISTS test_$name CASCADE; CREATE SCHEMA test_$name")? }
-    let pool = open_database(Storage { url: std.Redacted.new(place), ca_file })?
+    let pool = open_database(Storage { url: std.Redacted.new(place), ca_file }, true)?
     errdefer pool.close()
     provide { sql.pg.Pooled(pool), std.Log.Null, log.Stderr(.{}), Said, boot.data.Explained } {
         // A connection pooler may drop the option, and the test would then write into the normal tables.
@@ -318,7 +325,7 @@ namespace app
 struct Settings {
     @config.Config(env: "HOST") host: str = "127.0.0.1",
     @config.Config(env: "PORT") port: u16 = 8080,
-    @config.Config(env: "THREADS") threads: u64 = 4,
+    @config.Config(env: "THREADS") threads: u64 = 10,
     /// Seconds to go on serving after SIGTERM, until a load balancer has seen that `/readyz` answers 503.
     @config.Config(env: "STOP_DELAY") stop_delay: u64 = 0,
     @config.Config(env: "API_TOKENS") tokens: std.Redacted<str>,
@@ -341,8 +348,8 @@ pub fn main() fails { UnknownCommand, boot.data.Pending, SslModeIsNotSet, tls.Er
     provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, log.Stderr(.{}), crypto.awslc.Sys, crypto.awslc.Live, tls.awslc.Sys, tls.awslc.Live } {
         let args = std.os.args()
         if args.len() > 0 && args != ["migrate"] && args != ["pending"] { fail UnknownCommand {} }
-        let storage = config.Loader.new().with_env_keys(["DATABASE_URL", "DATABASE_CA_FILE"]).decode<Storage>()?
-        let pool = open_database(storage)?
+        let storage = config.Loader.new().with_env_keys(["DATABASE_URL", "DATABASE_CA_FILE", "THREADS"]).decode<Storage>()?
+        let pool = open_database(storage, args.is_empty())?
         defer pool.close()
         provide { sql.pg.Pooled(pool), Said, boot.data.Explained } {
             if args == ["pending"] {
@@ -379,26 +386,26 @@ struct Note.Input {
 
 @derive(http.Api)
 service Notes {
-    @http.get(path: "/")
+    @http.get(path: "/", body_plan: .Worker)
     @http.headers(auth: "Authorization")
     @http.query_params(after)
     fn list(auth: Option<str>, after: Option<i64>) -> Vec<Note> fails { boot.auth.Denied, boot.data.Database }
 
-    @http.post(path: "/", status: 201)
+    @http.post(path: "/", status: 201, body_plan: .Worker)
     @http.headers(auth: "Authorization")
     @http.body(input)
     fn create(auth: Option<str>, input: Note.Input) -> Note fails { boot.auth.Denied, http.Answered, boot.data.Database }
 
-    @http.get(path: "/{id}")
+    @http.get(path: "/{id}", body_plan: .Worker)
     @http.headers(auth: "Authorization")
     fn get(auth: Option<str>, id: i64) -> Note fails { boot.auth.Denied, std.NotFound, boot.data.Database }
 
-    @http.put(path: "/{id}")
+    @http.put(path: "/{id}", body_plan: .Worker)
     @http.headers(auth: "Authorization")
     @http.body(input)
     fn update(auth: Option<str>, id: i64, input: Note.Input) -> Note fails { boot.auth.Denied, std.NotFound, http.Answered, boot.data.Database }
 
-    @http.delete(path: "/{id}", status: 204)
+    @http.delete(path: "/{id}", status: 204, body_plan: .Worker)
     @http.headers(auth: "Authorization")
     fn delete(auth: Option<str>, id: i64) fails { boot.auth.Denied, std.NotFound, boot.data.Database }
 }

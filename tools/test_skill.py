@@ -44,9 +44,9 @@ def publish(folder):
     run("git", "-c", "user.name=test", "-c", "user.email=test@localhost", "commit", "-qm", "test", cwd=folder)
 
 
-def status(request):
+def status(request, timeout=5):
     try:
-        return urllib.request.urlopen(request, timeout=5).status
+        return urllib.request.urlopen(request, timeout=timeout).status
     except urllib.error.HTTPError as error:
         return error.code
 
@@ -326,10 +326,36 @@ def check_ready(project):
     print("Seconds until /readyz showed the start, cut, back, silent, back and stop:", *(f"{t:.1f}" for t in times))
 
 
+def check_slow(project):
+    """A query that waits for a locked row ends by itself. The other requests go on, also when each thread waits for one."""
+    headers = {"Authorization": "Bearer secret", "Content-Type": "application/json"}
+    with serving(project, {"DATABASE_URL": os.environ["DATABASE_URL"] + "&options=-c%20search_path%3Dpublic"}) as (_, base):
+        made = json.load(urllib.request.urlopen(urllib.request.Request(f"{base}/notes", b'{"text":"milk"}', headers), timeout=5))["id"]
+        change = urllib.request.Request(f"{base}/notes/{made}", b'{"text":"oats"}', headers, method="PUT")
+        lock = subprocess.Popen(["psql", "-qX", os.environ["DATABASE_URL"]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        lock.stdin.write(f"BEGIN; SELECT id FROM notes WHERE id = {made} FOR UPDATE;\n")
+        lock.stdin.flush()
+        lock.stdout.readline()
+        begun = time.monotonic()
+        slow = []
+        clients = [threading.Thread(target=lambda: slow.append(status(change, 20))) for _ in range(10)]
+        for client in clients:
+            client.start()
+        time.sleep(5)  # Longer than /readyz needs to notice an outage.
+        assert status(f"{base}/readyz") == 200
+        assert [status(f"{base}/healthz") for _ in range(50)] == [200] * 50 and not slow
+        for client in clients:
+            client.join()
+        assert status(f"{base}/readyz") == 200
+        assert slow == [503] * 10 and 9 < time.monotonic() - begun < 13
+        lock.communicate("ROLLBACK;\n", timeout=10)
+        assert status(change) == 200
+
+
 def open_list(project):
     """Lets everyone read the list of categories, as SKILL.md says."""
     for name, old, new in (
-        ("categories", '@http.get(path: "/")\n', '@http.get(path: "/", public: true)\n'),
+        ("categories", '@http.get(path: "/", body_plan: .Worker)\n', '@http.get(path: "/", public: true, body_plan: .Worker)\n'),
         ("categories", "        let _ = boot.auth.user(auth)?\n", ""),
         ("categories_tests", 'assert http.call(.Get, "/categories").status == 401', 'assert http.call(.Get, "/categories").status == 200'),
     ):
@@ -402,6 +428,7 @@ def main(compiler, template):
         check_server(project)
         check_limits(project)
         if "postgres" in template.name:
+            check_slow(project)
             test_tls.check(project / "server")
             test_pooler.check(project / "server")
             check_ready(project)

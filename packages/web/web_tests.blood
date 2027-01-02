@@ -98,9 +98,7 @@ layer Conflicting: http.App {
     fn handle(mut req: http.Request) -> http.Response { http.problem(500u16, "unused") }
 }
 
-fn state() -> Run {
-    Run { host: "127.0.0.1", port: 0, stop: std.sync.Atomic.new<bool>(false), ready_until: std.sync.Atomic.new<u64>(0), leaving: std.sync.Atomic.new<bool>(false), failure: std.sync.Mutex.new<Option<str>>(.None) }
-}
+fn state() -> Run { blank("127.0.0.1", 0) }
 
 fn status(run: Run, path: str) -> u16 needs { std.sys.Clock } { provide { Closed, Ready(run) } { http.call(.Get, path).status } }
 
@@ -126,8 +124,46 @@ test "a thread that cannot serve names the reason and stops the others" {
     let run = state()
     provide { std.sys.Host, Conflicting } { serve_thread(run) }
     assert run.stop.load(.Acquire)
-    let Run { failure, .. } = move run
-    assert std.sync.Mutex.into_inner(move failure) == .Some("a route is invalid or conflicts with another")
+    assert reason(move run) == "a route is invalid or conflicts with another"
+}
+
+fn reason(move run: Run) -> str { match try ended(move run) { .Ok(_) => "", .Err(failed) => failed.reason.clone() } }
+
+layer OnConnections: http.App {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add_with_plan(.Get, "/quick", 0, .Worker {})?
+        b.add(.Get, "/slow/{id}", 1)?
+    }
+    fn handle(mut _req: http.Request) -> http.Response { http.Response.status(204) }
+}
+
+test "a route that would hold up all connections stops the start" {
+    let run = state()
+    provide { std.sys.Host, OnConnections } { serve_thread(run) }
+    assert reason(move run) == "the route /slow/{id} needs body_plan: .Worker"
+}
+
+layer OwnId: http.App {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { b.add(.Get, "/report", 7)? }
+    fn handle(mut _req: http.Request) -> http.Response { http.Response.status(204) }
+}
+
+test "a route with an ID of its own is refused on the thread of the connections" {
+    provide { OwnId, Connections } {
+        provide { FromExchange } {
+            assert http.call(.Get, "/report").status == 500
+            assert http.call(.Get, "/none").status == 204
+        }
+    }
+}
+
+/// Lets `http.call` reach an exchange.
+layer FromExchange: http.App needs { http.Exchange } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { http.Exchange.routes(mut b)? }
+    fn handle(mut req: http.Request) -> http.Response {
+        let meta = http.RequestMeta.from_request(req, http.ConnId { slot: 0, gen: 0 }, 1, 0, .Buffer {})
+        match http.Exchange.handle(meta, mut req, .Empty) { .Reply(answer) => answer, _ => http.Response.status(599) }
+    }
 }
 
 layer Recorder(lines: std.sync.Shared<std.sync.Mutex<Vec<str>>>): std.Log {

@@ -13,10 +13,10 @@ fn test_database(name: str) -> sql.pg.Pool needs { std.sys.Env, std.sys.Fs, std.
     let url = std.sys.Env.var("TEST_DATABASE_URL") ?? fail TestDatabaseUrlIsNotSet {}
     let ca_file = std.sys.Env.var("TEST_DATABASE_CA_FILE")
     let place = "$url${if url.contains("?") { "&" } else { "?" }}options=-c%20search_path%3Dtest_$name"
-    let setup = open_database(Storage { url: std.Redacted.new(url), ca_file: ca_file.clone() })?
+    let setup = open_database(Storage { url: std.Redacted.new(url), ca_file: ca_file.clone() }, false)?
     defer setup.close()
     provide { sql.pg.Pooled(setup) } { sql.exec_script("DROP SCHEMA IF EXISTS test_$name CASCADE; CREATE SCHEMA test_$name")? }
-    let pool = open_database(Storage { url: std.Redacted.new(place), ca_file })?
+    let pool = open_database(Storage { url: std.Redacted.new(place), ca_file }, true)?
     errdefer pool.close()
     provide { sql.pg.Pooled(pool), std.Log.Null, log.Stderr(.{}), Said, boot.data.Explained } {
         // A connection pooler may drop the option, and the test would then write into the normal tables.

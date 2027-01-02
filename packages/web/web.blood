@@ -205,6 +205,12 @@ priv fn options() -> http.ServeOptions { http.ServeOptions { tick_ms: .Some(100)
 /// Well below what one process can run, so that a thread always stays free for signals.
 const MAX_THREADS: u64 = 64
 
+/// Requests that may run or wait for a thread. More answer 503 at once, with `Retry-After`. No layer sees those, so they are not in the log.
+const MAX_WAITING: u64 = 1024
+
+/// Time for the requests that run or wait when a stop begins.
+const DRAIN_MS: u64 = 15_000
+
 /// What the threads of one `serve_threads` or `serve_checked` call share.
 pub struct Run {
     priv host: str,
@@ -213,21 +219,29 @@ pub struct Run {
     priv ready_until: std.sync.Atomic<u64>,
     priv leaving: std.sync.Atomic<bool>,
     priv failure: std.sync.Mutex<Option<str>>,
+    priv work: std.sync.Channel<Work>,
+    priv serving: std.sync.Atomic<bool>,
+    priv answers: std.sync.Mutex<Option<http.OffloadQueue<http.Outcome>>>,
 }
+
+/// A request on its way to a thread, and the place for its answer.
+priv linear struct Work { priv job: http.OffloadJob<http.Outcome>, priv req: http.Request }
 
 /// Why `serve_threads` or `serve_checked` ended without a signal.
 @derive(Eq, Show)
 pub struct ThreadFailed { pub reason: str }
 
-/// Like `serve`, on `threads` threads. Each one calls `worker`, which provides an app and passes the run to `serve_thread`.
-/// Linux spreads connections over the threads, so a slow request delays only the connections of its own thread. Other systems are untested.
+/// Like `serve`, but handles `threads` requests at once. Each thread calls `worker`, which provides an app and passes the run to `serve_thread`.
+/// One more thread holds all connections, so a slow request delays no other while a thread is free. It also answers what needs no handler, such as `/healthz`.
+/// Each route of the app needs `body_plan: .Worker`, as in `@http.get(path: "/", body_plan: .Worker)`, or the start fails.
+/// A request without a route runs on the thread that holds the connections, so a layer must not wait for anything then.
 pub fn serve_threads(host: str, port: u16, threads: u64, worker: |Run| -> () from {}) needs { std.sys.Net, std.sys.Signals, std.tasks.Tasks } fails { ThreadFailed, std.Malformed, std.sys.IoError } {
     let signals = std.sys.Signals.open([.Int, .Term])?
     defer signals.close() ?? ()
     let run = new_run(host, port, threads)?
     scope {
         let jobs: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new()
-        for _ in 0..threads { jobs.push(fork { worker(run) }) }
+        for _ in 0..threads + 1 { jobs.push(fork { worker(run) }) }
         wait(run, signals)
         run.stop.store(true, .Release)
         for job in move jobs { job.join_ok() }
@@ -253,7 +267,7 @@ pub fn serve_checked(host: str, port: u16, threads: u64, stop_delay: u64, check:
         let jobs: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new()
         // First, because Blood 0.0.30 cannot build it after the loop, which also captures values.
         jobs.push(fork { watch(run, check) })
-        for _ in 0..threads { jobs.push(fork { worker(run) }) }
+        for _ in 0..threads + 1 { jobs.push(fork { worker(run) }) }
         wait(run, signals)
         run.leaving.store(true, .Release)
         let end = std.u64.saturating_add(std.sys.Clock.now(), std.u64.saturating_mul(stop_delay, 1_000_000_000))
@@ -277,11 +291,17 @@ priv fn watch(run: Run, check: || -> bool from {}) needs { std.Log, std.sys.Cloc
 
 priv fn new_run(host: str, port: u16, threads: u64) -> Run needs { std.sys.Net } fails { ThreadFailed, std.Malformed, std.sys.IoError } {
     if threads == 0 || threads > MAX_THREADS || port == 0 { fail ThreadFailed { reason: "needs a port and 1 to $MAX_THREADS threads" } }
-    // The threads share the port on purpose, so fail here if a running program already has it.
+    // Fails here and not in a thread if a running program already has the port.
     std.sys.Net.close(http.listen_on(std.sys.Ipv4Addr.parse(host)?.bits(), port)?)?
+    blank(host, port)
+}
+
+priv fn blank(host: str, port: u16) -> Run {
     Run {
         host: host.clone(), port, failure: std.sync.Mutex.new<Option<str>>(.None),
         stop: std.sync.Atomic.new<bool>(false), ready_until: std.sync.Atomic.new<u64>(0), leaving: std.sync.Atomic.new<bool>(false),
+        work: std.sync.Channel.new<Work>(MAX_WAITING), serving: std.sync.Atomic.new<bool>(false),
+        answers: std.sync.Mutex.new<Option<http.OffloadQueue<http.Outcome>>>(.None),
     }
 }
 
@@ -291,16 +311,35 @@ priv fn wait(run: Run, signals: std.sys.SignalWatcher) needs { std.sys.Signals, 
 }
 
 priv fn ended(move run: Run) fails { ThreadFailed } {
-    let Run { failure, .. } = move run
+    let Run { failure, work, answers, .. } = move run
+    if std.sync.Mutex.into_inner(move answers) is .Some(queue) { queue.release() }
+    work.close_drain(|move left: Work| { cancel(move left) })
     if std.sync.Mutex.into_inner(move failure) is .Some(reason) { fail ThreadFailed { reason } }
 }
 
-/// Serves the provided app on one thread. A failure stops all of them.
+priv fn cancel(move work: Work) {
+    let Work { job, .. } = move work
+    job.cancel()
+}
+
+/// Handles requests with the provided app until the run ends. The first thread that calls it holds the connections instead. A failure stops all of them.
 pub fn serve_thread(run: Run) needs { http.App, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    if run.serving.swap(true, .AcqRel) {
+        loop {
+            let Work { job, req } = run.work.recv() catch { std.sync.ChannelClosed { .. } => return }
+            let _ = job.complete(.Reply(http.App.handle(mut req)))
+        }
+    }
+    // Ends the other threads. What still waits here after the drain has no caller any more.
+    defer {
+        run.work.close()
+        loop { match run.work.try_recv() { .Ok(left) => cancel(move left), .Err(_) => break } }
+    }
     let failure: Option<str> = try {
-        serve_shared(run)?
+        serve_connections(run)?
         .None
     } catch {
+        ThreadFailed { reason } => .Some(reason),
         std.Malformed { .. } => .Some("the address is not valid"),
         std.sys.IoError { kind, .. } => .Some("$kind"),
         http.RouteConflict.Duplicate | http.RouteConflict.AmbiguousParam | http.RouteConflict.AmbiguousAffix
@@ -312,10 +351,79 @@ pub fn serve_thread(run: Run) needs { http.App, std.sys.Net, std.sys.Poll, std.s
     run.stop.store(true, .Release)
 }
 
-priv fn serve_shared(run: Run) needs { http.App, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.Malformed, std.sys.IoError, http.RouteConflict } {
-    let listener = http.listen_reuseport_on(std.sys.Ipv4Addr.parse(run.host)?.bits(), run.port)?
+priv fn serve_connections(run: Run) needs { http.App, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { ThreadFailed, std.Malformed, std.sys.IoError, http.RouteConflict } {
+    let routes = http.RouterBuilder.new()
+    http.App.routes(mut routes)?
+    let router = routes.compile()?
+    for id in 0..router.len() {
+        // On this thread, a slow handler would hold up every connection.
+        if router.policy(id.to_u32()) is .Some(policy) && !(policy.body_plan is .Worker { .. }) {
+            fail ThreadFailed { reason: "the route ${router.route_pattern(id.to_u32()) ?? ""} needs body_plan: .Worker" }
+        }
+    }
+    let listener = http.listen_on(std.sys.Ipv4Addr.parse(run.host)?.bits(), run.port)?
     defer { std.sys.Net.close(move listener) ?? () }
-    http.serve_on(listener, options(), |_now: u64| -> http.TickAction {
-        if run.stop.load(.Acquire) { .Stop } else { .Continue }
-    })?
+    let limits = options()
+    limits.drain_ms = DRAIN_MS
+    provide { Connections, http.SseHub.None, Lane(run), http.PipeLane.None, UntilStopped(run) } { http.serve_exchange_on(listener, limits)? }
+}
+
+priv layer Connections: http.Exchange needs { http.App } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { http.App.routes(mut b)? }
+
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        // The start cannot find a route that a layer registered under an ID of its own.
+        if req.route_id != http.NO_ROUTE { return .Reply(http.problem(500u16, "the route ${req.pattern} needs body_plan: .Worker")) }
+        .Reply(http.App.handle(mut req))
+    }
+}
+
+priv layer UntilStopped(run: Run): http.Ticker {
+    fn on_tick(_: u64) -> http.TickAction { if run.stop.load(.Acquire) { .Stop } else { .Continue } }
+}
+
+/// Passes requests to the threads of the run, and their answers back to the thread that holds the connections.
+priv layer Lane(run: Run): http.WorkerLane {
+    fn is_active() -> bool { true }
+    fn is_closed() -> bool { false }
+    fn max_response_bytes() -> u64 { std.u64.MAX }
+
+    fn claim_reactor(_: u64, move wake: http.OffloadWake) -> bool {
+        let queue = http.OffloadQueue.with_wake<http.Outcome>(http.OffloadOptions { max_in_flight: MAX_WAITING }, move wake)
+        let before = run.answers.with { mut held => std.mem.replace(mut held, .Some(move queue)) }
+        if move before is .Some(old) { old.release() }
+        true
+    }
+
+    fn release_reactor(_: u64) {
+        let last = run.answers.with { mut held => std.mem.replace(mut held, .None) }
+        if move last is .Some(queue) {
+            queue.close()
+            queue.release()
+        }
+    }
+
+    fn try_submit(_: u64, conn: http.ConnId, _: http.RequestMeta, move req: http.Request, move _body: http.CompletedBody) -> Result<(), (http.Overloaded, http.Request)> {
+        let full = http.Overloaded { in_flight: MAX_WAITING, max_in_flight: MAX_WAITING, retry_after_secs: .Some(1) }
+        let place: Option<http.OffloadJob<http.Outcome>> = run.answers.with { mut held => match held {
+            .Some(queue) => match try queue.try_submit(conn) { .Ok(job) => .Some(move job), .Err(_) => .None },
+            .None => .None,
+        } }
+        let .Some(job) = move place else { return .Err((full, move req)) }
+        match run.work.try_send(Work { job, req }) {
+            .Ok(_) => .Ok(()),
+            .Err(refused) => {
+                let back: Work = match move refused { .Full { item } => move item, .Closed { item } => move item }
+                let Work { job, req: unsent } = move back
+                job.cancel()
+                .Err((full, move unsent))
+            }
+        }
+    }
+
+    fn drain_into(_: u64, mut out: Vec<http.OffloadResult<http.Outcome>>) -> u64 {
+        run.answers.with { mut held => match held { .Some(queue) => queue.drain_into(mut out), .None => 0 } }
+    }
+
+    fn in_flight() -> u64 { run.answers.with { mut held => match held { .Some(queue) => queue.in_flight(), .None => 0 } } }
 }

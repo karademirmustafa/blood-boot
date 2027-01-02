@@ -11,7 +11,7 @@ spec:
     metadata: { labels: { app: my-api } }
     spec:
       automountServiceAccountToken: false
-      # The wait of preStop, plus the time of the slowest handler.
+      # The wait of preStop, plus the 15 seconds that the server gives its requests, plus the time to end.
       terminationGracePeriodSeconds: 40
       securityContext: { runAsNonRoot: true, seccompProfile: { type: RuntimeDefault } }
       containers:
@@ -19,11 +19,11 @@ spec:
           image: my-api:1
           envFrom: [{ secretRef: { name: my-api } }]
           ports: [{ containerPort: 8080 }]
-          # Nodes still send requests for a moment after the pod was told to stop. Must also be longer than the
-          # slowest upload or download, because the server cuts those off 5 seconds after its own stop.
+          # Nodes still send requests for a moment after the pod was told to stop. Together with the 15 seconds of
+          # the server, it must also be longer than the slowest upload or download.
           lifecycle: { preStop: { sleep: { seconds: 10 } } }
           readinessProbe: { httpGet: { path: /healthz, port: 8080 }, periodSeconds: 2, timeoutSeconds: 2 }
-          # Patient, because threads that wait for a slow database do not answer, and a restart would not help.
+          # Patient, because a busy machine also answers late, and a restart would not help.
           livenessProbe: { httpGet: { path: /healthz, port: 8080 }, periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 6 }
           resources: { requests: { cpu: 100m, memory: 64Mi }, limits: { memory: 256Mi } }
           securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
