@@ -1,0 +1,38 @@
+namespace boot.cli
+
+test "the known token is only for an app without a token of its own, and only on this computer" {
+    let known = [("PORT", "8080"), ("API_TOKENS", "dev=dev"), ("HOST", "127.0.0.1")]
+    for (variable, file, text, port, own) in [
+        ("", "", "", 8080u16, known.to_vec()),
+        ("HOST", "", "", 8080, known.to_vec()),
+        ("", "settings.toml", "# API_TOKENS comes from the environment", 8080, known.to_vec()),
+        ("", "settings.production.toml", "API_TOKENS = \"ada=secret\"", 8080, known.to_vec()),
+        ("API_TOKENS", "", "", 8080, [("PORT", "8080")].to_vec()),
+        ("API_TOKENS_FILE", "", "", 8080, [("PORT", "8080")].to_vec()),
+        ("", ".env", "PORT=9000\nAPI_TOKENS=ada=secret", 9000, [("PORT", "9000")].to_vec()),
+        ("", "settings.toml", "PORT = 9000 # mine\nAPI_TOKENS = \"ada=secret\"", 9000, [("PORT", "9000")].to_vec()),
+    ] {
+        provide { std.sys.MemFs, std.sys.Env.Test } {
+            std.sys.Fs.make_dir_all("app")?
+            std.sys.write_text("app/main.blood", "env: \"API_TOKENS\"")?
+            if !variable.is_empty() { std.sys.Env.Test.set(variable, "x") }
+            if !file.is_empty() { std.sys.write_text(file, text)? }
+            let found = settings()?
+            assert found.0 == port && found.1 == own
+        }
+    }
+}
+
+test "an app on PostgreSQL needs a database, and a port must be one" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        std.sys.Fs.make_dir_all("app")?
+        std.sys.write_text("app/database.blood", "env: \"DATABASE_URL\"")?
+        let needed = try { let _ = settings()?; "" } catch { Refused { reason } => reason }
+        assert needed.starts_with("Set DATABASE_URL")
+        std.sys.Env.Test.set("DATABASE_URL", "postgres://localhost")
+        assert settings()?.0 == 8080
+        std.sys.Env.Test.set("PORT", "65536")
+        let wrong = try { let _ = settings()?; "" } catch { Refused { reason } => reason }
+        assert wrong.starts_with("PORT must be")
+    }
+}

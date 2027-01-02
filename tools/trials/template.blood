@@ -59,6 +59,74 @@ fn try_template(folder: str, postgres: bool) needs { std.sys.Clock, std.sys.Env,
         try_pooler(folder, project)?
         try_ready(project)?
     } else { try_unreadable(project)? }
+    t.dev(project)?
+}
+
+/// `boot dev` follows each save, and what does not work leaves the last version answering.
+fn Trial.dev(t: Trial, project: str) needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { Refused, std.sys.IoError, std.Malformed } {
+    if t.postgres {
+        let refused = output(project, t.tool, ["dev"], [("DATABASE_URL", "")])?
+        expect("`boot dev` asks for a database, not ${refused.stderr}", code_of(refused) == 2 && refused.stderr.contains("Set DATABASE_URL"))?
+    }
+    let (port, log) = (free_port()?, "$project/dev.log")
+    let dev = start(project, t.tool, ["dev"], [("PORT", "$port")], .File { path: log.clone() })?
+    defer { (move dev).abort() }
+    let (notes, main) = ("$project/app/notes.blood", "$project/app/main.blood")
+    let limited = "{\"text\":\"milk\"}"
+    // Saves while the first version builds. The known token must stay on this computer, and 127.0.0.2 stands for the others.
+    pause(1_000)?
+    change(main, "host: str = \"127.0.0.1\"", "host: str = \"0.0.0.0\"")?
+    change(notes, "max: 200", "max: 3")?
+    dev_says(log, "Running on", 1)?
+    expect("nobody else reaches the app", !accepts("127.0.0.2", port)?)?
+    expect("the first version has the rule that came during its build", ask(port, "POST /notes", "dev", limited).status == 422)?
+    change(notes, "max: 3", "max: wrong")?
+    dev_says(log, "The build failed. The last working version goes on", 1)?
+    expect("a failed build changes nothing", ask(port, "POST /notes", "dev", limited).status == 422)?
+    change(notes, "max: wrong", "max: 4")?
+    dev_says(log, "Running on", 2)?
+    expect("the corrected version answers", ask(port, "POST /notes", "dev", limited).status == 201)?
+    let migration = std.sys.Fs.read_text(notes)?
+    change(notes, "text TEXT NOT NULL", "text TEXT")?
+    dev_says(log, "The migration failed.", 1)?
+    expect("a failed migration changes nothing", ask(port, "GET /notes", "dev").status == 200)?
+    std.sys.write_text(notes, migration)?
+    dev_says(log, "Running on", 3)?
+    change(main, "        let args = std.os.args()\n", "        let args = std.os.args()\n        if args.len() == 0 { fail UnknownCommand {} }\n")?
+    dev_says(log, "The new version does not start. The last working version goes on", 1)?
+    expect("the version before answers again", ask(port, "GET /notes", "dev").status == 200)?
+    // Another program takes the port of an app that crashed.
+    let _ = must(project, "pkill", ["-9", "-f", "$project/target/dev/"])?
+    dev_says(log, "The app has ended", 1)?
+    let other = std.sys.Net.listen(std.sys.SocketAddr.localhost(port), std.sys.ListenOptions {})?
+    {
+        defer { std.sys.Net.close_quiet(move other) }
+        change(main, "        if args.len() == 0 { fail UnknownCommand {} }\n", "")?
+        dev_says(log, "Port $port is in use", 1)?
+    }
+    change(notes, "max: 4", "max: 5")?
+    dev_says(log, "Running on", 4)?
+    expect("the app is back", ask(port, "GET /notes", "dev").status == 200)?
+    change(notes, "max: 5", "max: 6")?
+    pause(200)?
+    signal(dev)
+    ends_well("`boot dev`, stopped during a build", mut dev, 15)?
+    expect("the server ends with `boot dev`", ask(port, "GET /healthz", "").status == 0)?
+    say(std.text.join([line.clone() for line in std.sys.Fs.read_text(log)?.split("\n") if line.starts_with("Running on")], "\n"))
+}
+
+fn accepts(ip: str, port: u16) -> bool needs { std.sys.Net } fails { std.Malformed } {
+    let address = std.sys.SocketAddr.v4(std.sys.Ipv4Addr.parse(ip)?, port)
+    std.sys.Net.close_quiet(std.sys.Net.connect(address, .Some(std.os.Timespec { sec: 1, nsec: 0 })) catch { std.sys.IoError { .. } => return false })
+    true
+}
+
+fn dev_says(log: str, text: str, times: u64) needs { std.sys.Clock, std.sys.Fs, std.tasks.Tasks } fails { Refused, std.sys.IoError, std.Malformed } {
+    let waited = std.time.Timer.start()
+    while std.sys.Fs.read_text(log)?.split(text).len() <= times {
+        if waited.elapsed_ms() > 120_000 { fail Refused { reason: "`boot dev` did not say: $text\n${std.sys.Fs.read_text(log)?}" } }
+        pause(20)?
+    }
 }
 
 /// Scripts see a refusal, and without a compiler the files stay and the message says how to go on.

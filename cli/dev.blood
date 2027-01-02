@@ -1,0 +1,227 @@
+/// `boot dev`: after each save it builds, migrates and restarts the app. What does not work never replaces what does.
+namespace boot.cli
+
+const DEV: str = "target/dev"
+const ENDED: str = "The app has ended. The next save starts it again"
+
+/// At most one server, the one that answers now. `worked` says whether an earlier one did.
+struct Running { port: u16, worked: bool, server: Vec<std.sys.IoChild> }
+
+/// Runs until a signal arrives or the terminal closes, and returns the exit code.
+fn dev() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Signals, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError } {
+    let watched: Vec<std.sys.Signal> = [.Int, .Term, .Quit]
+    // Watching it would undo `nohup`, which takes the terminal away.
+    if std.sys.Stdio.is_tty(0) { watched.push(.Hup) }
+    let signals = std.sys.Signals.open(watched)?
+    defer { std.sys.Signals.close(move signals) ?? () }
+    // Threads may not read it themselves.
+    let environment = std.sys.Env.snapshot()
+    let code = std.sync.Atomic.new(0u8)
+    scope {
+        let work = fork {
+            provide { std.sys.Env.Fixed(environment.clone()) } {
+                let wrong = try { follow()?; "" } catch {
+                    Refused { reason } => reason,
+                    std.sys.IoError { kind, path } => "$path: $kind",
+                }
+                if !wrong.is_empty() {
+                    std.sys.Stdio.eprintln(wrong)
+                    code.store(2, .Release)
+                }
+            }
+        }
+        while !work.is_finished() && (std.sys.Signals.wait(signals, .Some(20_000_000)) ?? .None) is .None { }
+        work.cancel()
+    }
+    code.load(.Acquire)
+}
+
+fn follow() needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { Refused, std.sys.IoError } {
+    if !std.sys.Fs.exists("app/main.blood")? { fail Refused { reason: "app/main.blood is missing. Run this in the project's directory" } }
+    let (port, own) = settings()?
+    if answers(port) { fail Refused { reason: busy(port) } }
+    if own.any({ mine => mine.0 == "API_TOKENS" }) { std.sys.Stdio.eprintln("API_TOKENS is not set, so only this computer can reach the app. Requests need the header `Authorization: Bearer dev`") }
+    std.sys.Fs.make_dir_all(DEV)?
+    std.sys.write_text("$DEV/.gitignore", "*\n")?
+    let running = Running { port, worked: false, server: [] }
+    defer {
+        running.stop()
+        let Running { server, .. } = move running
+        for left in move server { (move left).abort() }
+    }
+    if !(finishes("blood", ["-V"], [], []) ?? false) { fail Refused { reason: "`blood` could not start. Put it on the PATH" } }
+    let seen = snapshot()
+    loop {
+        let began = std.time.Timer.start()
+        let wrong = try { running.update(seen)? } catch { Refused { reason } => reason, _ => ?, }
+        if std.tasks.scope_cancelled() { return }
+        let tenths = (began.elapsed_ms() + 50) / 100
+        let ended = running.has_ended()
+        if wrong.is_empty() && ended {
+            std.sys.Stdio.eprintln(ENDED)
+        } else if wrong.is_empty() {
+            std.sys.Stdio.eprintln("Running on http://localhost:${running.port} after ${tenths / 10}.${tenths % 10} s")
+        } else if snapshot() == seen { // Otherwise a newer save comes first, whatever became of this one.
+            let goes_on = if !ended && !running.server.is_empty() { " The last working version goes on." } else { "" }
+            std.sys.Stdio.eprintln("$wrong.$goes_on Waiting for a change")
+        }
+        loop {
+            std.tasks.sleep(std.time.millis(50)) catch { std.tasks.Cancelled {} => return }
+            if running.has_ended() { std.sys.Stdio.eprintln(ENDED) }
+            let now = snapshot()
+            if now != seen {
+                seen = now
+                break
+            }
+        }
+    }
+}
+
+fn busy(port: u16) -> str { "Port $port is in use, by another program or by what an earlier `boot dev` left behind. Name another one, such as PORT=8081 boot dev" }
+
+/// The port, and what the app needs beyond its own settings to start on this machine.
+fn settings() -> (u16, Vec<(str, str)>) needs { std.sys.Env, std.sys.Fs } fails { Refused } {
+    let port = (setting("PORT") ?? "8080").parse_u64() ?? 0
+    if port == 0 || port > 65535 { fail Refused { reason: "PORT must be a number from 1 to 65535" } }
+    let own: Vec<(str, str)> = [("PORT", "$port")]
+    let code = ""
+    for (path, _) in snapshot() { if path.ends_with(".blood") { code.push(std.sys.Fs.read_text(path) ?? "") } }
+    if code.contains("\"DATABASE_URL\"") && setting("DATABASE_URL") is .None {
+        fail Refused { reason: "Set DATABASE_URL to an empty PostgreSQL database for development, such as postgres://me:secret@localhost/my_api?sslmode=disable" }
+    }
+    if code.contains("\"API_TOKENS\"") && setting("API_TOKENS") is .None {
+        // Everyone knows this token, so it must not be reachable from elsewhere, whatever the app says.
+        own.append_cloned([("API_TOKENS", "dev=dev"), ("HOST", "127.0.0.1")])
+    }
+    (port.to_u16(), own)
+}
+
+/// From the environment, or from a file as `boot.settings` reads it. `<name>_FILE` names a file with a secret, which nobody has to see here.
+fn setting(name: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    if std.sys.Env.var_non_empty(name) is .Some(value) { return .Some(value) }
+    if std.sys.Env.var_non_empty("${name}_FILE") is .Some(path) { return .Some(path) }
+    for path in [".env", "settings.${std.sys.Env.var_non_empty("APP_ENV") ?? ""}.toml", "settings.toml"] {
+        for line in (std.sys.Fs.read_text(path) ?? "").split("\n") {
+            let parts = line.split("#")[0].splitn("=", 2)
+            if parts.len() == 2 && (parts[0].trim() == name || parts[0].trim() == "${name}_FILE") { return .Some(parts[1].trim().replace("\"", "")) }
+        }
+    }
+    .None
+}
+
+/// Each file that the app is made of, with the time of its last change.
+fn snapshot() -> Vec<(str, i64)> needs { std.sys.Fs } {
+    let seen: Vec<(str, i64)> = []
+    let folders: Vec<str> = ["."]
+    while folders.len() > 0 {
+        let folder = folders.pop() ?? break
+        for entry in std.sys.Fs.list(folder) ?? [] {
+            let (name, path) = (entry.name.clone(), std.path.join(folder, entry.name))
+            // Editors leave hidden files behind.
+            if name.starts_with(".") || (folder == "." && name == "target") || name == "node_modules" { continue }
+            if entry.kind == .Dir {
+                folders.push(path)
+                continue
+            }
+            if !(name.ends_with(".blood") || name == "package.lock" || (name.starts_with("settings.") && name.ends_with(".toml"))) { continue }
+            // An editor may be replacing it, which is the next change.
+            seen.push((path.clone(), (std.sys.Fs.stat(path) ?? continue).modified.ns))
+        }
+    }
+    seen.sort()
+    seen
+}
+
+fn answers(port: u16) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Net } {
+    let addresses: Vec<std.sys.SocketAddr> = [std.sys.SocketAddr.localhost(port), std.sys.SocketAddr.localhost_v6(port)]
+    // An app that listens only on another address of this machine.
+    let named: Option<std.sys.IpAddr> = try std.sys.IpAddr.parse(setting("HOST") ?? "")
+    if named is .Some(ip) { addresses.push(std.sys.SocketAddr.from_ip(ip, port)) }
+    for address in addresses {
+        let found = std.sys.Net.connect(address, .Some(std.os.Timespec { sec: 1, nsec: 0 })) catch { std.sys.IoError { .. } => continue }
+        std.sys.Net.close_quiet(move found)
+        return true
+    }
+    false
+}
+
+fn launch(program: str, args: Vec<str>, own: Vec<(str, str)>) -> std.sys.IoChild needs { std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
+    let command = std.sys.command(program)
+    command.args = args.clone()
+    let all = ["$key=$value" for (key, value) in std.sys.Env.vars() if !own.any { mine => mine.0 == key }]
+    for (key, value) in own { all.push("$key=$value") }
+    command.env = .Some(all)
+    let options = std.sys.SpawnOptions.piped()
+    options.stdin = .Null
+    options.stdout = .Inherit
+    options.stderr = .Inherit
+    std.sys.spawn_io(command, options)?
+}
+
+/// Whether the program ended well. A signal to `boot dev` stops it too, and a change to one of the files in `seen`, if there are any.
+fn finishes(program: str, args: Vec<str>, own: Vec<(str, str)>, seen: Vec<(str, i64)>) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.tasks.Tasks } fails { std.sys.IoError } {
+    let child = launch(program, args, own)?
+    defer { (move child).abort() }
+    loop {
+        if child.try_wait()? is .Some(end) { return end is .Code { code: 0 } }
+        if !seen.is_empty() && snapshot() != seen { return false }
+        std.tasks.sleep(std.time.millis(10)) catch { std.tasks.Cancelled {} => return false }
+    }
+}
+
+/// Returns what went wrong, or nothing. A change to one of the files in `seen` also ends a migration that hangs.
+fn Running.update(mut r: Running, seen: Vec<(str, i64)>) -> str needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.tasks.Tasks } fails { Refused, std.sys.IoError } {
+    let (port, own) = settings()?
+    let (next, last) = ("$DEV/next", "$DEV/server")
+    // A store of its own, so that `blood test` beside it does not wait for this build.
+    let built = finishes("blood", ["build", "app.main", "--dev", "-o", next.clone(), "--db", "$DEV/store"], [], [])?
+    if !built || snapshot() != seen { return "The build failed" }
+    // macOS 15 starts a program with a relative path and can still report that it does not exist.
+    if !finishes(std.path.resolve(next)?, ["migrate"], own, seen)? { return "The migration failed. If you changed one that had run already, undo that and add a new one, or start over with an empty database" }
+    // A port that somebody else has does not stop what works.
+    if port != r.port && answers(port) { fail Refused { reason: busy(port) } }
+    r.stop()
+    r.port = port
+    if r.start(next, own)? {
+        std.sys.Fs.rename(next, last)?
+        r.worked = true
+        return ""
+    }
+    r.stop()
+    if r.worked && !r.start(last, own)? { r.stop() }
+    "The new version does not start"
+}
+
+/// Whether it accepts connections, within ten seconds.
+fn Running.start(mut r: Running, program: str, own: Vec<(str, str)>) -> bool needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.tasks.Tasks } fails { Refused, std.sys.IoError } {
+    let waited = std.time.Timer.start()
+    // The system needs a moment to free the port of a stopped server.
+    while answers(r.port) {
+        if waited.elapsed_ms() > 5_000 { fail Refused { reason: busy(r.port) } }
+        std.tasks.sleep(std.time.millis(50)) catch { std.tasks.Cancelled {} => return false }
+    }
+    r.server.push(launch(std.path.resolve(program)?, [], own)?)
+    while !r.has_ended() && waited.elapsed_ms() < 10_000 {
+        if answers(r.port) { return !r.has_ended() }
+        std.tasks.sleep(std.time.millis(10)) catch { std.tasks.Cancelled {} => return false }
+    }
+    false
+}
+
+/// Notices once that the server has ended by itself.
+fn Running.has_ended(mut r: Running) -> bool needs { std.sys.Process } {
+    if r.server.is_empty() || (r.server[0].try_wait() ?? .None) is .None { return false }
+    let server = r.server.pop_linear() ?? return false
+    (move server).abort()
+    true
+}
+
+/// Lets the server finish its requests.
+fn Running.stop(mut r: Running) needs { std.sys.Process } {
+    while r.server.len() > 0 {
+        let server = r.server.pop_linear() ?? break
+        if (server.try_wait() ?? .None) is .None { std.sys.Process.kill(server.pid().to_u64(), 15) ?? () }
+        let _ = server.wait_within(5_000_000_000) ?? .None
+        (move server).abort()
+    }
+}

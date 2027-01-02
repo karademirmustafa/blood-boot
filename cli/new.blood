@@ -31,5 +31,5 @@ fn start(directory: str, postgres: bool, modules: Option<str>) needs { std.sys.F
         if !(done.status is .Code { code: 0 }) { fail Refused { reason: "The files are in $directory, but `blood $words` failed there. Solve that, then run it again" } }
     }
     let database = if postgres { "Set DATABASE_URL and TEST_DATABASE_URL, then run" } else { "Run" }
-    std.sys.Stdio.eprintln("Ready. $database these in $directory:\n  blood test\n  blood build app.main -o server\n  ./server migrate\n  API_TOKENS=ada=secret ./server")
+    std.sys.Stdio.eprintln("Ready. $database these in $directory:\n  blood test\n  blood build app.main -o server\n  ./server migrate\n  API_TOKENS=ada=secret ./server\nWhile you work on it, `boot dev` does the last three after each save.")
 }

@@ -37,6 +37,8 @@ enum Command {
         @cli.Command(positional: true, value_name: "TABLE", help: "Its table, such as notes")
         table: str,
     },
+    @cli.Command(help: "Run the app, and after each save rebuild, migrate and restart it")
+    Dev,
 }
 
 struct Refused { reason: str }
@@ -55,12 +57,15 @@ fn run(command: Command) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fa
         .Add { kind, table, fields, writers } => add(kind, table, fields, writers)?,
         .Extend { table, fields } => extend(table, fields)?,
         .Remove { table } => remove(table)?,
+        // `main` has run it.
+        .Dev => {},
     }
 }
 
-pub fn main() -> u8 {
-    provide { std.sys.Host } {
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
         cli.run_as<Command>("boot", VERSION) { command =>
+            if command is .Dev { return dev()? }
             try {
                 run(command)?
                 0
