@@ -73,7 +73,6 @@
 ["BB-075","Export traces to OpenTelemetry","Send the existing spans through Blood's otel package in the background, drop them when the collector is down, and measure the cost per request."],
 ["BB-076","Answer conditional requests","Return 304 for an unchanged resource and 412 when an update would overwrite a newer version, and measure the saved bytes and time."],
 ["BB-114","Repeat a request safely","Store the answer under the key that the client sends, return it for a repeat, handle two at the same time, and measure the cost per write."],
-["BB-113","Filter and sort lists","Let the generator declare which fields a list can be filtered and sorted by, refuse others, and measure the queries with 100,000 rows."],
 ["BB-077","Compress large answers","Negotiate gzip or zstd above a size limit, never for answers that mix secrets with input of others, and weigh CPU time against bytes sent."],
 ["BB-078","Accept file uploads","Parse multipart forms as a stream with limits for size and count, and show that memory stays flat with a large file."],
 ["BB-081","Sign in users of a browser","Use the code flow of an identity provider with a session cookie, protect against forged requests, end a session on every instance, and measure the cost of a session per request."],

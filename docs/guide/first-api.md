@@ -62,7 +62,7 @@ wrote app/main.blood
 wrote app/main_tests.blood
 ```
 
-`app/tasks.blood` now lists, creates, reads, updates and deletes tasks. Each user sees only their own. The [skill](../../skills/blood-boot/SKILL.md#add-a-resource) explains links between resources and what the command refuses.
+`app/tasks.blood` now lists, creates, reads, updates and deletes tasks. Each user sees only their own. The [skill](../../skills/blood-boot/SKILL.md#add-a-resource) explains links between resources, lists that a request can filter and sort, and what the command refuses.
 
 ## 4. Change a rule
 

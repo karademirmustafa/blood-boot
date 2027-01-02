@@ -55,9 +55,9 @@ def add_resources(compiler, project):
     def files():
         return {path.name: path.read_text() for path in (project / "app").iterdir()}
 
-    assert add("Task", "tasks", "title:text", "done:bool", "minutes:int") == 0
+    assert add("Task", "tasks", "title:text:sort", "done:bool:filter", "minutes:int:filter:sort") == 0
     assert add("Partner", "partner_api", "quantity:int") == 0
-    assert add("OrderLine", "order_lines", "quantity:int", "task:tasks", "note:notes") == 0
+    assert add("OrderLine", "order_lines", "quantity:int:sort", "task:tasks", "note:notes") == 0
     main = project / "app/main.blood"
     main.write_text(main.read_text() + "\n@derive(Copy, Eq)\nenum Priority { Low, High }\n")
     before = files()
@@ -68,6 +68,9 @@ def add_resources(compiler, project):
         ["Order", "orders"],
         ["Order", "orders", "select:text"],
         ["Order", "orders", "total:float"],
+        ["Order", "orders", "total:int:sorted"],
+        ["Order", "orders", "sort:text"],
+        ["Order", "orders", "after:int:filter"],
         ["Order", "orders", "line:order_lines", "line_id:int"],
         ["Order", "orders", "total:int", "total:int"],
         ["Order", "../orders", "total:int"],
@@ -276,7 +279,7 @@ def main(compiler, template):
         shutil.copytree(template, project)
         manifest = project / "app/package.blood"
         text = manifest.read_text()
-        assert text.count(URL) == 3
+        assert text.count(URL) == 4
         manifest.write_text(text.replace(URL, source.as_uri()))
         add_resources(compiler, project)
         if "postgres" not in template.name:

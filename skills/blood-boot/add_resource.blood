@@ -1,11 +1,15 @@
 // Adds a resource to a project made from the template. Run it in the project folder:
 // blood run add_resource.blood -- Task tasks title:text done:bool minutes:int
 // A field with the name of a table links to it: Step steps task:tasks title:text
+// The list can filter and sort by fields marked for it: Task tasks title:text:sort done:bool:filter
 
 const USAGE: str = "usage: blood run add_resource.blood -- Task tasks title:text done:bool minutes:int"
 
+/// Names that the list uses itself.
+const IN_LIST: str = "after auth last mine rows value"
+
 /// Names that Blood, SQLite, PostgreSQL or the generated code already use.
-const RESERVED: str = "add all alter analyse analyze and any array as asc assert asymmetric authorization autoincrement begin between binary boot both break by case cast catch check clone cmax cmin collate collation column commit concurrently const constraint continue copy create cross ctid current_catalog current_date current_role current_schema current_time current_timestamp current_user default defer deferrable delete desc distinct do drop else end ensures enum errdefer escape except exists fail fails false fetch fn for foreign fork freeze from full grant group having id if ilike impl in index initially inner input insert intersect into is isnull join key lateral layer leading left let like limit linear localtime localtimestamp loop main match migrations move mut namespace natural needs not nothing notnull null of offset on only or order outer overlaps owner placing primary priv problems provide pub raise recur references region requires return returning right schema_migrations scope select self service session_user set similar some sql struct symmetric system_user table tableoid tablesample test then to to_owned trailing trait transaction true try union unique update use user using values variadic verbose view when where while window with xmax xmin"
+const RESERVED: str = "add all alter analyse analyze and any array as asc assert asymmetric authorization autoincrement begin between binary boot both break by case cast catch check clone cmax cmin collate collation column commit concurrently const constraint continue copy create cross ctid current_catalog current_date current_role current_schema current_time current_timestamp current_user default defer deferrable delete desc distinct do drop else end ensures enum errdefer escape except exists fail fails false fetch fn for foreign fork freeze from full grant group having id if ilike impl in index initially inner input insert intersect into is isnull join key lateral layer leading left let like limit linear localtime localtimestamp loop main match migrations move mut namespace natural needs not nothing notnull null of offset on only or order outer overlaps owner placing primary priv problems provide pub raise recur references region requires return returning right schema_migrations scope select self service session_user set similar some sort sql struct symmetric system_user table tableoid tablesample test then to to_owned trailing trait transaction true try union unique update use user using values variadic verbose view when where while window with xmax xmin"
 
 /// Types and traits that a type of the same name would hide.
 const BUILT_IN: str = "Clone Copy Default Drop Eq Err Fn Hash Map None Ok Option Ord Result Self Set Show Some String Substring Vec"
@@ -18,13 +22,13 @@ struct @Type@ { id: i64, @params@ }
 
 @derive(@copy@std.Json)
 struct @Type@.Input { @params@ }
-
+@row_type@
 @derive(http.Api)
 service @Service@ {
     @http.get(path: "/")
     @http.headers(auth: "Authorization")
     @http.query_params(@filter@after)
-    fn list(auth: Option<str>, @filter_param@after: Option<i64>) -> Vec<@Type@> fails { boot.auth.Denied, boot.data.Database }
+    fn list(auth: Option<str>, @filter_param@after: Option<i64>) -> Vec<@Type@> fails { boot.auth.Denied, @list_fails@boot.data.Database }
 
     @http.post(path: "/", status: 201)
     @http.headers(auth: "Authorization")
@@ -46,8 +50,8 @@ service @Service@ {
 }
 
 layer @Service@.Live: @Service@ needs { boot.auth.Auth, sql.Db, std.Log } {
-    /// At most 100 rows. Pass the last id as `after` to get the next ones.
-    fn list(auth: Option<str>, @filter_param@after: Option<i64>) -> Vec<@Type@> fails { boot.auth.Denied, boot.data.Database } {
+    /// At most 100 rows. Pass the last id as `after` to get the next ones.@list_note@
+    fn list(auth: Option<str>, @filter_param@after: Option<i64>) -> Vec<@Type@> fails { boot.auth.Denied, @list_fails@boot.data.Database } {
         let owner = boot.auth.user(auth)?
 @list@    }
 
@@ -101,7 +105,7 @@ test "only the owner can work with @table@" {
             assert http.call(.Get, "/@table@/1", bob).status == 404
             assert http.call(.Put, "/@table@/1", bob, input).status == 404
             assert http.call(.Delete, "/@table@/1", bob).status == 404
-@link_tests@@blank_test@            assert http.call(.Post, "/@table@", ada, "{}").status == 422
+@choice_tests@@link_tests@@blank_test@            assert http.call(.Post, "/@table@", ada, "{}").status == 422
             assert http.call(.Get, "/@table@").status == 401
             assert http.call(.Delete, "/@table@/1", ada).status == 204
             assert http.call(.Get, "/@table@/1", ada).status == 404
@@ -113,7 +117,7 @@ test "only the owner can work with @table@" {
 struct Refused { reason: str }
 
 /// `table` is where a link points, and empty for the other kinds.
-struct Field { name: str, kind: Kind, table: str }
+struct Field { name: str, kind: Kind, table: str, filter: bool, sort: bool }
 
 @derive(Copy, Eq)
 enum Kind { Text, Int, Bool, Link }
@@ -131,6 +135,35 @@ const LIST_OF_LINK: str = r#"        let start = after ?? 0
         boot.data.stored(rows)?
 "#
 
+const ROW_TYPE: str = r#"
+/// A whole row of the table, for conditions that the compiler checks.
+@derive(sql.Table)
+@sql.Table(name: "@table@")
+struct @Service@.Row { id: i64, owner: str, @params@ }
+"#
+
+const LIST_OF_CHOICE: str = r#"        let table = @Service@.Row.c()
+        let mine = boot.query.eq(table.owner, owner)
+        let order = boot.query.page(@Service@.Row.table(), mine, sort ?? "id", after, table.id, [@sortable@]) ?? fail boot.data.Invalid.Order
+        let only = sql.and_all([
+            order.rows,
+@conditions@        ])
+        let rows = boot.data.stored(try sql"SELECT id, @columns@ FROM @table@ WHERE $only ORDER BY ${order.order} LIMIT 100".query_as<@Type@>())?
+        // Nothing follows a row that is gone. Answer 404 then, so that it does not look like the end.
+        if rows.is_empty() && order.after is .Some(last) {
+            let _ = boot.data.found(try sql"SELECT id FROM @table@ WHERE id = $last AND owner = $owner".scalar_opt<i64>())?
+        }
+        rows
+"#
+
+const CHOICE_TESTS: str = r##"            for order in ["@first@", "-@first@", "-id"] {
+                assert http.call(.Get, "/@table@?sort=$order", ada).body.as_bytes().to_str()? == "[$row]"
+                assert http.call(.Get, "/@table@?sort=$order&after=1", ada).body.as_bytes().to_str()? == "[]"
+            }
+            assert http.call(.Get, "/@table@?sort=id&after=2", ada).status == 200
+@gone_test@            assert http.call(.Get, "/@table@?sort=owner", ada).status == 422
+"##
+
 const CREATE: str = r#"boot.data.stored(try sql"INSERT INTO @table@(owner, @columns@) VALUES($owner, @values@) RETURNING id, @columns@".returning_one<@Type@>())?"#
 
 /// No row comes back when a link names a row of another user, which answers 404.
@@ -144,11 +177,16 @@ const LINK_TESTS: str = r##"            assert http.call(.Get, "/@table@?@link@=
 
 fn parse_field(arg: str) -> Field fails { Refused } {
     let parts = arg.split(":")
-    if parts.len() != 2 { fail Refused { reason: "`$arg` is not a field. $USAGE" } }
+    if parts.len() < 2 { fail Refused { reason: "`$arg` is not a field. $USAGE" } }
     let name = snake(parts[0])?
     let kind = match parts[1] { "text" => Kind.Text, "int" => Kind.Int, "bool" => Kind.Bool, _ => Kind.Link }
-    if kind != .Link { return Field { name, kind, table: "" } }
-    Field { name: if name.ends_with("_id") { name } else { "${name}_id" }, kind, table: snake(parts[1])? }
+    let (filter, sort) = (false, false)
+    for i in 2..parts.len() {
+        match parts[i] { "filter" => { filter = true }, "sort" => { sort = true }, _ => fail Refused { reason: "`${parts[i]}` in `$arg` must be filter or sort" } }
+    }
+    if filter && IN_LIST.split(" ").any(|word| word == name) { fail Refused { reason: "The list uses `$name` itself. Choose another name, or leave out filter" } }
+    if kind != .Link { return Field { name, kind, table: "", filter, sort } }
+    Field { name: if name.ends_with("_id") { name } else { "${name}_id" }, kind, table: snake(parts[1])?, filter, sort }
 }
 
 fn snake(name: str) -> str fails { Refused } {
@@ -288,12 +326,18 @@ fn column(f: Field) -> str {
     "${f.name} $kind NOT NULL$link"
 }
 
+fn condition(f: Field) -> str { "            sql.opt(${f.name}, |value| boot.query.eq(table.${f.name}, value)),\n" }
+
+fn filter_test(table: str, f: Field) -> str {
+    let (same, other) = match f.kind { .Text => ("x", "y"), .Int => ("7", "8"), .Bool => ("true", "false"), .Link => ("1", "2") }
+    "            assert http.call(.Get, \"/$table?${f.name}=$same\", ada).body.as_bytes().to_str()? == \"[$$row]\"\n            assert http.call(.Get, \"/$table?${f.name}=$other\", ada).body.as_bytes().to_str()? == \"[]\"\n"
+}
+
 fn exists(f: Field) -> str { "EXISTS(SELECT 1 FROM ${f.table} WHERE id = ${value(f)} AND owner = $$owner)" }
 
-fn param(f: Field) -> str {
-    let kind = match f.kind { .Text => "str", .Bool => "bool", _ => "i64" }
-    "${f.name}: $kind"
-}
+fn type_of(f: Field) -> str { match f.kind { .Text => "str", .Bool => "bool", _ => "i64" } }
+
+fn param(f: Field) -> str { "${f.name}: ${type_of(f)}" }
 
 /// Text is cleaned into a variable first, the rest goes straight into the statement.
 fn value(f: Field) -> str { if f.kind == .Text { "$$${f.name}" } else { "$${input.${f.name}}" } }
@@ -377,20 +421,32 @@ fn add(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { Refused, std.
     if !provided { fail Refused { reason: "app/main.blood does not provide `Api.Live,`. Nothing was changed" } }
 
     let linked = links.len() > 0
+    let chosen = fields.any(|f| f.filter || f.sort)
+    if chosen && !files.any(|f| f.path == "app/package.blood" && f.text.contains("\"boot.query\"")) { fail Refused { reason: "Add boot.query to app/package.blood first, like boot.data but with the path packages/query and caps: [.Clock]. Then run blood pkg update" } }
+    let filters = [f.clone() for f in fields if f.filter || chosen && f.kind == .Link]
+    let sorted = [f.clone() for f in fields if f.sort]
     let postgres = files.any(|f| f.path == "app/main.blood" && f.text.contains("sql.pg."))
     if postgres && !files.any(|f| f.text.contains("fn test_database(")) { fail Refused { reason: "app/ has no `fn test_database`. Copy it from app/main_tests.blood of the PostgreSQL template" } }
     // The pieces with placeholders of their own come first.
     let values: Vec<(str, str)> = [
-        ("list", (if linked { LIST_OF_LINK } else { LIST }).clone()),
+        ("list", (if chosen { LIST_OF_CHOICE } else if linked { LIST_OF_LINK } else { LIST }).clone()),
+        ("list_fails", if chosen { "std.NotFound, boot.data.Invalid, " } else { "" }),
+        ("list_note", if chosen { " `sort` is a field, or `-` and a field for the largest first." } else { "" }),
+        ("row_type", (if chosen { ROW_TYPE } else { "" }).clone()),
+        ("sortable", list(sorted, ", ", |f| "boot.query.sortable(table.${f.name})")),
+        ("conditions", list(filters, "", condition)),
+        ("choice_tests", if chosen { "${list(filters, "", |f| filter_test(table, f))}$CHOICE_TESTS" } else { "" }),
+        ("gone_test", if sorted.is_empty() { "" } else { "            assert http.call(.Get, \"/$table?sort=${sorted[0].name}&after=2\", ada).status == 404\n" }),
+        ("first", if sorted.is_empty() { "id" } else { sorted[0].name.clone() }),
         ("create", (if linked { CREATE_LINKED } else { CREATE }).clone()),
         ("link_tests", (if linked { LINK_TESTS } else { "" }).clone()),
-        ("filter", if linked { "@link@, " } else { "" }),
-        ("filter_param", if linked { "@link@: Option<i64>, " } else { "" }),
+        ("filter", if chosen { "${list(filters, "", |f| "${f.name}, ")}sort, " } else if linked { "@link@, " } else { "" }),
+        ("filter_param", if chosen { "${list(filters, "", |f| "${f.name}: Option<${type_of(f)}>, ")}sort: Option<str>, " } else if linked { "@link@: Option<i64>, " } else { "" }),
         ("link", if linked { links[0].name.clone() } else { "" }),
         ("missing", if linked { "std.NotFound, " } else { "" }),
         ("exists", list(links, " AND ", exists)),
         ("linked", list(links, "", |f| " AND ${exists(f)}")),
-        ("indexes", list(links, "", |f| "; CREATE INDEX ${table}_${f.name} ON $table(${f.name}, id)")),
+        ("indexes", "${list(links, "", |f| "; CREATE INDEX ${table}_${f.name} ON $table(${f.name}, id)")}${list([f.clone() for f in fields if f.sort || f.filter && f.kind != .Bool && f.kind != .Link], "", |f| "; CREATE INDEX ${table}_by_${f.name} ON $table(owner, ${f.name}, id)")}"),
         ("parents", parents),
         ("key", if postgres { "BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY" } else { "INTEGER PRIMARY KEY" }),
         ("host", if postgres { "std.sys.Host, std.tasks.PoolTasks, crypto.awslc.Sys, crypto.awslc.Live, tls.awslc.Sys, tls.awslc.Live" } else { "std.sys.Host" }),
