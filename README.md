@@ -60,4 +60,4 @@ These offline checks validate the task catalog and commit policy. They do not in
 
 ## License
 
-Blood Boot is licensed under the [Apache License 2.0](LICENSE). Contributions are accepted under the same license.
+Blood Boot is licensed under the [MIT License](LICENSE). Contributions are accepted under the same license.
