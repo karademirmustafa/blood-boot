@@ -20,6 +20,7 @@ git config core.hooksPath .githooks   # once per clone: check every commit
 python3 tools/queue.py                # validate the task catalog
 python3 tools/check.py --self-test    # validate commit policy and agent files
 python3 tools/test_cloud.py           # validate task selection and benchmarks
+python3 tools/test_docs.py            # find broken links in the documentation
 git log --format=%B origin/main..HEAD | python3 tools/check.py --message
 ```
 

@@ -49,6 +49,7 @@ From the repository root run:
 python3 tools/queue.py
 python3 tools/check.py --self-test
 python3 tools/test_cloud.py
+python3 tools/test_docs.py
 ```
 
 To compare performance, measure against a separate checkout of the baseline:
