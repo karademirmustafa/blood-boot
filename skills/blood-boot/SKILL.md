@@ -40,7 +40,7 @@ curl http://127.0.0.1:8080/healthz
 curl -H 'Authorization: Bearer secret' -H 'Content-Type: application/json' -d '{"text":"milk"}' http://127.0.0.1:8080/notes
 ```
 
-For several instances, or a database on another machine, copy [template-postgres](template-postgres) instead. It is the same API on PostgreSQL and serves on `THREADS` threads, 4 by default. Set `DATABASE_URL` in place of `DATABASE_PATH`, and `TEST_DATABASE_URL` for `blood test`. Each test replaces a schema named `test_<name>` in that database, so never point it at real data and run only one `blood test` on it at a time.
+For several instances, or a database on another machine, copy [template-postgres](template-postgres) instead. It is the same API on PostgreSQL and serves on `THREADS` threads, 4 by default. Set `DATABASE_URL` in place of `DATABASE_PATH`, and `TEST_DATABASE_URL` for `blood test`. Both need an `sslmode`, see [Deploy](#deploy). Each test replaces a schema named `test_<name>` in that database, so never point it at real data and run only one `blood test` on it at a time.
 
 Commit `package.lock`. Settings are environment variables: `HOST`, `PORT`, `DATABASE_PATH` and `API_TOKENS` (`user=token,user=token`).
 
@@ -82,7 +82,7 @@ Work in this order in `app/main.blood`. The compiler names each step you miss.
 The result is one binary. Run `server migrate` once per release, before the new version starts. Set `HOST=0.0.0.0` only in a container or behind a proxy, because the server has no TLS. SQLite ties the service to one machine.
 
 - Container: adapt this [Dockerfile](https://github.com/karademirmustafa/blood-boot/blob/main/experiments/addresses/Dockerfile).
-- Several instances: start from `template-postgres`. It uses `boot.web.serve_threads`, because `serve` handles one request at a time and would wait for the database. Read the [limits](https://github.com/karademirmustafa/blood-boot/tree/main/experiments/postgres#limits) first. Use `sslmode=verify-full` in `DATABASE_URL` unless the database is on the same machine.
+- Several instances: start from `template-postgres`. It uses `boot.web.serve_threads`, because `serve` handles one request at a time and would wait for the database. Read the [limits](https://github.com/karademirmustafa/blood-boot/tree/main/experiments/postgres#limits) first. End `DATABASE_URL` with `?sslmode=verify-full`, which encrypts the connection and checks the certificate and the host name. The address needs a host name instead of an IP address, and the server TLS 1.3. If the provider signs with an authority of its own, save its certificate as a PEM file and name it in `DATABASE_CA_FILE` (`TEST_DATABASE_CA_FILE` for the tests). Use `?sslmode=disable` only for a database on the same machine. The app does not start without a choice.
 
 ## Finish
 

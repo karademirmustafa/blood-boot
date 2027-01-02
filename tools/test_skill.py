@@ -1,6 +1,7 @@
 """Build a template of the skill as a project of its own, the way an agent would, and send real requests.
 
-With --postgres, DATABASE_URL and TEST_DATABASE_URL name an empty database, which may be the same one."""
+With --postgres, DATABASE_URL and TEST_DATABASE_URL name an empty database, which may be the same one.
+It also starts a PostgreSQL of its own to check encrypted connections, so it needs its programs and openssl."""
 import json
 import os
 import re
@@ -14,6 +15,8 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+
+import test_tls
 
 ROOT = Path(__file__).resolve().parents[1]
 SKILL = ROOT / "skills/blood-boot"
@@ -144,11 +147,15 @@ def main(compiler, template):
             run(compiler, *command, cwd=project)
         if "postgres" in template.name:
             # What follows # hides the schema from the driver. The test must stop before it writes anywhere else.
-            lost = {**os.environ, "BLOOD_PKG_ALLOW_LOCAL": "1", "TEST_DATABASE_URL": os.environ["TEST_DATABASE_URL"] + "#x"}
-            refused = subprocess.run([compiler, "test"], cwd=project, env=lost, capture_output=True, text=True, timeout=300)
-            assert refused.returncode != 0 and "SearchPathIsIgnored" in refused.stdout + refused.stderr
+            url = os.environ["TEST_DATABASE_URL"]
+            for wrong, error in ((url + "#x", "SearchPathIsIgnored"), (url.split("?")[0], "SslModeIsNotSet")):
+                changed = {**os.environ, "BLOOD_PKG_ALLOW_LOCAL": "1", "TEST_DATABASE_URL": wrong}
+                refused = subprocess.run([compiler, "test"], cwd=project, env=changed, capture_output=True, text=True, timeout=300)
+                assert refused.returncode != 0 and error in refused.stdout + refused.stderr
         run(project / "server", "migrate", cwd=project)
         check_server(project)
+        if "postgres" in template.name:
+            test_tls.check(project / "server")
     print(f"The skill's {template.name} and the resources added to it work as a project of their own")
 
 

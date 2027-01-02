@@ -47,7 +47,7 @@ python3 experiments/postgres/verify.py .blood-toolchain/blood
 ## Limits
 
 - Passwords and TLS go through AWS-LC, which the compiler downloads and checks against a fixed hash. Blood describes its bindings to it as unaudited.
-- `sslmode=disable` is for a local database only. Use `sslmode=verify-full` elsewhere. We did not test TLS to PostgreSQL.
+- `sslmode=disable` is for a local database only. Use `sslmode=verify-full` elsewhere. [tools/test_tls.py](../../tools/test_tls.py) tests TLS with the template of the [skill](../../skills/blood-boot/SKILL.md), not with this app.
 - Linux ties each connection to one thread. Other systems are untested. While a query waits, connections on that thread wait too, including one for `/healthz`, and a stop waits for the query. Add `&options=-c%20statement_timeout%3D5000` to the database address to end queries after 5 seconds with a 503.
 - The driver keeps up to 10 connections per instance, so more than 10 threads wait for each other.
 - A connection lost during commit returns 503 although the transfer may be saved, so a retry can repeat it.
