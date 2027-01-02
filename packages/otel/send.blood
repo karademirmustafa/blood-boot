@@ -1,7 +1,7 @@
 namespace boot.otel
 
 /// Runs `body` and meanwhile sends what the layer `Recorded` inside it puts into `outbox`, at least once a second, on a thread of its own.
-/// Sends the rest when `body` ends, for at most a few seconds. The numbers in `registry`, such as `meter.registry` of `boot.metrics`, go out every 15 seconds.
+/// Sends the rest when `body` ends. No message starts later than 5 seconds after that, and none takes longer than 5 seconds. The numbers in `registry`, such as `meter.registry` of `boot.metrics`, go out every 15 seconds.
 /// Call it outside `Recorded` and with an `http.Client` that is not wrapped in `boot.web.Traced`, or sending would record itself.
 @inline
 pub fn sending<T>(outbox: Outbox, registry: metrics.Registry, body: () -> T from { body } fails E) -> T needs { http.Client, std.Log, std.sys.Clock, std.sys.Signals, std.tasks.Tasks } fails { std.sys.IoError, E } {
@@ -9,76 +9,120 @@ pub fn sending<T>(outbox: Outbox, registry: metrics.Registry, body: () -> T from
     // Otherwise a SIGTERM could end the process through the sender, before the server has stopped.
     let held = std.sys.Signals.open([.Int, .Term])?
     defer held.close() ?? ()
-    outbox.waiting.with_mutex { mut waiting => waiting.done = false }
+    outbox.waiting.with_mutex { mut waiting => waiting.stop_by = .None }
     scope {
         let sender = fork { send(outbox, registry) }
         defer {
-            outbox.waiting.with_mutex { mut waiting => waiting.done = true }
+            let end = std.sys.Clock.now() + STOP_WITHIN_NS
+            outbox.waiting.with_mutex { mut waiting => waiting.stop_by = .Some(end) }
             sender.join_ok()
         }
         body()?
     }
 }
 
+/// Counts what did not arrive, and notes a change between working and failing once per kind.
+priv struct Progress { lost: u64, failing: Vec<str> }
+
 priv fn send(outbox: Outbox, registry: metrics.Registry) needs { http.Client, std.Log, std.sys.Clock, std.tasks.Tasks } {
     let .Some(settings) = outbox.settings else { return }
-    let (spans, logs, numbers) = (otel.http.Exporter.new(settings.traces.clone()), otel.http.Exporter.new(settings.logs.clone()), otel.http.Exporter.new(settings.metrics.clone()))
+    let to = Exporters { resource: settings.resource.clone(), traces: otel.http.Exporter.new(settings.traces.clone()), logs: otel.http.Exporter.new(settings.logs.clone()), metrics: otel.http.Exporter.new(settings.metrics.clone()) }
     let (begun, sent, measured) = (now(), std.sys.Clock.now(), std.sys.Clock.now())
-    let (failing, dropped) = (false, 0u64)
+    let progress = Progress { lost: 0, failing: [] }
     loop {
+        let (last, many) = outbox.waiting.with_mutex { mut waiting => (waiting.stop_by is .Some(_), waiting.spans.len() >= MANY || waiting.logs.len() >= MANY) }
         let time = std.sys.Clock.now()
-        let (last, many) = outbox.waiting.with_mutex { mut waiting => (waiting.done, waiting.spans.len() >= MANY || waiting.logs.len() >= MANY) }
-        if !last && time - sent < SEND_EVERY_NS && (!many || failing) {
+        if !last && time - sent < SEND_EVERY_NS && (!many || progress.blocked()) {
             std.tasks.sleep(std.time.millis(PAUSE_MS)) ?? ()
             continue
         }
         sent = time
-        let unsent: u64 = 0
-        let problem: Option<str> = try {
-            if last || time - measured >= METRICS_EVERY_NS {
-                measured = time
-                let all = registry.gather()
-                if !all.is_empty() { let _ = numbers.export_metrics(measurements(settings.resource, all, begun, now()))? }
-            }
-            let (all_spans, all_logs) = outbox.waiting.with_mutex { mut waiting => (std.mem.take(mut waiting.spans), std.mem.take(mut waiting.logs)) }
-            unsent = all_spans.len() + all_logs.len()
-            let at: u64 = 0
-            while at < all_spans.len() {
-                let end = std.num.min(at + BATCH, all_spans.len())
-                let _ = spans.export_spans(settings.resource, all_spans[at..end])?
-                unsent -= end - at
-                at = end
-            }
-            let some: Vec<otel.LogRecord> = []
-            for record in move all_logs {
-                some.push(move record)
-                if some.len() < BATCH && some.len() < unsent { continue }
-                let count = some.len()
-                let _ = logs.export_logs(lines(settings.resource, std.mem.take(mut some)))?
-                unsent -= count
-            }
-            .None
-        } catch {
-            otel.http.Error.Transport { message, .. } => .Some(message),
-            otel.http.Error.InvalidEndpoint | otel.http.Error.UserinfoNotAllowed | otel.http.Error.InvalidHeader | otel.http.Error.InvalidDuration
-                | otel.http.Error.UnsupportedProtocol | otel.http.Error.InvalidQueueCapacity | otel.http.Error.InvalidBatchSize | otel.Error.InvalidTraceId | otel.Error.InvalidSpanId
-                | otel.Error.InvalidTraceState | otel.Error.InvalidBaggage | otel.Error.Proto | otel.Error.Encode | otel.Error.InvalidConfig | otel.Error.Shutdown => .Some("a message could not be built"),
+        let (spans, records, dropped) = outbox.waiting.with_mutex { mut waiting => (std.mem.take(mut waiting.spans), std.mem.take(mut waiting.logs), std.mem.replace(mut waiting.dropped, 0)) }
+        // Counts as lost until it has arrived.
+        progress.lost += dropped + spans.len() + records.len()
+        for some in move parts(move spans) { if late(outbox) || !to.pass(mut progress, "traces", .Spans(some)) { break } }
+        for some in move parts(move records) { if late(outbox) || !to.pass(mut progress, "logs", .Logs(some)) { break } }
+        // Last, because a service may accept only traces.
+        if (last || time - measured >= METRICS_EVERY_NS) && !late(outbox) {
+            measured = time
+            let all = registry.gather()
+            if !all.is_empty() { let _ = to.pass(mut progress, "metrics", .Numbers(all, begun)) }
         }
-        dropped += unsent + outbox.waiting.with_mutex { mut waiting => std.mem.replace(mut waiting.dropped, 0) + if last { waiting.spans.len() + waiting.logs.len() } else { 0 } }
-        // One line when it starts to fail and one when it works again or ends, not one per second.
-        if problem is .Some(reason) && !failing { std.Log.warn("telemetry is not sent", [.Str("error", reason)]) }
-        if problem is .None && failing { std.Log.info("telemetry is sent again", []) }
-        failing = problem is .Some(_)
-        if dropped > 0 && (last || !failing) {
-            std.Log.warn("telemetry was dropped", [.Uint("count", dropped)])
-            dropped = 0
+        if progress.lost > 0 && (last || !progress.blocked()) {
+            std.Log.warn("telemetry was dropped", [.Uint("count", progress.lost)])
+            progress.lost = 0
         }
         if last { return }
     }
 }
 
-priv fn lines(resource: otel.Resource, move records: Vec<otel.LogRecord>) -> otel.ExportLogsRequest {
-    otel.ExportLogsRequest { resource_logs: [otel.ResourceLogs { resource: resource.clone(), scope_logs: [otel.ScopeLogs { scope: otel.Scope.new("blood-boot"), log_records: records }] }] }
+/// Whether the time to stop has passed.
+priv fn late(outbox: Outbox) -> bool needs { std.sys.Clock } {
+    let end = outbox.waiting.with_mutex { mut waiting => waiting.stop_by }
+    match end { .Some(end) => std.sys.Clock.now() >= end, .None => false }
+}
+
+priv fn parts<T: std.Storable>(move all: Vec<T>) -> Vec<Vec<T>> {
+    let (found, some): (Vec<Vec<T>>, Vec<T>) = ([], [])
+    for item in move all {
+        some.push(move item)
+        if some.len() == BATCH { found.push(std.mem.take(mut some)) }
+    }
+    if !some.is_empty() { found.push(move some) }
+    found
+}
+
+priv enum Message { Spans(Vec<otel.SpanData>), Logs(Vec<otel.LogRecord>), Numbers(Vec<metrics.MetricFamily>, u64) }
+
+priv struct Exporters { resource: otel.Resource, traces: otel.http.Exporter, logs: otel.http.Exporter, metrics: otel.http.Exporter }
+
+/// How many items arrived. The collector can refuse some of them in an answer of 200.
+priv fn Exporters.send(mut to: Exporters, message: Message) -> u64 needs { http.Client, std.sys.Clock } fails { otel.Error, otel.http.Error } {
+    let (count, refused) = match message {
+        .Spans(spans) => (spans.len(), match to.traces.export_spans(to.resource, spans)?.partial_success { .Some(part) => part.rejected_spans, .None => 0 }),
+        .Logs(records) => (records.len(), match to.logs.export_logs(lines(to.resource, records))?.partial_success { .Some(part) => part.rejected_log_records, .None => 0 }),
+        .Numbers(families, begun) => {
+            let _ = to.metrics.export_metrics(measurements(to.resource, families, begun, now())?)?
+            (0u64, 0i64)
+        }
+    }
+    count - std.num.min(std.num.max(refused, 0).to_u64(), count)
+}
+
+/// Whether it is worth sending the next message of that kind in the same round.
+priv fn Exporters.pass(mut to: Exporters, mut progress: Progress, kind: str, message: Message) -> bool needs { http.Client, std.Log, std.sys.Clock } {
+    let problem: Option<str> = try {
+        progress.lost -= to.send(message)?
+        .None
+    } catch {
+        otel.http.Error.Transport { message: reason, .. } => .Some(reason),
+        otel.http.Error.InvalidEndpoint | otel.http.Error.UserinfoNotAllowed | otel.http.Error.InvalidHeader | otel.http.Error.InvalidDuration
+            | otel.http.Error.UnsupportedProtocol | otel.http.Error.InvalidQueueCapacity | otel.http.Error.InvalidBatchSize | otel.Error.InvalidTraceId | otel.Error.InvalidSpanId
+            | otel.Error.InvalidTraceState | otel.Error.InvalidBaggage | otel.Error.Proto | otel.Error.Encode | otel.Error.InvalidConfig | otel.Error.Shutdown => .Some("a message could not be built"),
+    }
+    progress.note(kind, problem)
+    problem is .None
+}
+
+/// Whether spans or log lines do not get through. Numbers alone may fail, because a service can accept only traces.
+priv fn Progress.blocked(progress: Progress) -> bool { progress.failing.contains("traces") || progress.failing.contains("logs") }
+
+priv fn Progress.note(mut progress: Progress, kind: str, problem: Option<str>) needs { std.Log } {
+    match (problem, progress.failing.contains(kind)) {
+        (.Some(reason), false) => {
+            std.Log.warn("telemetry is not sent", [.Str("kind", kind), .Str("error", reason)])
+            progress.failing.push(kind.clone())
+        }
+        (.None, true) => {
+            std.Log.info("telemetry is sent again", [.Str("kind", kind)])
+            progress.failing = [k.clone() for k in progress.failing if k != kind]
+        }
+        _ => {}
+    }
+}
+
+priv fn lines(resource: otel.Resource, records: [otel.LogRecord]) -> otel.ExportLogsRequest {
+    otel.ExportLogsRequest { resource_logs: [otel.ResourceLogs { resource: resource.clone(), scope_logs: [otel.ScopeLogs { scope: otel.Scope.new("blood-boot"), log_records: records.to_vec() }] }] }
 }
 
 /// Every number counts from `begun`. The requests of `boot.metrics` get the name that OpenTelemetry defines for them.

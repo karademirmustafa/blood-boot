@@ -8,11 +8,36 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 CALLER = "b7ad6b7169203331"
+
+
+class Odd(BaseHTTPRequestHandler):
+    """A service that accepts only traces, takes `delay` seconds for each message and refuses `refused` spans of it."""
+    delay, refused, seen = 0, 0, []
+
+    def do_POST(self):
+        self.rfile.read(int(self.headers["Content-Length"]))
+        Odd.seen.append(self.path)
+        time.sleep(Odd.delay)
+        # ExportTraceServiceResponse { partial_success { rejected_spans } }
+        body = bytes([10, 2, 8, Odd.refused]) if Odd.refused else b""
+        try:
+            self.send_response(200 if self.path == "/v1/traces" else 404)
+            self.send_header("Content-Type", "application/x-protobuf")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        except ConnectionError:
+            pass  # The sender stopped waiting.
+
+    def log_message(self, *_):
+        pass
 
 
 def free_port():
@@ -78,7 +103,7 @@ def check_first(found, request_id):
     failed = {s["name"]: s["status"].get("code", 0) for s in found["Spans"] if s["traceId"] == "2" * 32}
     expect("errors: a 503, and a 404 only for its caller", failed, {"GET /greetings/{id}": 2, "GET": 2, "GET /people/{id}": 0})
     expect("name without a route", [s["name"] for s in found["Spans"] if s["traceId"] == "3" * 32], ["GET"])
-    expect("spans that the caller did not sample", [s for s in found["Spans"] if s["traceId"] == "4" * 32], [])
+    expect("an unsampled trace: spans, log lines", [sum(item["traceId"] == "4" * 32 for item in found[kind]) for kind in ("Spans", "Logs")], [0, 1])
 
 
 def check_end(found, spans, requests):
@@ -118,6 +143,11 @@ def main(compiler, collector):
             expect("exit code", process.wait(timeout=60), 0)
             assert time.monotonic() - started < longest, f"stopping took {time.monotonic() - started:.1f} s"
 
+        def told():
+            """What the front instance logged about telemetry itself."""
+            lines = [json.loads(line) for line in (folder / "front.log").read_text().splitlines()]
+            return [f"{line['msg']} {line['fields'].get('kind', line['fields'].get('count'))}" for line in lines if line["msg"].startswith("telemetry")]
+
         endpoint = {"OTEL_EXPORTER_OTLP_ENDPOINT": f"http://127.0.0.1:{receiver}"}
         try:
             first = collect("first")
@@ -133,20 +163,33 @@ def main(compiler, collector):
 
             time.sleep(1)
             expect("a request without a collector", call(front, "/greetings/1", "5" * 32)[0], 200)
-            time.sleep(2)
+            time.sleep(4)
+            expect("told while nothing is sent", told(), ["telemetry is not sent traces", "telemetry is not sent logs"])
             second = collect("second")
-            for _ in range(100):
-                if "telemetry is sent again" in (folder / "front.log").read_text():
-                    break
-                call(front, "/healthz")
-                time.sleep(0.1)
             expect("a request with a new collector", call(front, "/greetings/1", "6" * 32)[0], 200)
             for instance in instances:
                 stop(instance, 5)
             stop(second, 10)
             check_end(received(folder / "second"), ["6"], {"200": 4, "503": 1})
-            told = [json.loads(line)["msg"] for line in (folder / "front.log").read_text().splitlines()]
-            expect("told once", [m for m in told if m.startswith("telemetry")], ["telemetry is not sent", "telemetry is sent again", "telemetry was dropped"])
+            # The server span, the call and the log line of the request without a collector.
+            expect("told after a restart", told()[2:], ["telemetry is sent again traces", "telemetry is sent again logs", "telemetry was dropped 3"])
+
+            odd = ThreadingHTTPServer(("127.0.0.1", receiver), Odd)
+            threading.Thread(target=odd.serve_forever, daemon=True).start()
+            Odd.refused = 1
+            partly = serve("front", front, **endpoint)
+            call(front, "/people/1")
+            stop(partly, 5)
+            expect("sent to a service for traces only", Odd.seen, ["/v1/traces", "/v1/metrics"])
+            expect("told about a refused span", told(), ["telemetry is not sent metrics", "telemetry was dropped 1"])
+            Odd.delay, Odd.refused = 2, 0
+            slow = serve("front", front, **endpoint)
+            for _ in range(3000):
+                call(front, "/people/1")
+            stop(slow, 11)
+            assert told()[-1].startswith("telemetry was dropped "), told()
+            odd.shutdown()
+            odd.server_close()
 
             # A collector that accepts and never answers may delay a stop, but not for long.
             with socket.create_server(("127.0.0.1", receiver)):

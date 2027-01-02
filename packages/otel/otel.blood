@@ -9,6 +9,7 @@ const BATCH: u64 = 512
 const MANY: u64 = 2048
 const PAUSE_MS: i64 = 20
 const SEND_EVERY_NS: u64 = 1_000_000_000
+const STOP_WITHIN_NS: u64 = 5_000_000_000
 const METRICS_EVERY_NS: u64 = 15_000_000_000
 
 /// Where to send, from the variables that OpenTelemetry defines. Nothing is recorded if they name no endpoint.
@@ -28,13 +29,13 @@ priv fn signal(name: otel.http.Signal) -> otel.http.Config needs { std.sys.Env }
     config
 }
 
-priv struct Waiting { spans: Vec<otel.SpanData>, logs: Vec<otel.LogRecord>, dropped: u64, done: bool }
+priv struct Waiting { spans: Vec<otel.SpanData>, logs: Vec<otel.LogRecord>, dropped: u64, stop_by: Option<u64> }
 
 /// What was recorded and not sent yet. Create one for all threads.
 pub struct Outbox { priv settings: Option<Settings>, priv waiting: std.sync.Shared<std.sync.Mutex<Waiting>> }
 
 pub fn Outbox.new(move settings: Option<Settings>) -> Outbox {
-    Outbox { settings, waiting: std.sync.Shared.new_mutex<Waiting>(Waiting { spans: [], logs: [], dropped: 0, done: false }) }
+    Outbox { settings, waiting: std.sync.Shared.new_mutex<Waiting>(Waiting { spans: [], logs: [], dropped: 0, stop_by: .None }) }
 }
 
 pub fn Outbox.close(move outbox: Outbox) {
@@ -52,7 +53,7 @@ priv fn Outbox.add_log(outbox: Outbox, move line: otel.LogRecord) {
 
 /// Records every span and log line on their way to the layer on its left, which still writes them.
 /// The spans of `boot.web.Logged` and `boot.web.Traced` get the names that OpenTelemetry defines for HTTP.
-/// A request whose caller decided not to sample it is written, but not sent.
+/// The spans of a request whose caller decided not to sample it are written, but not sent. Its log lines are sent.
 pub layer Recorded(outbox: Outbox): std.Log needs { std.Log, std.sys.Clock } {
     let open: std.sync.Mutex<log.SpanTracker> = std.sync.Mutex.new<log.SpanTracker>(log.SpanTracker.new())
     defer finish(move open)

@@ -128,7 +128,7 @@ Follow this [example](https://github.com/karademirmustafa/blood-boot/tree/main/e
 4. Put `boot.otel.Recorded(outbox)` inside `sending`, before all other layers there, and `boot.metrics.Measured(meter)` after `boot.web.Logged`. In `template-postgres`, both go into `worker`. Only what stands to the right of `Recorded` is sent.
 5. Set `OTEL_EXPORTER_OTLP_ENDPOINT`, such as `http://127.0.0.1:4318`, and `OTEL_SERVICE_NAME`. Without the endpoint, the service runs and sends nothing.
 
-Do not put `boot.web.Traced` around `sending`, or each message would record itself. Log fields are sent too, so never log personal data or secrets.
+Do not put `boot.web.Traced` around `sending`, or each message would record itself. Log messages and their fields are sent too, and with `boot.data.Logged` to the right of `Recorded` also the SQL text of failed statements, without its parameters. So never log personal data or secrets, and never build SQL from values. Allow 10 seconds more for a stop.
 
 ## Run work at fixed times
 
