@@ -33,6 +33,7 @@ Reviewed on 2027-01-02. The goal is to offer what comparable frameworks offer, e
 | `mappings` endpoint | `boot.describe`, as JSON and OpenAPI |
 | Public routes beside protected ones (Spring Security, ASP.NET Core) | `public: true` in the declaration, with `boot.auth.GuardUnlessPublic` |
 | Readiness that checks the database (`health`, ASP.NET Core), and a stop that waits for the load balancer | `boot.web.serve_checked` and `Ready`, in the PostgreSQL template |
+| Caller's address behind a proxy (ASP.NET Core), and a limit without a login | `boot.auth.address` and `LimitedByAddress`, by the number of proxies. Blood 0.0.30 does not show who opened the connection. |
 | CORS, security headers, request log | `boot.web.Cors`, `boot.web.Secured` and `boot.web.Logged` |
 | Roles (Spring Security, Django) | `boot.auth.user_with_role`, from a setting or the token of an identity provider. The generator writes tables that all read and one role changes. |
 | Limit of requests per user (Quarkus, Laravel, ASP.NET Core) | `boot.auth.Limited`, per instance |
@@ -52,7 +53,6 @@ Reviewed on 2027-01-02. The goal is to offer what comparable frameworks offer, e
 | Fixed tokens without the package for an identity provider | Our addition | `jwt`, which both share today | BB-099 |
 | Refuse work when overloaded | Quarkus, [Spring](https://docs.spring.io/spring-framework/reference/core/resilience.html) | `http.OffloadGate`, which limits work in flight, and an overload answer | BB-073 |
 | Time limit per request | [ASP.NET Core](https://learn.microsoft.com/en-us/aspnet/core/fundamentals/middleware/?view=aspnetcore-11.0) | Limits for reading and writing. `with_timeout` in the standard library for the work between. | BB-111 |
-| Caller's address behind a proxy | ASP.NET Core | Nothing | BB-112 |
 | Stop calling a failing service | Quarkus, NestJS, Spring Cloud | Parts only, no circuit breaker | BB-074 |
 | Unchanged answers and lost updates (`ETag`) | [Spring MVC](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-caching.html), Django | `http.check_conditions`. Its use from an `http.App` is unproven. | BB-076 |
 | Safe repeats of a request | [NestJS](https://docs.nestjs.com/reliability/idempotency) | Nothing for a server | BB-114 |
