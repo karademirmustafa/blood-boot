@@ -215,3 +215,41 @@ test "all problems of an input are answered at once" {
         },
     }
 }
+
+@derive(std.Json)
+struct Part { name: str, amount: i64 }
+
+@derive(std.Json)
+struct Kit { title: str, paid: bool, lines: Vec<Part> }
+
+@derive(http.Api)
+service Kits {
+    @http.post(path: "/", status: 201)
+    @http.body(input)
+    fn create(input: Kit) -> Kit
+}
+
+layer Kits.Live: Kits { fn create(input: Kit) -> Kit { input.clone() } }
+
+test "JSON that does not fit names the place of the wrong value" {
+    provide { Kits.Live, Kits.Http.App, BadJson } {
+        let line = r#"{"name":"a, {\" b","amount":1}"#
+        for (input, detail, pointer) in [
+            ("{}", "must be given", "#/title"),
+            (r#"{"title":5}"#, "must be a text", "#/title"),
+            (r#"{"title":"a","paid":1}"#, "must be true or false", "#/paid"),
+            (r#"{ "a/b": [[1, 2], {"c": 3}], "title": "a", "paid": true, "lines": [ {"name": "b", "amount": 1.5} ] }"#, "must be a whole number", "#/lines/0/amount"),
+            ("{\"title\":\"a\",\"paid\":true,\"lines\":[$line, $line, {\"amount\":1}]}", "must be given", "#/lines/2/name"),
+        ] {
+            let answer = http.call(.Post, "/", "Content-Type: application/json\r\n", input)
+            let body = answer.body.as_bytes().to_str() ?? ""
+            assert answer.status == 422
+            assert body.contains("\"errors\":[${std.json.encode(Problem { detail: detail.clone(), pointer: pointer.clone() })}]}")
+        }
+        for broken in ["", "{", "[]"] {
+            let answer = http.call(.Post, "/", "Content-Type: application/json\r\n", broken)
+            assert answer.status == 422 && !(answer.body.as_bytes().to_str() ?? "").contains("errors")
+        }
+        assert http.call(.Post, "/", "Content-Type: application/json\r\n", "{\"title\":\"a\",\"paid\":true,\"lines\":[$line]}").status == 201
+    }
+}
