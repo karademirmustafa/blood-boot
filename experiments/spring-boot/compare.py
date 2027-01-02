@@ -37,12 +37,15 @@ def build(compiler, work, measuring):
     seconds(spring_build, spring)
     if measuring:
         # A cache with the downloads and nothing else, or the first build would use what earlier ones left.
-        packages = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"), "blood/v1/pkgs")
-        shutil.copytree(packages, work / "cache/blood/v1/pkgs")
-        shutil.rmtree(blood / ".blood", ignore_errors=True)
-        builds("Blood Boot", blood_build, blood, blood / "app/main.blood", XDG_CACHE_HOME=str(work / "cache"))
-        subprocess.run(["mvn", "-q", "-B", "clean"], cwd=spring, check=True, timeout=600)
-        builds("Spring Boot", spring_build, spring, spring / "src/main/java/app/Application.java")
+        packages, cache = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"), "blood/v1/pkgs"), work / "cache"
+
+        def clean():
+            shutil.rmtree(cache, ignore_errors=True)
+            shutil.rmtree(blood / ".blood", ignore_errors=True)
+            (blood / "server").unlink()
+            shutil.copytree(packages, cache / "blood/v1/pkgs")
+        builds("Blood Boot", blood_build, clean, blood, blood / "app/main.blood", XDG_CACHE_HOME=str(cache))
+        builds("Spring Boot", spring_build, lambda: shutil.rmtree(spring / "target"), spring, spring / "src/main/java/app/Application.java")
     return blood / "server", spring
 
 
@@ -52,15 +55,19 @@ def seconds(command, project, **environment):
     return time.monotonic() - started
 
 
-def builds(name, command, project, source, **environment):
-    """A first build, then the middle of three builds after an edit that changes an answer."""
-    first, edits, text = seconds(command, project, **environment), [], source.read_text()
+def builds(name, command, clean, project, source, **environment):
+    """Three first builds, and three after an edit that changes an answer."""
+    first, edits, text = [], [], source.read_text()
+    for _ in range(3):
+        clean()
+        first.append(seconds(command, project, **environment))
     for number in range(3):
         source.write_text(text.replace("RETURNING id, text", f"RETURNING id, text || '{number}' AS text"))
         edits.append(seconds(command, project, **environment))
     source.write_text(text)
     seconds(command, project, **environment)
-    print(f"{name}: first build {first:.1f} s, build after an edit {statistics.median(edits):.1f} s", flush=True)
+    shown = (f"{statistics.median(times):.1f} s ({min(times):.1f} to {max(times):.1f})" for times in (first, edits))
+    print(f"{name}: first build {next(shown)}, build after an edit {next(shown)}", flush=True)
 
 
 def record(spring, work, log):
@@ -228,7 +235,7 @@ def main():
             for name, seen in answers.items():
                 different = {what: (first[what], seen[what]) for what in first if first[what] != seen[what]}
                 assert not different, f"{name} differs: {different}"
-            print(f"{len(first)} requests get the same answers from all of them", flush=True)
+            print(f"{len(first)} requests get the same statuses and successful answers from all of them", flush=True)
             if not arguments.measure:
                 return
             results = {name: [] for name in variants}

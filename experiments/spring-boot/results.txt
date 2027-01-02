@@ -1,10 +1,10 @@
 2027-01-02, 4 vCPU Intel Xeon 2.10 GHz, 16 GB, Linux 6.18, Blood 0.0.30, Spring Boot 4.2.1, OpenJDK 25.0.5
 PostgreSQL 16.16 with its default settings and wrk 4.1.0 on the same machine
-Median of three rounds (lowest to highest). Output of compare.py --measure:
+Median of three rounds (lowest to highest). Output of compare.py --measure, with the builds from a run of their own:
 
-Blood Boot: first build 16.0 s, build after an edit 2.4 s
-Spring Boot: first build 3.4 s, build after an edit 3.3 s
-22 requests get the same answers from all of them
+Blood Boot: first build 14.8 s (14.7 to 15.0), build after an edit 2.3 s (2.3 to 2.3)
+Spring Boot: first build 3.1 s (3.1 to 3.1), build after an edit 3.1 s (3.1 to 3.2)
+22 requests get the same statuses and successful answers from all of them
 start_ms | Blood Boot: 13.8 (13.0 to 15.5) | Spring Boot: 2,780.5 (2,631.2 to 3,053.1) | virtual threads: 2,585.3 (2,555.5 to 2,738.9) | AOT cache: 1,062.1 (1,017.9 to 1,090.2) | AOT cache, small heap: 1,060.9 (986.7 to 1,120.6)
 idle_mb | Blood Boot: 5.7 (5.6 to 5.7) | Spring Boot: 223.4 (223.2 to 241.5) | virtual threads: 217.9 (217.8 to 223.8) | AOT cache: 226.3 (218.6 to 232.6) | AOT cache, small heap: 223.0 (222.0 to 224.0)
 cold_read_rps | Blood Boot: 54,054.7 (49,688.6 to 55,385.3) | Spring Boot: 2,324.7 (2,229.6 to 2,379.7) | virtual threads: 2,993.3 (2,928.1 to 3,423.3) | AOT cache: 2,323.0 (2,238.6 to 2,391.2) | AOT cache, small heap: 2,175.1 (2,164.7 to 2,306.1)
