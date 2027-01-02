@@ -16,7 +16,7 @@ Blood Boot is a set of small, independent modules on top of Blood's own `http` a
 | `boot.jobs` | [Scheduled work](#run-work-at-fixed-times) that runs once across instances, on PostgreSQL |
 | `boot.otel` | Traces, logs and metrics for OpenTelemetry. See [Send traces](#send-traces-logs-and-metrics) |
 | `boot.metrics` | Requests, errors and times by route for Prometheus. See [Deploy](#deploy) |
-| `boot.data` | `stored`, `found` and `text`: database results and input as 404, 409, 422, 500 or 503. `Problems`: every wrong field in one 422. `Logged`: failed SQL in the log. `pending`, `plan` and `migrated`: what a migration would do, and no start without it |
+| `boot.data` | `stored`, `found` and `text`: database results and input as 404, 409, 422, 500 or 503. `checked`: the rules on the fields of a type, every wrong field in one 422. `Problems`: the same for rules in code. `Logged`: failed SQL in the log. `pending`, `plan` and `migrated`: what a migration would do, and no start without it |
 
 ## Before you write code
 
@@ -119,20 +119,25 @@ It removes any resource as `boot add` writes it, with its file and its tests, al
 Work in this order in the file of the resource, such as `app/notes.blood`. The compiler names each step you miss.
 
 1. If the table changes, add a migration with the next version number to the list in `app/api.blood`. Never edit one that has been released.
-2. Describe the row with `@derive(sql.Row, std.Json)` and the request body with `@derive(std.Json)`.
+2. Describe the row with `@derive(sql.Row, std.Json)` and the request body with `@derive(std.Json, rules.Rules)`.
 3. Declare the operation in the service, such as `Notes`, with its method, path and status. List every failure after `fails`.
-4. Implement it in its layer, such as `Notes.Live`. Get the caller with `boot.auth.user(auth)?`, check the input with `boot.data.Problems`, and wrap a query in `boot.data.found(try ...)?` for one row or `boot.data.stored(try ...)?` for the rest. `exec()` returns the number of changed rows: after an `UPDATE` or `DELETE` of one row, `fail std.NotFound {}` when it is 0.
+4. Implement it in its layer, such as `Notes.Live`. Get the caller with `boot.auth.user(auth)?`, check the input with `boot.data.checked(input)?`, and wrap a query in `boot.data.found(try ...)?` for one row or `boot.data.stored(try ...)?` for the rest. `exec()` returns the number of changed rows: after an `UPDATE` or `DELETE` of one row, `fail std.NotFound {}` when it is 0.
 
-   `Problems` names every wrong field in one answer. Declare `http.Answered` in `fails`:
+   Write the rules on the fields. `checked` names every wrong field in one answer. New projects have the package for it. An older one needs this line in `app/package.blood`, with the same branch that `boot.data` uses: `Dep { name: "rules", source: .Git { url: "https://github.com/karademirmustafa/blood-rules.git", branch: "main" } }`. Declare `http.Answered` in `fails`:
 
    ```blood
-   let problems = boot.data.Problems.new()
-   let title = problems.text("title", input.title, 200)
-   problems.check("minutes", input.minutes > 0, "must be positive")
-   problems.done()?
+   @derive(std.Json, rules.Rules)
+   struct Task.Input {
+       @rules.Rules(min: 1, max: 200)
+       title: str,
+       @rules.Rules(min: 1)
+       minutes: i64,
+       @rules.Rules(format: .Email)
+       contact: Option<str>,
+   }
    ```
 
-   The answer is 422 with `"errors":[{"detail":"must be positive","pointer":"#/minutes"}]`. The compiler refuses code that forgets `done`, and a `?` between `new` and `done`. A missing field or a wrong type is refused by Blood before this code runs, one at a time, with its name in `field`. For a single value, `boot.data.text(value, max)?` answers a plain 422.
+   The answer is 422 with `"errors":[{"detail":"must be 1 or more","pointer":"#/minutes"}]`. `min` and `max` count the characters of a text without the spaces around it, so store `input.title.trim()`. They limit a number, and the entries of a list. A text without `min: 1` may be empty, and a field that is `None` passes. [blood-rules](https://github.com/karademirmustafa/blood-rules) has the other rules, such as one of your own or one over several fields. For a rule that needs the database, collect with `boot.data.Problems`: `new`, then `check(field, fine, detail)`, then `done()?`. The compiler refuses code that forgets `done`, and a `?` before it. A missing field or a wrong type is refused by Blood before this code runs, one at a time, with its name in `field`. For a single value, `boot.data.text(value, max)?` answers a plain 422.
 5. Extend `app/notes_tests.blood`: the normal case, no token (401), another user (404) and bad input (422).
 
 [This patch](https://github.com/karademirmustafa/blood-boot/blob/main/experiments/addresses/boot.patch) adds a nested resource with list, create, read and delete.
@@ -235,14 +240,14 @@ Other languages can generate a client from an OpenAPI document, and API tools ca
        return
    }
    ```
-4. Do the same for each resource that you add: `.mounted("/tasks", Tasks.types())`.
+4. Do the same for each resource that you add: `.mounted("/tasks", Tasks.types())`. To show the rules on the fields too, name the type: `Tasks.types().ruled<Task.Input>("Task.Input")?`.
 
 `server openapi` then prints the document and needs no settings and no database. Write it again after each change of the API. Read what it [leaves out](https://github.com/karademirmustafa/blood-boot/tree/main/experiments/openapi#limits), such as the body of a 422.
 
 ## Avoid these mistakes
 
 - Put the caller in the `WHERE` clause. A row of another user must answer 404, like a row that does not exist.
-- Write values into SQL as `$name` or `${expression}` inside `sql"..."`. They become parameters. Never build the text yourself.
+- Write values into SQL as `$name` or `${expression}` inside `sql"..."`. They become parameters. Never build the text yourself, and never write a value inside quotes: Blood 0.0.30 sends `interval '$days days'` as the text `$1 days`, and PostgreSQL returns wrong rows without an error. Write `$days * interval '1 day'`.
 - Keep the layer order `Tokens, Notes.Live, Api.Live, Api.Http.App, GuardUnlessPublic, Cors, Secured, Logged, Health`. The guard must wrap the app, `Cors` must wrap the guard because browsers ask for permission without a token, `Secured` must wrap `Cors` so that a refused origin gets the headers too, and `Health` must wrap the guard so that it stays open.
 - After a 500 or 503, read the log on standard error. The `span` of a line is the `X-Request-Id` of the answer, so search for that. `boot.data.Logged` names the error and the SQL, without its parameters. It does write what stands in the SQL text itself, so keep secrets out of migrations. `stored` and `found` log a row that does not fit its struct, or is missing where the query needs one, without the SQL. Other errors of your own code are not logged, such as a wrong number of parameters.
 - Keep secrets in `std.Redacted<str>`, and never log them or write them into a file in the repository.

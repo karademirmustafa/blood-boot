@@ -95,11 +95,13 @@ The result is ordinary code. Say a task must take between 1 minute and a day. Wr
             assert http.call(.Put, "/tasks/1", ada, r#"{"title":"x","minutes":0}"#).status == 422
 ```
 
-`blood test` now fails, because the API still accepts 0. Add this line to both `create` and `update` in `app/tasks.blood`, below `let title` and before `problems.done()?`:
+`blood test` now fails, because the API still accepts 0. Write the rule on the field, in `Task.Input` in `app/tasks.blood`:
 
 ```blood
-        problems.check("minutes", input.minutes >= 1 && input.minutes <= 1440, "must be from 1 to 1440")
+    @rules.Rules(min: 1, max: 1440)
 ```
+
+It goes above `minutes: i64,`. `create` and `update` both check the whole type with `boot.data.checked(input)?`, so there is nothing else to change.
 
 Check it:
 
@@ -126,7 +128,7 @@ $ curl -H 'Authorization: Bearer secret' -H 'Content-Type: application/json' -d 
 $ curl -H 'Authorization: Bearer secret' http://127.0.0.1:8080/tasks
 [{"id":1,"title":"Water the plants","minutes":10}]
 $ curl -H 'Authorization: Bearer secret' -H 'Content-Type: application/json' -d '{"title":"","minutes":0}' http://127.0.0.1:8080/tasks
-{"title":"Unprocessable Content","status":422,"errors":[{"detail":"must have 1 to 200 characters","pointer":"#/title"},{"detail":"must be from 1 to 1440","pointer":"#/minutes"}]}
+{"title":"Unprocessable Content","status":422,"errors":[{"detail":"must not be empty","pointer":"#/title"},{"detail":"must be 1 or more","pointer":"#/minutes"}]}
 ```
 
 A form can show every error next to its field, because the answer lists them all.
@@ -144,14 +146,14 @@ A form can show every error next to its field, because the answer lists them all
 | Look up a library function | `blood show --sig --docs boot.data.found` | Shows the version your project uses |
 | Learn a topic | `blood guide http` | Matches the pinned compiler. Online documentation may be newer. |
 
-An error names the exact place and often the fix. With `input.minuts >= 1` instead of `input.minutes >= 1`:
+An error names the exact place and often the fix. With `input.titel` instead of `input.title`:
 
 ```console
 $ blood check
-[check] rejected unknown_field: no `minuts` field on app.Task.Input: did you mean `minutes`? it has `minutes`, `title` (app.Tasks.Live) at app/tasks.blood:47:35 (expr 19)
-  --> app/tasks.blood:47:35
+[check] rejected unknown_field: no `titel` field on app.Task.Input: did you mean `title`? it has `title`, `minutes` (app.Tasks.Live) at app/tasks.blood:51:21 (expr 10)
+  --> app/tasks.blood:51:21
    |
-47 |         problems.check("minutes", input.minuts >= 1 && input.minutes <= 1440, "must be from 1 to 1440")
+51 |         let title = input.titel.trim()
 error: 1 definition(s) refused
 ```
 

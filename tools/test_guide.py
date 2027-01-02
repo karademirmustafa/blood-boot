@@ -125,7 +125,7 @@ def main(compiler):
             reader.insert("app/tasks_tests.blood", r'^.*ada, "\{\}"\).*\n', line, 1)
             assert "failed=1" in reader.run("blood test", None), "the new test should fail before the rule exists"
 
-        edits = [add_test, lambda line: reader.insert("app/tasks.blood", r"^ *let title = .*\n", line, 2)]
+        edits = [add_test, lambda line: reader.insert("app/tasks.blood", r"^    title: str,\n(?=    minutes: i64,\n)", line, 1)]
         try:
             for kind, block in blocks[1:]:
                 if kind == "blood":
@@ -134,10 +134,10 @@ def main(compiler):
                     reader.install(block)
                 elif kind == "sh":
                     reader.shell(block)
-                elif "input.minuts" in block:
+                elif "input.titel" in block:
                     source = reader.project / "app/tasks.blood"
                     right = source.read_text()
-                    source.write_text(right.replace("input.minutes >= 1", "input.minuts >= 1", 1))
+                    source.write_text(right.replace("input.title", "input.titel", 1))
                     reader.console(block)
                     source.write_text(right)
                 else:

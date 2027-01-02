@@ -16,6 +16,22 @@ pub fn Types.mounted(move t: Types, path: str, move types: Types) -> Types {
     t
 }
 
+/// Shows the `@rules.Rules` on the fields of `T` in the document, such as `Notes.types().ruled<Note.Input>("Note.Input")?`.
+/// `name` is the one that the document gives the type. Blood cannot tell which types have rules, so each one is named here.
+pub fn Types.ruled<T: rules.Rules>(move t: Types, name: str) -> Types fails { Unsupported } {
+    let found = false
+    for i in 0..t.operations.len() {
+        for j in 0..t.operations[i].types.len() {
+            if t.operations[i].types[j].name != name { continue }
+            if missing(t.operations[i].types[j].schema, rules.fields<T>()) is .Some(field) { fail Unsupported { reason: "$name has no field $field in its JSON. Give the rule the same name: @rules.Rules(name: ..)" } }
+            t.operations[i].types[j].schema = with_limits(t.operations[i].types[j].schema, rules.fields<T>())
+            found = true
+        }
+    }
+    if !found { fail Unsupported { reason: "no operation of ${t.service} uses a type called $name" } }
+    t
+}
+
 /// `@derive(http.Api, boot.describe.Typed) service Api` adds `Api.types()` for `openapi`.
 /// Each type in a path, query, header, body or answer needs `std.JsonSchema`.
 /// A failure that carries data is left out, because its status is known only when it happens.

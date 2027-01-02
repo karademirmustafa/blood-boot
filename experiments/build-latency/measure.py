@@ -59,9 +59,9 @@ def main(compiler):
                 timed("no change", first)
                 source = project / "app/notes.blood"
                 text = source.read_text()
-                # The longest note changes from 200 to 300 characters, when it is created and when it changes.
-                assert text.count('problems.text("text", input.text, 200)') == 2
-                source.write_text(text.replace('problems.text("text", input.text, 200)', 'problems.text("text", input.text, 300)'))
+                # An edit in two handlers that changes no answer, so the tests of the template still pass.
+                assert text.count("input.text.trim()") == 2
+                source.write_text(text.replace("input.text.trim()", "input.text.trim().clone()"))
                 timed("one line", after_edit)
                 shutil.rmtree(work)
             results.append({kind: [round(value, 3) for value in values] for kind, values in times.items()})

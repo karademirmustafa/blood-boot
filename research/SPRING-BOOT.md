@@ -19,7 +19,7 @@ Reviewed on 2027-01-02. The goal is to offer what comparable frameworks offer, e
 | Spring Boot | Blood Boot |
 |---|---|
 | `webmvc`, `jackson` | Typed routes and JSON from Blood's `http` package, served by `boot.web` |
-| `validation` | `boot.data.Problems`, every wrong field in one answer |
+| `validation`, Bean Validation | `@rules.Rules` on the field, every wrong field in one answer, and the rules in OpenAPI |
 | `jdbc`, `flyway` | Blood's `sql` package with migrations, on SQLite and PostgreSQL, and `boot.data`, which shows pending ones and answers errors |
 | QueryDSL, jOOQ | `boot.query`: conditions, order and joins with typed columns beside plain SQL |
 | Filters, order and pages of lists (Spring Data, Django) | `boot.query.page`, written by the resource generator |
@@ -47,7 +47,6 @@ Reviewed on 2027-01-02. The goal is to offer what comparable frameworks offer, e
 | Changes that break clients | [Moskito](MOSKITO.md) | Nothing | BB-054 |
 | Requests without a running server | [Moskito](MOSKITO.md) | Tests that call the app | BB-058 |
 | Durable background work | Laravel queues, NestJS, Django tasks | `schedule` for retries | BB-062 |
-| Rules declared on fields | Bean Validation, NestJS, Laravel | Nothing | BB-110 |
 | Fixed tokens without the package for an identity provider | Our addition | `jwt`, which both share today | BB-099 |
 | Cached results | Spring Boot, Laravel, Django | `cache` | BB-072 |
 | Refuse work when overloaded | Quarkus, [Spring](https://docs.spring.io/spring-framework/reference/core/resilience.html) | `http.OffloadGate`, which limits work in flight, and an overload answer | BB-073 |

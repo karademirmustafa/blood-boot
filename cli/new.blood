@@ -5,10 +5,10 @@ const IGNORED: str = "/server\n/app.db*\n"
 
 const MODULES: str = "https://github.com/karademirmustafa/blood-boot.git"
 
-const BRANCH: str = "branch: \"main\""
+const BRANCH: str = "blood-boot.git\", branch: \"main\""
 
 /// The manifest names the modules that were released together with this program.
-fn pin(text: str, version: str) -> str { if version == "main" { text.clone() } else { text.replace(BRANCH, "tag: \"v$version\"") } }
+fn pin(text: str, version: str) -> str { if version == "main" { text.clone() } else { text.replace(BRANCH, "blood-boot.git\", tag: \"v$version\"") } }
 
 fn start(directory: str, postgres: bool, modules: Option<str>) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Refused, std.sys.IoError } {
     if directory.trim().is_empty() { fail Refused { reason: "Name a new directory, such as my-api" } }

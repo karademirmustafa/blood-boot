@@ -32,14 +32,14 @@ Blood's own `ApiContract.openapi` lists only paths, methods and the status of su
 
 ## Limits
 
-- Failures have a status but no description of their body. That includes the list of wrong fields from `boot.data.Problems`, which is JSON.
+- Failures have a status but no description of their body. That includes the list of wrong fields from `boot.data.checked`, which is JSON.
 - `default` stands for every other answer: `http.Answered`, failures that carry data, and what Blood or a layer refuses before the operation runs, such as 400, 413 or 429.
 - An `Authorization` header is described as a required bearer token, or an optional one if the operation says `public: true`. Without the header, an operation is described as open until another one is public. With `boot.auth.Guard` it is not, so declare the header on every operation there.
 - `http.With` answers with a status of its own, such as 200 from `With.ok`. The document has the status of the route, so keep the two equal.
 - The fields of a query struct and the values of an enum have the names of their JSON form. Names set only with `@http.Query(name: ...)` or `@http.ParamValue(name: ...)` are missing.
 - Integers have no `format`. Check that your generator uses 64 bits for `i64` and `u64`.
 - OpenAPI ignores header parameters called `Accept` and `Content-Type`. A body that the operation reads itself, through `@http.request`, is missing.
-- Rules that the code checks, such as a maximum length, are not in the document.
+- Rules on fields are in the document once you name the type, as in `Notes.types().ruled<Note.Input>("Note.Input")?`. Rules with `valid` or `also`, and rules in the code, are not.
 - `GET /files/*path`, CONNECT and QUERY have no form in OpenAPI 3.1, so `openapi` fails and names the operation.
 - The types of a service behind `@http.mount` are added by hand, with `mounted`. If they are missing, `openapi` fails too. It also fails if two different types or operations would get the same name, for example when one service is mounted twice. Parameters in the path of a mount are described as text.
 - One validator and one generator were tried.
