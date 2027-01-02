@@ -21,6 +21,7 @@ Reviewed on 2027-01-02. The goal is to offer what comparable frameworks offer, e
 | `webmvc`, `jackson` | Typed routes and JSON from Blood's `http` package, served by `boot.web` |
 | `validation` | `boot.data.Problems`, every wrong field in one answer |
 | `jdbc`, `flyway` | Blood's `sql` package with migrations, on SQLite and PostgreSQL, and `boot.data` for errors |
+| QueryDSL, jOOQ | `boot.query`: conditions, order and joins with typed columns beside plain SQL |
 | `security`, `security-oauth2-resource-server` | `boot.auth` with fixed tokens or an identity provider |
 | `restclient` | Blood's `http.Client` with time limits and retries, and `boot.web.Traced` |
 | `quartz` | `boot.jobs`, in one of several instances. Effects outside its database transaction can happen twice after a crash. |

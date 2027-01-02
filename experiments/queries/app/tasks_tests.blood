@@ -1,0 +1,35 @@
+namespace app
+
+test "filters, order, joins and updates give the right rows" {
+    provide { std.sys.Host } {
+        provide { sql.sqlite.Memory } {
+            fill()?
+            assert [t.id for t in list(.None, .None, .Oldest)?] == [1, 2, 3]
+            assert [t.id for t in list(.Some("milk"), .None, .Longest)?] == [3, 1]
+            assert [t.id for t in list(.Some("milk"), .Some(5), .Oldest)?] == [3]
+            assert lines_of(2)? == [Line { project: "work", title: "mail" }]
+            assert rename(1, "' OR 1=1 --", .Some("x"))? == 1
+            let task = Task.c()
+            assert sql"SELECT count(*) FROM tasks WHERE ${boot.query.eq(task.note, .None)}".scalar<i64>()? == 2
+            assert sql"SELECT count(*) FROM tasks WHERE ${boot.query.eq(task.title, "' OR 1=1 --")}".scalar<i64>()? == 1
+            assert sql"SELECT count(*) FROM tasks WHERE ${boot.query.one_of(task.note, [Option.None, .Some("x")])}".scalar<i64>()? == 1
+            let none: Vec<i64> = []
+            assert sql"SELECT count(*) FROM tasks WHERE ${boot.query.one_of(task.id, none)}".scalar<i64>()? == 0
+        }
+    }
+}
+
+@derive(sql.Table)
+@sql.Table(name: "tasks")
+struct Renamed { id: i64, heading: str }
+
+test "a struct that does not fit the migrations is noticed" {
+    provide { std.sys.Host } {
+        provide { sql.sqlite.Memory } {
+            fill()?
+            boot.query.has_columns(Project.table(), Project.cols())?
+            boot.query.has_columns(Task.table(), Task.cols())?
+            assert (try boot.query.has_columns(Renamed.table(), Renamed.cols())) is .Err(_)
+        }
+    }
+}

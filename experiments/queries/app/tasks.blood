@@ -1,0 +1,56 @@
+/// Queries over two tables, written with typed columns.
+namespace app
+
+@derive(sql.Table, Eq, Show)
+@sql.Table(name: "projects")
+struct Project { id: i64, name: str }
+
+@derive(sql.Table, Eq, Show)
+@sql.Table(name: "tasks")
+struct Task { id: i64, project_id: i64, title: str, minutes: i64, note: Option<str> }
+
+@derive(sql.Row, Eq, Show)
+struct Line { project: str, title: str }
+
+@derive(Copy)
+enum Sort { Oldest, Longest }
+
+/// Filters that are `.None` are left out.
+fn list(title: Option<str>, longer_than: Option<i64>, sort: Sort) -> Vec<Task> needs { sql.Db } fails { sql.Error } {
+    let task = Task.c()
+    let only = sql.where_all([
+        sql.opt(title, |t| boot.query.eq(task.title, t)),
+        sql.opt(longer_than, |m| boot.query.gt(task.minutes, m)),
+    ])
+    let order = match sort { .Oldest => boot.query.asc(task.id), .Longest => boot.query.desc(task.minutes) }
+    sql"SELECT ${Task.cols()} FROM ${Task.table()} $only ORDER BY $order LIMIT 100".query_as<Task>()?
+}
+
+fn lines_of(project_id: i64) -> Vec<Line> needs { sql.Db } fails { sql.Error } {
+    let (project, task) = (Project.c(), Task.c())
+    sql"SELECT projects.name AS project, tasks.title FROM projects JOIN tasks ON ${boot.query.same(task.project_id, project.id)} WHERE ${boot.query.eq(project.id, project_id)} ORDER BY ${boot.query.asc(task.id)}".query_as<Line>()?
+}
+
+/// Returns the number of changed rows.
+fn rename(id: i64, title: str, note: Option<str>) -> i64 needs { sql.Db } fails { sql.Error } {
+    let task = Task.c()
+    let values = sql.set_all([boot.query.set(task.title, title), boot.query.set(task.note, note)])
+    sql"UPDATE ${Task.table()} $values WHERE ${boot.query.eq(task.id, id)}".exec()?
+}
+
+fn migrations() -> Vec<sql.Migration> {
+    [sql.Migration {
+        version: 1,
+        name: "create_tables",
+        up: "CREATE TABLE projects(id INTEGER PRIMARY KEY, name TEXT NOT NULL); CREATE TABLE tasks(id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL REFERENCES projects(id), title TEXT NOT NULL, minutes INTEGER NOT NULL, note TEXT)",
+    }]
+}
+
+fn fill() needs { sql.Db } fails { sql.Error } {
+    let _ = sql.migrate(migrations())?
+    let _ = Project.insert(Project { id: 1, name: "home" })?
+    let _ = Project.insert(Project { id: 2, name: "work" })?
+    let _ = Task.insert(Task { id: 1, project_id: 1, title: "milk", minutes: 5, note: .None })?
+    let _ = Task.insert(Task { id: 2, project_id: 2, title: "mail", minutes: 20, note: .None })?
+    let _ = Task.insert(Task { id: 3, project_id: 1, title: "milk", minutes: 90, note: .None })?
+}

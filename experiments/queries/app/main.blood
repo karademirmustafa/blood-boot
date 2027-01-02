@@ -1,0 +1,46 @@
+/// Times the same queries in plain SQL and with typed columns, in nanoseconds per query.
+namespace app
+
+fn plain_row() -> u64 needs { sql.Db } fails { sql.Error } {
+    let (id, title) = (1i64, "milk")
+    sql"SELECT id, project_id, title, minutes, note FROM tasks WHERE id = $id AND title = $title".query_as<Task>()?.len()
+}
+
+fn typed_row() -> u64 needs { sql.Db } fails { sql.Error } {
+    let task = Task.c()
+    sql"SELECT id, project_id, title, minutes, note FROM tasks WHERE ${boot.query.eq(task.id, 1)} AND ${boot.query.eq(task.title, "milk")}".query_as<Task>()?.len()
+}
+
+fn plain_list() -> u64 needs { sql.Db } fails { sql.Error } {
+    let (title, minutes) = ("milk", 5i64)
+    sql"SELECT id, project_id, title, minutes, note FROM tasks WHERE title = $title AND minutes > $minutes ORDER BY id ASC LIMIT 100".query_as<Task>()?.len()
+}
+
+fn typed_ids() -> u64 needs { sql.Db } fails { sql.Error } {
+    sql"SELECT id, project_id, title, minutes, note FROM tasks WHERE ${boot.query.one_of(Task.c().id, [1])}".query_as<Task>()?.len()
+}
+
+fn typed_list() -> u64 needs { sql.Db } fails { sql.Error } { list(.Some("milk"), .Some(5), .Oldest)?.len() }
+
+pub fn main() fails { sql.Error } {
+    provide { std.sys.Host } {
+        provide { sql.sqlite.Memory } {
+            fill()?
+            for _ in 0..5 {
+                time<sql.Error>("plain row", || plain_row()?)?
+                time<sql.Error>("typed row", || typed_row()?)?
+                time<sql.Error>("typed ids", || typed_ids()?)?
+                time<sql.Error>("plain list", || plain_list()?)?
+                time<sql.Error>("typed list", || typed_list()?)?
+            }
+        }
+    }
+}
+
+fn time<E>(name: str, run: || -> u64 fails E) needs { std.sys.Clock, std.sys.Stdio } fails E {
+    let start = std.sys.Clock.now()
+    let rows: u64 = 0
+    for _ in 0..100000 { rows += run()? }
+    assert rows == 100000
+    std.sys.Stdio.eprintln("$name ${(std.sys.Clock.now() - start) / 100000}")
+}

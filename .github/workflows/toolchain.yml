@@ -7,6 +7,7 @@ on:
       - docs/guide/**
       - packages/**
       - skills/**
+      - tools/migrate_tests.blood
       - tools/test_skill.py
       - tools/test_guide.py
       - tools/test_pooler.py
@@ -22,6 +23,7 @@ on:
       - docs/guide/**
       - packages/**
       - skills/**
+      - tools/migrate_tests.blood
       - tools/test_skill.py
       - tools/test_guide.py
       - tools/test_pooler.py
@@ -68,6 +70,7 @@ jobs:
           done
       - run: python3 experiments/http/verify.py .blood-toolchain/blood
       - run: python3 experiments/addresses/run.py .blood-toolchain/blood
+      - run: python3 experiments/queries/verify.py .blood-toolchain/blood
       - run: python3 experiments/service-call/verify.py .blood-toolchain/blood
       - run: python3 experiments/identity-provider/verify.py .blood-toolchain/blood
       - run: python3 experiments/openapi/verify.py .blood-toolchain/blood
