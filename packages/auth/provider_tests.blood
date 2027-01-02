@@ -14,7 +14,8 @@ layer FirstByte: crypto.Crypto needs { crypto.Crypto } {
 fn part(text: str) -> str { std.enc.base64_str(text, .UrlNoPad) }
 
 fn published(ids: [str]) needs { http.ClientStubCtrl } {
-    let entries = r##"{"kty":"EC","kid":"other","crv":"P-256","x":"","y":""}"##
+    // Entries of another kind, or with a key that is too short, must not spoil the others.
+    let entries = r##"{"kty":"EC","kid":"other","crv":"P-256","x":"","y":""},{"kty":"RSA","kid":"short","n":"AQAB","e":"AQAB"}"##
     for id in ids { entries.push(",{\"kty\":\"RSA\",\"kid\":\"$id\",\"use\":\"sig\",\"alg\":\"RS256\",\"n\":\"${"_".repeat(340)}_w\",\"e\":\"AQAB\"}") }
     http.ClientStubCtrl.clear_routes()
     http.ClientStubCtrl.on_get("/keys", 200, "{\"keys\":[$entries]}")
@@ -73,6 +74,11 @@ test "a new key works at once, and a withdrawn one stops after ten minutes" {
             std.sys.Clock.Test.advance(std.time.seconds(30))
             for _ in 0..3 { assert caller(token("invented")) is .None }
             assert asked() == 3
+            // So they can also delay a real one that is used at once.
+            published(["one", "two", "three"])
+            assert caller(token("three")) is .None
+            std.sys.Clock.Test.advance(std.time.seconds(30))
+            assert caller(token("three")) == .Some("ada")
             published(["two"])
             std.sys.Clock.Test.advance(std.time.seconds(599))
             assert caller(token("one")) == .Some("ada")
@@ -97,7 +103,7 @@ test "the old keys stay while the provider does not answer" {
 }
 
 test "unusable keys are refused at the start" {
-    provide { std.sys.Clock.Test, http.Client.Stub(.empty()) } {
+    provide { std.sys.Clock.Test, std.Log.Null, http.Client.Stub(.empty()) } {
         for body in ["", "{}", r##"{"keys":[]}"##, r##"{"keys":[{"kty":"RSA","kid":"one","n":"AQAB","e":"AQAB"}]}"##, r##"{"keys":[{"kty":"RSA","kid":"one","use":"enc","n":"AQAB","e":"AQAB"}]}"##] {
             http.ClientStubCtrl.clear_routes()
             http.ClientStubCtrl.on_get("/keys", 200, body)
