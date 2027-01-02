@@ -1,0 +1,8 @@
+receivers: { otlp: { protocols: { http: { endpoint: "${env:COLLECTOR}" } } } }
+exporters: { file: { path: "${env:RECEIVED}" } }
+service:
+  telemetry: { metrics: { level: none } }
+  pipelines:
+    traces: { receivers: [otlp], exporters: [file] }
+    logs: { receivers: [otlp], exporters: [file] }
+    metrics: { receivers: [otlp], exporters: [file] }

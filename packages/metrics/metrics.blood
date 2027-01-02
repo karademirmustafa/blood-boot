@@ -1,8 +1,8 @@
 /// Counts and times requests for a monitoring system such as Prometheus.
 namespace boot.metrics
 
-/// Collects the requests of all threads that share it.
-pub struct Meter { priv registry: metrics.Registry, priv requests: metrics.HistogramVec }
+/// Collects the requests of all threads that share it. Numbers of your own belong in `registry` too.
+pub struct Meter { pub registry: metrics.Registry, priv requests: metrics.HistogramVec }
 
 pub fn Meter.new() -> Meter fails { metrics.Error } {
     let registry = metrics.Registry.new()

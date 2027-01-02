@@ -1,0 +1,68 @@
+namespace boot.otel
+
+layer Written: std.Log {
+    fn enabled(level: std.log.Level, _: str) -> bool { !(level is .Debug) }
+    fn emit(_: std.log.Level, _: str, _: Option<std.log.SpanContext>, _: str, _: [std.log.Field]) {}
+    fn begin_span(_: std.log.Level, _: str, _: Option<std.log.SpanContext>, _: str, _: [std.log.Field]) -> Option<std.log.SpanOpen> { .None }
+    fn end_span(move open: std.log.SpanOpen, _: std.log.SpanStatus, _: [std.log.Field]) { let _ = std.log.SpanOpen.into_parts(move open) }
+}
+
+fn settings() -> Option<Settings> {
+    .Some(Settings { resource: otel.Resource.new([]), traces: otel.http.Config {}, logs: otel.http.Config {}, metrics: otel.http.Config {} })
+}
+
+fn recorded(outbox: Outbox) -> (Vec<otel.SpanData>, Vec<otel.LogRecord>, u64) {
+    outbox.waiting.with_mutex { mut waiting => (std.mem.take(mut waiting.spans), std.mem.take(mut waiting.logs), waiting.dropped) }
+}
+
+test "spans keep their order and get the names of OpenTelemetry" {
+    let outbox = Outbox.new(settings())
+    defer outbox.close()
+    provide { std.sys.Clock.Live, Written, Recorded(outbox) } {
+        let request = std.Log.span_at(.Info, "", std.log.SpanContext.parse_traceparent("00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"), "request")
+        let call = std.Log.span_at(.Info, "", .None, "call")
+        call.end_with(.Ok, [.Str("method", "GET"), .Uint("http_status", 404)])
+        std.Log.info("saved", [.Uint("order", 7)])
+        std.Log.debug("details", [])
+        request.end_with(.Ok, [.Str("method", "POST"), .Str("route", ""), .Uint("http_status", 201)])
+    }
+    let (spans, logs, _) = recorded(outbox)
+    let call = spans[0]
+    let request = spans[1]
+    assert call.name == "GET" && call.kind is .Client && call.status is .Error(_)
+    assert request.name == "POST" && request.kind is .Server && request.status is .Unset
+    assert request.attributes == [otel.Attribute.str("http.request.method", "POST"), otel.Attribute.int("http.response.status_code", 201)]
+    assert call.parent_span_id == .Some(request.context.span.span_id) && call.context.span.trace_id == request.context.span.trace_id
+    assert logs.len() == 1 && logs[0].span_id == .Some(request.context.span.span_id) && logs[0].severity_text == "INFO"
+}
+
+test "a request that the caller did not sample is not recorded" {
+    let outbox = Outbox.new(settings())
+    defer outbox.close()
+    provide { std.sys.Clock.Live, Written, Recorded(outbox) } {
+        let span = std.Log.span_at(.Info, "", std.log.SpanContext.parse_traceparent("00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-00"), "request")
+        span.end()
+    }
+    let (spans, _, dropped) = recorded(outbox)
+    assert spans.is_empty() && dropped == 0
+}
+
+test "a full outbox drops and counts" {
+    let outbox = Outbox.new(settings())
+    defer outbox.close()
+    provide { std.sys.Clock.Live, Written, Recorded(outbox) } { for _ in 0..MAX_WAITING + 3 { std.Log.info("again", []) } }
+    let (_, logs, dropped) = recorded(outbox)
+    assert logs.len() == MAX_WAITING && dropped == 3
+}
+
+test "numbers of your own keep their names" {
+    let registry = metrics.Registry.new()
+    defer registry.close()
+    let sold = registry.counter_vec("orders_total", "Sold orders.", ["shop"])?
+    defer sold.close()
+    sold.inc(["north"])?
+    let message = measurements(otel.Resource.new([]), registry.gather(), 1, 2)?
+    let metric = message.resource_metrics[0].scope_metrics[0].metrics[0]
+    assert metric.name == "orders_total" && metric.unit == ""
+    assert match metric.data { .Sum(sum) => sum.is_monotonic && sum.data_points[0].attributes == [otel.Attribute.str("shop", "north")], _ => false }
+}
