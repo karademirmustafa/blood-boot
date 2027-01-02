@@ -8,11 +8,13 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+LOCK = "BEGIN; UPDATE accounts SET balance = balance WHERE id = 1; SELECT pg_sleep(2); ROLLBACK"
 
 
 def build(compiler, work):
@@ -65,6 +67,33 @@ def balances(port):
     return [json.loads(call(port, "GET", f"/accounts/{account}")[1])["balance"] for account in (1, 2)]
 
 
+def replace_under_load(server, running, old):
+    """Replace the instance `old` while 16 clients send requests, as a load balancer would."""
+    (stopping, stopping_port), stop = old, threading.Event()
+    target = [stopping_port]
+
+    def client():
+        statuses = []
+        while not stop.is_set():
+            statuses.append(call(target[0], "GET", "/accounts/1")[0])
+        return statuses
+
+    with ThreadPoolExecutor(16) as pool:
+        clients = [pool.submit(client) for _ in range(16)]
+        try:
+            time.sleep(0.3)
+            new, target[0] = start(server, running)
+            time.sleep(0.3)  # Requests already on their way to the old instance still arrive.
+            stopping.send_signal(signal.SIGTERM)
+            expect("exit code under load", stopping.wait(timeout=10), 0)
+            time.sleep(0.3)
+        finally:
+            stop.set()
+        statuses = [status for job in clients for status in job.result()]
+    expect("answers while an instance was replaced", set(statuses), {200})
+    return new, target[0]
+
+
 def expect(label, seen, wanted):
     assert seen == wanted, f"{label}: expected {wanted}, got {seen}"
 
@@ -100,9 +129,7 @@ def main():
             expect("balances after them", balances(a), [900, 1100])
 
             # While one transfer waits for a lock, other threads must still read.
-            lock = subprocess.Popen(["psql", os.environ["DATABASE_URL"], "-q", "-c",
-                                     "BEGIN; UPDATE accounts SET balance = balance WHERE id = 1; "
-                                     "SELECT pg_sleep(2); ROLLBACK"], stdout=subprocess.DEVNULL)
+            lock = subprocess.Popen(["psql", os.environ["DATABASE_URL"], "-q", "-c", LOCK], stdout=subprocess.DEVNULL)
             time.sleep(0.5)
             with ThreadPoolExecutor(33) as pool:
                 blocked = pool.submit(transfer, a, 1, 2, 1)
@@ -121,13 +148,25 @@ def main():
             first.wait()
             expect("transfer without the first", transfer(b, 2, 1, 100), 204)
             expect("final balances", balances(b), [1000, 1000])
-            second.send_signal(signal.SIGTERM)
+            second, b = replace_under_load(server, running, (second, b))
+
+            # A transfer that already waits for the database must finish before the process ends.
+            lock = subprocess.Popen(["psql", os.environ["DATABASE_URL"], "-q", "-c", LOCK], stdout=subprocess.DEVNULL)
+            time.sleep(0.5)
+            with ThreadPoolExecutor(1) as pool:
+                blocked = pool.submit(transfer, b, 1, 2, 1)
+                time.sleep(0.2)
+                second.send_signal(signal.SIGTERM)
+                time.sleep(0.5)
+                assert not blocked.done() and lock.poll() is None, "the transfer did not wait for the lock"
+                expect("the transfer during the stop", blocked.result(), 204)
             expect("exit code", second.wait(timeout=10), 0)
+            lock.wait()
         finally:
             for process in running:
                 process.kill()
                 process.wait()
-    print("Two instances share one database, undo failed transfers and survive losing one")
+    print("Two instances share one database, undo failed transfers, survive losing one and can be replaced under load")
 
 
 main()
