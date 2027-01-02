@@ -178,13 +178,13 @@ def check_limits(project):
             slow.append(socket.create_connection(("127.0.0.1", port), timeout=5))
             slow[-1].sendall(post)
         assert status(f"{base}/healthz") == 200
-        # More connections than the limit for open files block everyone, until they end.
+        # More connections than the limit for open files block everyone, until they end. Linux lets new ones wait, macOS resets them.
         for _ in range(60):
             slow.append(socket.create_connection(("127.0.0.1", port), timeout=5))
         try:
             status(f"{base}/healthz")
             raise AssertionError("expected no answer")
-        except socket.timeout:  # Python 3.9 does not call it TimeoutError.
+        except (socket.timeout, ConnectionResetError):  # Python 3.9 does not call it TimeoutError.
             pass
         for client in slow:
             client.close()
