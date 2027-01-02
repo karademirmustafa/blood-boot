@@ -108,7 +108,6 @@ def serve(server, environment):
                 time.sleep(0.1)
         assert call("/notes", b'{"text":"milk"}') == 201
         answers = []
-        # Not a ThreadPoolExecutor, which needs the standard module that tools/queue.py hides.
         clients = [threading.Thread(target=lambda: answers.extend(call("/notes/1") for _ in range(25))) for _ in range(16)]
         for client in clients:
             client.start()

@@ -36,7 +36,7 @@ Without the `preStop` wait, the same release lost 371 of 6,194 requests on new c
 
 ## Run it
 
-Needs Linux, docker, kind, kubectl and Blood from [tools/toolchain.py](../../tools/toolchain.py). It creates a cluster and images with names of their own, deletes them again and does not change your kubectl settings. It takes about two minutes.
+Needs Linux, docker, kind, kubectl and Blood from [tools/install-blood.sh](../../tools/install-blood.sh). It creates a cluster and images with names of their own, deletes them again and does not change your kubectl settings. It takes about two minutes.
 
 ```sh
 python3 experiments/kubernetes/verify.py .blood-toolchain/blood

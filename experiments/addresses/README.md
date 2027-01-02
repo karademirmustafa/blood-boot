@@ -82,7 +82,7 @@ python3 experiments/addresses/run.py .blood-toolchain/blood --postgres
 
 ## Run it
 
-Needs Blood from [tools/toolchain.py](../../tools/toolchain.py).
+Needs Blood from [tools/install-blood.sh](../../tools/install-blood.sh).
 
 ```sh
 python3 experiments/addresses/run.py .blood-toolchain/blood

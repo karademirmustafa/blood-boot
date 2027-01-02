@@ -2,14 +2,14 @@
 
 Blood is pre-alpha and makes no compatibility promise before 1.0, so Blood Boot pins one exact release. `tools/toolchain.json` records the version, the commit its tag points to, and the SHA-256 of each supported archive.
 
-You need Python 3.9 or newer, network access to GitHub, and Clang 16 or newer (18 or newer on Linux arm64). Run from the repository root:
+You need network access to GitHub, and Clang 16 or newer (18 or newer on Linux arm64). Run from the repository root:
 
 ```sh
-python3 tools/toolchain.py install .blood-toolchain
-python3 tools/toolchain.py verify .blood-toolchain/blood
+sh tools/install-blood.sh .blood-toolchain
+(cd tools/checks && ../../.blood-toolchain/blood run -- probe .blood-toolchain/blood)
 ```
 
-`install` checks the archive before extracting it and stops on a mismatch. `verify` copies this probe into two clean directories with separate caches. Each time it runs the test, builds the program and checks its output. It then compares the two binaries and prints one JSON line with `"identical": true`. It checks the version that the compiler reports, not where the compiler came from, so use the one that `install` created.
+`install-blood.sh` checks the archive before extracting it and stops on a mismatch. `probe` copies this probe into two clean directories with separate caches. Each time it runs the test, builds the program and checks its output. It then compares the two binaries and prints their digest. It checks the version that the compiler reports, not where the compiler came from, so use the one that `install-blood.sh` created.
 
 ## Recorded result
 
@@ -25,7 +25,7 @@ The macOS and Linux arm64 checksums are copied from the release's `SHA256SUMS.tx
 ## Upgrade or roll back
 
 ```sh
-python3 tools/toolchain.py pin 0.0.29 .blood-toolchain-0.0.29
+(cd tools/checks && ../../.blood-toolchain/blood run -- pin 0.0.29 .blood-toolchain-0.0.29)
 git grep -n '0\.0\.30'   # documentation and results that still name the old version
 ```
 

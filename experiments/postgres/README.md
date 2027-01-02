@@ -49,7 +49,7 @@ The compiler derives it from the service, so it cannot fall behind the code. Add
 
 ## Run it
 
-Needs Blood from [tools/toolchain.py](../../tools/toolchain.py), `psql` and an empty database.
+Needs Blood from [tools/install-blood.sh](../../tools/install-blood.sh), `psql` and an empty database.
 
 ```sh
 export DATABASE_URL='postgres://user:password@127.0.0.1:5432/demo?sslmode=disable'

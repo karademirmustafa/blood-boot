@@ -13,20 +13,19 @@ Blood Boot helps agents change Blood APIs correctly with less context. Provide S
 
 ## Commands
 
-Python 3.9 or newer, no packages to install. Run from the repository root:
+Clang, and Python 3.9 or newer without packages for what is not moved to Blood yet. Run from the repository root:
 
 ```sh
 git config core.hooksPath .githooks   # once per clone: check every commit
-python3 tools/queue.py                # validate the task catalog
-python3 tools/check.py --self-test    # validate commit policy and agent files
+sh tools/install-blood.sh .blood-toolchain   # once: the pinned compiler
+(cd tools/checks && ../../.blood-toolchain/blood run -- files)   # agent files, pinned compiler, task list, links and commands in the documentation
 python3 tools/test_cloud.py           # validate task selection and benchmarks
-python3 tools/test_docs.py            # find broken links in the documentation
-git log --format=%B origin/main..HEAD | python3 tools/check.py --message
+git log --format=%B origin/main..HEAD | (cd tools/checks && ../../.blood-toolchain/blood run -- message)
 ```
 
 In a fork, compare with `upstream/main` instead.
 
-These checks never qualify as product validation alone. Also run the product tests and the benchmark for the changed behavior. Each directory in `experiments/` lists its own commands. After a change to a template, run `.blood-toolchain/blood run tools/embed.blood`, which copies it into `cli/`. After a change to `cli/`, run `blood check`, `blood lint` and `blood test` of that compiler in `cli/`. After a change to `packages/`, `cli/` or `skills/`, run `python3 tools/test_skill.py .blood-toolchain/blood`, and `tools/test_guide.py` in the same way after a change to the guide or the template. With `--postgres` it tests the PostgreSQL template and needs `DATABASE_URL`, `TEST_DATABASE_URL`, openssl, PgBouncer and the programs of a PostgreSQL server.
+These checks never qualify as product validation alone. Also run the product tests and the benchmark for the changed behavior. Each directory in `experiments/` lists its own commands. After a change to a template, run `.blood-toolchain/blood run tools/embed.blood`, which copies it into `cli/`. After a change to `cli/` or `tools/checks/`, run `blood check`, `blood lint` and `blood test` of that compiler in that folder. After a change to `packages/`, `cli/` or `skills/`, run `python3 tools/test_skill.py .blood-toolchain/blood`, and `tools/test_guide.py` in the same way after a change to the guide or the template. With `--postgres` it tests the PostgreSQL template and needs `DATABASE_URL`, `TEST_DATABASE_URL`, openssl, PgBouncer and the programs of a PostgreSQL server.
 
 ## Layout
 
@@ -37,7 +36,7 @@ These checks never qualify as product validation alone. Also run the product tes
 | `experiments/` | Feasibility trials in Blood, each with a README and a verifier |
 | `skills/blood-boot` | Skill and project template for people who build with Blood Boot. Not rules for this repository. |
 | `.githooks/` | Fast checks before each commit |
-| `tools/` | Python checks, task queue, benchmark runner and the pinned Blood toolchain |
+| `tools/` | Checks and task queue in Blood (`tools/checks`), the pinned compiler, tests and the benchmark runner |
 | `benchmarks/` | Measurement policy and guide |
 | `research/` | Comparisons with existing projects |
 | `docs/` | Workflow, review rubric, writing guide and releases |
