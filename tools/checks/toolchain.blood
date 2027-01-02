@@ -121,11 +121,17 @@ fn move_to(root: str, version: str, folder: str) needs { std.sys.Env, std.sys.Fs
 struct Change { root: str, commit: str, blood: str }
 
 /// In a copy, because the projects look for the modules of this repository in a folder `packages` of their own.
-fn update_lock(change: Change, project: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Refused, std.sys.IoError } {
+fn update_lock(change: Change, project: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Refused, std.sys.IoError, std.Malformed } {
     let work = std.path.join(std.sys.temp_dir(), "boot-pin-${std.sys.Process.pid()}")
     defer { std.sys.Fs.remove_tree(work) ?? () }
     std.sys.Fs.make_dir_all(work)?
     let _ = output(change.root, "sh", ["-c", "git archive \"$$2\" packages | tar -x -C \"$$1\" && git archive \"$$2:$$3\" | tar -x -C \"$$1\"", "sh", work.clone(), change.commit.clone(), project.clone()])?
+    // Some projects have a module beside their own packages instead.
+    let workspace = "$work/workspace.blood"
+    let members = if std.sys.Fs.exists(workspace)? { std.sys.Fs.read_text(workspace)?.split("\n").filter { line => line.contains("members:") } } else { [] }
+    for module in std.sys.Fs.list("$work/packages")? {
+        if members.any({ line => line.contains("\"${module.name}\"") }) && !std.sys.Fs.exists("$work/${module.name}")? { let _ = output(work, "cp", ["-R", "packages/${module.name}", module.name.clone()])? }
+    }
     let _ = output(work, change.blood, ["pkg", "update"], [("BLOOD_TOOLCHAIN_AUTO", "0")])?
     let lock = std.path.join(project, "package.lock")
     std.sys.Fs.write(std.path.join(change.root, lock), std.sys.Fs.read(std.path.join(work, "package.lock"))?)?
