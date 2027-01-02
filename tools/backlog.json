@@ -37,5 +37,19 @@
 ["BB-036","Check benchmark history retention","Recover a trend after short-lived artifacts expire."],
 ["BB-037","Exercise a fresh agent handoff","Verify a new session can resume using tracked documents and GitHub only."],
 ["BB-038","Audit the first project walkthrough","Measure steps, edits and failures for the documented example."],
-["BB-039","Test regression reporting under concurrent runs","Verify identical reports converge on one open finding."]
+["BB-039","Test regression reporting under concurrent runs","Verify identical reports converge on one open finding."],
+["BB-040","Log one line per request","Write method, route, status, duration and a request ID that database failures also carry, without tokens or input."],
+["BB-041","Expose metrics for monitoring","Use Blood's metrics package for requests, errors and latency per route, and measure what it costs."],
+["BB-042","Limit large and slow requests","Send oversized bodies, slow headers and idle connections to the template and record each limit."],
+["BB-043","Verify tokens of an identity provider","Check RS256 tokens with Blood's jwt and crypto packages, refuse a wrong issuer, audience, signature or expiry, and change keys without a restart."],
+["BB-044","Limit requests per user","Use Blood's ratelimit package, answer 429 with Retry-After and state how the limit behaves with two instances."],
+["BB-045","Call one service from another","Show a timeout, limited retries and a passed-on request ID while the other service is slow or stopped."],
+["BB-046","Change a table without downtime","Add a required column while the old and the new version serve, and document the order of steps."],
+["BB-047","Recover from an interrupted migration","Stop a migration halfway and start two at once, then show that the schema is whole and the next run finishes."],
+["BB-048","Test a connection pooler in front of PostgreSQL","Run the PostgreSQL template through PgBouncer in session and transaction mode and document which works."],
+["BB-049","Run on Kubernetes","Deploy the template to a local cluster with probes, a migration job and a rolling update under load."],
+["BB-050","Run scheduled work once across instances","Take the times from Blood's schedule package and a PostgreSQL lock for the single run, and show what happens when the working instance stops."],
+["BB-051","Describe an API as OpenAPI","Start from Blood's ApiContract.openapi, add the inputs, types and errors it leaves out, validate the result and generate a client in another language."],
+["BB-052","Verify Linux arm64","Run the pinned compiler, the modules and both templates on Linux arm64 and record the result."],
+["BB-053","Compare memory and image size with Spring Boot","After BB-018, measure the template and that reference on the same machine, idle and under the same load."]
 ]
