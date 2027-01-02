@@ -41,7 +41,7 @@ jobs:
       fail-fast: false
       matrix:
         # Pull requests also run on macOS. Its runners can take long to start, so main does not repeat it.
-        os: ${{ fromJSON(github.event_name == 'push' && '["ubuntu-24.04"]' || '["ubuntu-24.04", "macos-15"]') }}
+        os: ${{ fromJSON(github.event_name == 'push' && '["ubuntu-24.04", "ubuntu-24.04-arm"]' || '["ubuntu-24.04", "ubuntu-24.04-arm", "macos-15"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
@@ -74,7 +74,11 @@ jobs:
       - run: python3 tools/test_skill.py .blood-toolchain/blood
       - run: python3 tools/test_guide.py .blood-toolchain/blood
   container:
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -83,7 +87,11 @@ jobs:
       - run: docker build -f experiments/addresses/Dockerfile -t customers .
       - run: python3 experiments/addresses/container.py customers
   kubernetes:
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -93,7 +101,11 @@ jobs:
       - run: go install sigs.k8s.io/kind@v0.33.0
       - run: PATH="$(go env GOPATH)/bin:$PATH" python3 experiments/kubernetes/verify.py .blood-toolchain/blood
   postgres:
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     services:
       postgres:
