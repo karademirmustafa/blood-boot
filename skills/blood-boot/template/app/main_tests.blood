@@ -5,7 +5,7 @@ const BOB: str = "Authorization: Bearer bob-token\r\n"
 
 test "a note is stored trimmed and only its owner can read it" {
     provide { std.sys.Host } {
-        provide { sql.sqlite.MemoryWith(.{ migrations: migrations() }), boot.auth.Tokens(std.Redacted.new("ada=ada-token,bob=bob-token")), Api.Live, Api.Http.App, boot.auth.Guard, boot.web.Health } {
+        provide { sql.sqlite.MemoryWith(.{ migrations: migrations() }), std.Log.Null, boot.auth.Tokens(std.Redacted.new("ada=ada-token,bob=bob-token")), Api.Live, Api.Http.App, boot.auth.Guard, boot.web.Health } {
             let added = http.call(.Post, "/notes", ADA, "{\"text\":\" milk \"}")
             assert added.status == 201
             assert added.body.as_bytes() == b"{\"id\":1,\"text\":\"milk\"}"

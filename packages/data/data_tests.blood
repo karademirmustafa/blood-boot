@@ -9,15 +9,22 @@ test "text is trimmed and measured in characters" {
     }
 }
 
-fn status(move result: Result<i64, sql.Error>) -> u16 {
+fn status(move result: Result<i64, sql.Error>) -> u16 needs { std.Log } {
     match try stored(move result) { .Ok(_) => 200, .Err(e) => http.Status.status(e) }
 }
 
 test "database failures become plain statuses" {
-    assert status(.Ok(1)) == 200
-    assert status(.Err(.UniqueViolation)) == 409
-    assert status(.Err(.Busy)) == 503
-    assert status(.Err(.Internal)) == 500
+    let lines = std.sync.Shared.new_mutex<Vec<str>>([])
+    defer std.sync.Shared.release_mutex(move lines)
+    provide { Recorder(lines) } {
+        assert status(.Ok(1)) == 200
+        assert status(.Err(.UniqueViolation)) == 409
+        assert status(.Err(.Busy)) == 503
+        assert status(.Err(.Internal)) == 500
+        assert status(.Err(.Decode)) == 500
+    }
+    // `Logged` has already written the others.
+    assert lines.with_mutex { mut all => all.clone() } == ["error unexpected database result error=Error.Decode"]
 }
 
 fn note(seen: std.sync.Shared<std.sync.Mutex<Vec<str>>>, move line: str) { seen.with_mutex { mut lines => lines.push(line) } }

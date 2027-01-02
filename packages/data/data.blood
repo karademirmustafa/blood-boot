@@ -9,8 +9,13 @@ impl http.Status for Database {
     fn status(e: Self) -> u16 { match e { .Conflict => 409, .Unavailable => 503, .Failed => 500 } }
 }
 
-pub fn stored<T>(move result: Result<T, sql.Error>) -> T fails { Database } {
+/// Logs a result that does not fit its type, because `Logged` only sees the statement, which worked.
+pub fn stored<T>(move result: Result<T, sql.Error>) -> T needs { std.Log } fails { Database } {
     let error = match move result { .Ok(value) => return value, .Err(e) => e }
+    if error is .Decode | .NotFound {
+        let name = "$error"
+        std.Log.error("unexpected database result", [.Str("error", name)])
+    }
     fail match error {
         .UniqueViolation | .ForeignKeyViolation | .Constraint => Database.Conflict,
         .Connection | .Busy | .Timeout => Database.Unavailable,
@@ -19,7 +24,7 @@ pub fn stored<T>(move result: Result<T, sql.Error>) -> T fails { Database } {
 }
 
 /// The one row a request named, or 404.
-pub fn found<T>(move result: Result<Option<T>, sql.Error>) -> T fails { std.NotFound, Database } {
+pub fn found<T>(move result: Result<Option<T>, sql.Error>) -> T needs { std.Log } fails { std.NotFound, Database } {
     match move stored(move result)? {
         .Some(row) => row
         .None => fail std.NotFound {}

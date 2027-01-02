@@ -40,7 +40,7 @@
 +    fn delete_address(auth: Option<str>, id: i64, address_id: i64) fails { boot.auth.Denied, std.NotFound, boot.data.Database }
  }
  
- fn owned_customer(user: str, id: i64) -> Customer needs { sql.Db } fails { std.NotFound, boot.data.Database } {
+ fn owned_customer(user: str, id: i64) -> Customer needs { sql.Db, std.Log } fails { std.NotFound, boot.data.Database } {
 @@ -38,6 +65,27 @@
      fn get_customer(auth: Option<str>, id: i64) -> Customer fails { boot.auth.Denied, std.NotFound, boot.data.Database } {
          owned_customer(boot.auth.user(auth)?, id)?

@@ -31,7 +31,7 @@ service Api {
     fn get_note(auth: Option<str>, id: i64) -> Note fails { boot.auth.Denied, std.NotFound, boot.data.Database }
 }
 
-layer Api.Live: Api needs { boot.auth.Auth, sql.Db } {
+layer Api.Live: Api needs { boot.auth.Auth, sql.Db, std.Log } {
     fn create_note(auth: Option<str>, input: Note.Input) -> Note fails { boot.auth.Denied, http.Answered, boot.data.Database } {
         let owner = boot.auth.user(auth)?
         let problems = boot.data.Problems.new()
