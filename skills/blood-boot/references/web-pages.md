@@ -1,0 +1,5 @@
+# Web pages and headers
+
+A web page can call the API only if its origin is in `WEB_ORIGINS`, such as `https://app.example.com,http://localhost:3000`. A request with any other `Origin` answers 403 and does not run, except for `/healthz`. That includes pages served from the address of the API itself, so list that too if you have any. `Cors` does not replace a login: browsers send no `Origin` with links and images, so never change data in a GET. Cookies are not supported, so send the token in the `Authorization` header.
+
+Every answer carries `Cache-Control: no-store`, `X-Content-Type-Options: nosniff` and a `Content-Security-Policy` that allows nothing, except `/healthz`, `/readyz` and what the server itself refuses, such as a 413. A handler that sets one of them itself wins. Do that for an answer that a cache may keep, and for an HTML page, which the policy would leave without styles and scripts. Let the proxy that ends TLS send `Strict-Transport-Security`. In a project from before, add `boot.web.Secured` between `Cors` and `Logged`.

@@ -57,7 +57,7 @@ test "add writes the resource of the template" {
                     // They did not log what fails in the database either.
                     std.sys.write_text("app/main.blood", std.sys.Fs.read_text("app/main.blood")?.replace(logs, ""))?
                 }
-                assert boot("add Note notes text:text")? == ""
+                assert boot("add Note notes text:text${if old { ":min=1" } else { "" }}")? == ""
                 assert std.sys.Fs.read_text("app/notes.blood")? == notes
                 assert std.sys.Fs.read_text("app/notes_tests.blood")?.replace("Others.Live, ", "") == tests
                 let home = if old { "app/main.blood" } else { "app/api.blood" }
@@ -96,7 +96,7 @@ test "add refuses what does not fit" {
             ("Order orders total:int:min=-9223372036854775808", "as far as a number goes"),
             ("Order orders total:int:max=5:max=9", "has max twice"),
             ("Order orders total:int:min=3:max=3", "needs a min below its max"),
-            ("Order orders name:text:min=1", "takes only max"),
+            ("Order orders name:text:min=2", "takes only max"),
             ("Order orders name:text:max=0", "takes only max"),
             ("Order orders name:text:sort:max=501", "at most 500 characters"),
             ("Order orders paid:bool:max=1", "cannot have min or max"),

@@ -22,7 +22,7 @@ Blood Boot has no annotations that act at runtime, no reflection and no containe
 | `@Autowired`, `@Configuration`, `@Bean` | `needs` and `provide` | [Below](#putting-it-together) |
 | `@ConfigurationProperties` | A `struct` with `@derive(config.Config)` | [main.blood](../../experiments/layers/app/main.blood) |
 | Spring Security, tokens | `boot.auth.Guard` with `Tokens` or `Provider` | [Identity provider](../../experiments/identity-provider/README.md) |
-| `permitAll()` for a path | `public: true` in the declaration, with `boot.auth.GuardUnlessPublic` | [Skill](../../skills/blood-boot/SKILL.md#open-an-operation-to-everyone) |
+| `permitAll()` for a path | `public: true` in the declaration, with `boot.auth.GuardUnlessPublic` | [Skill](../../skills/blood-boot/references/access.md#open-an-operation-to-everyone) |
 | Roles, `@PreAuthorize`, `@Secured` | `boot.auth.user_with_role` | [Below](#roles) |
 | `RestClient`, `@HttpExchange` | `http.Client`, or the client that `@derive(http.Api)` writes | [Service call](../../experiments/service-call/README.md) |
 | `@Scheduled`, Quartz | `boot.jobs`, on PostgreSQL | [Scheduled jobs](../../experiments/scheduled-jobs/README.md) |

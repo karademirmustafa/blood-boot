@@ -10,7 +10,7 @@ The calls `cached` and `forget` are the same for every layer. `main` chooses one
 | `boot.redis.Redis.Live(shared)` | Redis, then the database | At once |
 | `boot.redis.Redis.Near(shared, memory)` inside `listening` | The memory, then Redis, then the database | After about 20 ms |
 
-The [skill](../../skills/blood-boot/SKILL.md#several-instances) has the steps for a project.
+The [skill](../../skills/blood-boot/references/cache.md#several-instances) has the steps for a project.
 
 ## Measured
 

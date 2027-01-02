@@ -15,7 +15,7 @@ Without the `preStop` wait, the same release lost 371 of 6,194 requests on new c
 ## Release a version
 
 1. Build the server with `BLOOD_CPU=generic blood build app.main -o server` on the kind of CPU that the cluster has, then the image with this [Dockerfile](Dockerfile). Build on a system whose glibc is not newer than that of the image, such as Ubuntu 24.04.
-2. Once, create the secret `my-api` with the [settings](../../skills/blood-boot/SKILL.md#deploy) `DATABASE_URL` and `API_TOKENS`. End the address with `&connect_timeout=3`. By default a thread waits 10 seconds for a database that does not answer, and serves nobody meanwhile.
+2. Once, create the secret `my-api` with the [settings](../../skills/blood-boot/references/deploy.md) `DATABASE_URL` and `API_TOKENS`. End the address with `&connect_timeout=3`. By default a thread waits 10 seconds for a database that does not answer, and serves nobody meanwhile.
 3. In both files, replace the image and the number of the version, also in the name of the Job.
 4. Run the migration and wait for it. Do not go on if it fails:
 
