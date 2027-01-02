@@ -8,6 +8,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
@@ -43,7 +44,7 @@ def start(server, running):
         try:
             assert call(port, "GET", "/healthz")[0] == 200
             return process, port
-        except ConnectionRefusedError:
+        except ConnectionError:
             assert process.poll() is None and time.monotonic() < deadline, "the server did not start"
             time.sleep(0.01)
 
@@ -63,6 +64,53 @@ def transfer(port, source, target, amount):
 
 def balances(port):
     return [json.loads(call(port, "GET", f"/accounts/{account}")[1])["balance"] for account in (1, 2)]
+
+
+def replace_under_load(server, running, old, old_port):
+    """Replace an instance that still works on a transfer, while 16 clients send requests."""
+    target, moved, stop = [old_port], set(), threading.Event()
+
+    def client(number):
+        statuses = set()
+        while not stop.is_set():
+            port = target[0]
+            statuses.add(call(port, "GET", "/accounts/2")[0])
+            if port != old_port:
+                moved.add(number)
+        return statuses
+
+    with ThreadPoolExecutor(17) as pool:
+        clients = [pool.submit(client, number) for number in range(16)]
+        try:
+            time.sleep(0.3)
+            new, target[0] = start(server, running)
+            # A request that the old instance has not read yet would be lost.
+            deadline = time.monotonic() + 10
+            while len(moved) < 16:
+                assert time.monotonic() < deadline, "the clients did not move"
+                time.sleep(0.01)
+            lock = lock_account()
+            blocked = pool.submit(transfer, old_port, 1, 2, 1)
+            time.sleep(0.2)
+            old.send_signal(signal.SIGTERM)
+            time.sleep(0.5)
+            assert not blocked.done() and lock.poll() is None, "the transfer did not wait for the lock"
+            expect("the transfer during the stop", blocked.result(), 204)
+            expect("exit code under load", old.wait(timeout=10), 0)
+            lock.wait()
+        finally:
+            stop.set()
+        expect("answers during the replacement", set().union(*(job.result() for job in clients)), {200})
+    return new, target[0]
+
+
+def lock_account():
+    """Hold the row of account 1 for about 1.5 more seconds."""
+    lock = subprocess.Popen(["psql", os.environ["DATABASE_URL"], "-q", "-c",
+                             "BEGIN; UPDATE accounts SET balance = balance WHERE id = 1; SELECT pg_sleep(2); ROLLBACK"],
+                            stdout=subprocess.DEVNULL)
+    time.sleep(0.5)
+    return lock
 
 
 def expect(label, seen, wanted):
@@ -100,10 +148,7 @@ def main():
             expect("balances after them", balances(a), [900, 1100])
 
             # While one transfer waits for a lock, other threads must still read.
-            lock = subprocess.Popen(["psql", os.environ["DATABASE_URL"], "-q", "-c",
-                                     "BEGIN; UPDATE accounts SET balance = balance WHERE id = 1; "
-                                     "SELECT pg_sleep(2); ROLLBACK"], stdout=subprocess.DEVNULL)
-            time.sleep(0.5)
+            lock = lock_account()
             with ThreadPoolExecutor(33) as pool:
                 blocked = pool.submit(transfer, a, 1, 2, 1)
                 time.sleep(0.2)
@@ -121,13 +166,14 @@ def main():
             first.wait()
             expect("transfer without the first", transfer(b, 2, 1, 100), 204)
             expect("final balances", balances(b), [1000, 1000])
+            second, b = replace_under_load(server, running, second, b)
             second.send_signal(signal.SIGTERM)
             expect("exit code", second.wait(timeout=10), 0)
         finally:
             for process in running:
                 process.kill()
                 process.wait()
-    print("Two instances share one database, undo failed transfers and survive losing one")
+    print("Two instances share one database, undo failed transfers, survive losing one and can be replaced under load")
 
 
 main()

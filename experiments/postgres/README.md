@@ -9,6 +9,18 @@ Several copies of one app serve the same data, and a failed transfer leaves no t
 - 400 transfers in both directions, sent by 16 clients, all succeed and add up.
 - While one transfer waits for a locked row, the same instance answers other requests.
 - One instance keeps working after the other is killed.
+- An instance that receives SIGTERM finishes a transfer that waits for the database, then exits with code 0.
+- Replacing an instance under load loses no request, if the old one has nothing left to read when it stops.
+
+## Replace an instance
+
+1. Start the new instance and send new requests to it.
+2. Wait longer than your slowest request takes, so that the old instance has read every request it was sent.
+3. Stop the old instance with SIGTERM.
+
+Without the first two steps a stop loses requests. We measured that separately with ten stops, each under 16 clients that open a connection per request: 16,574 requests succeeded, and 143 connections were accepted by the system and then reset. After each stop, every client was also refused once. A client that keeps its connection open can find it closed.
+
+In Kubernetes, a [`preStop` sleep](https://kubernetes.io/docs/concepts/containers/container-lifecycle-hooks/) can provide the wait. It counts towards the termination grace period, so raise that too. We have not tested Kubernetes itself.
 
 ## Threads
 
