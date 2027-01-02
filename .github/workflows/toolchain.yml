@@ -78,12 +78,25 @@ jobs:
             (cd "$alone" && "$blood" pkg lock && "$blood" check && "$blood" test) || exit 1
           done
       - run: python3 experiments/http/verify.py .blood-toolchain/blood
-      - run: python3 experiments/addresses/run.py .blood-toolchain/blood
       - run: python3 experiments/queries/verify.py .blood-toolchain/blood
-      - run: python3 experiments/layers/verify.py .blood-toolchain/blood
       - run: python3 experiments/service-call/verify.py .blood-toolchain/blood
       - run: python3 experiments/identity-provider/verify.py .blood-toolchain/blood
       - run: python3 experiments/openapi/verify.py .blood-toolchain/blood
+  # Apart from `verify`, so that both end within their limit on macOS.
+  projects:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(github.event_name == 'push' && '["ubuntu-24.04", "ubuntu-24.04-arm"]' || '["ubuntu-24.04", "ubuntu-24.04-arm", "macos-15"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: python3 tools/toolchain.py install .blood-toolchain
+      - run: python3 experiments/addresses/run.py .blood-toolchain/blood
+      - run: python3 experiments/layers/verify.py .blood-toolchain/blood
       - run: python3 tools/test_skill.py .blood-toolchain/blood
       - run: python3 tools/test_guide.py .blood-toolchain/blood
   container:
