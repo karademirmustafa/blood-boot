@@ -169,10 +169,11 @@ def check_limits(project):
         assert b" 413 " in exchange(port, post + b"Content-Length: 1048577\r\n\r\n")
         chunk = b"10000\r\n" + b"a" * 65536 + b"\r\n"
         assert b" 413 " in exchange(port, post + b"Transfer-Encoding: chunked\r\n\r\n" + chunk * 17)
-        assert b" 431 " in exchange(port, post + b"X-Long: " + b"a" * 20000 + b"\r\n\r\n")
-        assert b" 431 " in exchange(port, post + b"X-A: b\r\n" * 32 + b"\r\n")
+        assert b" 431 " in exchange(port, post + b"X-Long: " + b"a" * 40000 + b"\r\n\r\n")
+        assert b" 431 " in exchange(port, post + b"X-A: b\r\n" * 100 + b"\r\n")
         # Within the limits, the login refuses these.
-        assert b" 401 " in exchange(port, post + b"X-A: b\r\n" * 31 + b"\r\n")
+        assert b" 401 " in exchange(port, post + b"X-A: b\r\n" * 99 + b"\r\n")
+        assert b" 401 " in exchange(port, post + b"Cookie: " + b"a" * 30000 + b"\r\n\r\n")
         assert b" 401 " in exchange(port, post + b"Content-Length: 1048576\r\n\r\n" + b"a" * 1048576)
         slow = []
         for _ in range(50):
